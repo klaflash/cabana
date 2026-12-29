@@ -78,3 +78,13 @@ def test_a_blocked_copy_selects_the_prompt(site, page):
 def test_the_prompt_names_files_that_exist():
     files = re.findall(r"~/cabana/([\w./-]+\w)", PROMPT)
     assert files and all((REPO / f).is_file() for f in files)
+
+
+def test_browsers_and_phones_find_an_icon(site, page):
+    page.goto(site)
+    links = page.locator("link[rel=icon], link[rel=apple-touch-icon]")
+    # Some places ask for these two without reading the page.
+    asked = {f"{site}/favicon.ico", f"{site}/apple-touch-icon.png"}
+    linked = set(links.evaluate_all("all => all.map(l => l.href)"))
+    assert asked < linked
+    assert all(page.request.get(url).ok for url in linked)
