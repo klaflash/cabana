@@ -10,6 +10,8 @@
   --landscape: url('./art/poster.jpg');
   --portrait: url('./art/mobile.jpg');
 }
+/* The top edge of the artwork. Safari colors its toolbar and the iPhone status bar with it. */
+body { background: #121b20; }
 #top {
   --pad: clamp(24px, 6vw, 112px);
   @apply dotted;
@@ -251,6 +253,8 @@ h3, .number { font-size: inherit; }
     background-image: var(--portrait);
     min-height: max(760px, 106vw);
     padding: 52px 6% 0;
+    /* Fade the sand into the page. */
+    mask-image: linear-gradient(to top, transparent, #0003 28px, #000b 80px, black 130px);
   }
   .poster .hint { max-width: min(94%, 38ch); margin-inline: auto; }
   .poster h1 + p { max-width: min(100%, 38ch); }
