@@ -1,0 +1,40 @@
+{
+    "data": {
+        "resource": {
+            "state": "CLOSED",
+            "headRefOid": "8bf1f7356602c1d4984bd7176e0a8dbc8cdf04ae",
+            "mergedAt": null,
+            "mergeCommit": null,
+            "commits": {
+                "nodes": [
+                    {
+                        "commit": {
+                            "statusCheckRollup": {
+                                "state": "FAILURE",
+                                "contexts": {
+                                    "nodes": [
+                                        {
+                                            "name": "fail",
+                                            "conclusion": "FAILURE",
+                                            "detailsUrl": "https://github.com/me/app/actions/runs/81554751926/job/997292568153"
+                                        },
+                                        {
+                                            "context": "Vercel",
+                                            "state": "SUCCESS",
+                                            "targetUrl": "https://vercel.com/me/app/73u17Z43gk4DNJk2FpGfY6pHUacV"
+                                        },
+                                        {
+                                            "name": "Vercel Preview Comments",
+                                            "conclusion": "SUCCESS",
+                                            "detailsUrl": "https://vercel.com/github"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                ]
+            }
+        }
+    }
+}

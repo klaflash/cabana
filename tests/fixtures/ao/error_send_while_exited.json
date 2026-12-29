@@ -1,0 +1,10 @@
+{
+  "error": {
+    "message": "the agent controller for this session is not running (CHAT_CONTROLLER_NOT_READY) [request host/req-1]",
+    "code": "CHAT_CONTROLLER_NOT_READY",
+    "requestId": "host/req-1",
+    "exitCode": 1,
+    "hint": "",
+    "suggestions": []
+  }
+}

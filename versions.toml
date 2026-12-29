@@ -1,0 +1,5 @@
+# Tested versions.
+ao = "0.16.2"
+cursor-agent = "2026.12.23"
+glab = "1.115.0"
+gh = "2.98.0"

@@ -1,0 +1,1308 @@
+"""What you and the agent can do to a task. Shared by the CLI, the supervisor and the UI."""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from cabana import cloud, config, forge, local, prompts
+from cabana.config import FAST_MODE, CabanaError, Config, Project, agents_known, locked
+from cabana.runner.base import FINISHED, Runner, SessionLost, SessionStatus
+from cabana.runner.cursor_cloud import CursorCloud
+from cabana.store import Store, now
+from cabana.visuals import chat_page
+from cabana.workflows import Catalog, checks_step
+from cabana.worktree import block_push, git, keep_fast, worktree_for
+
+VISUALS = (".html", ".png", ".svg")
+CHECK_SECONDS = 20 * 60
+SETTLE_SECONDS = 45  # for checks to appear. They did within 20 on GitHub and 1 on GitLab
+SECOND_SECONDS = 15  # a new pull request can get more checks than its commit had
+LATE_SECONDS = 120  # after a merge, keep looking for a check this long, also once the task is done
+CLOUD_LOG = (
+    20_000  # characters of a failed log for an agent in the cloud, which cannot read files here
+)
+LOG_END = 30  # lines of a failed log to show. The agent searches the file for the rest
+BRIEF_WORDS = 40
+POINT_WORDS = 20
+UNDO_WORDS = 12
+MAX_POINTS = 4  # major risks count as risks
+MAX_MAJOR = 2  # more would stop standing out
+LOADED = {SessionStatus.WORKING, SessionStatus.IDLE, SessionStatus.NEEDS_RUNNER}
+
+
+def run_check(tree: Path, command: str) -> None:
+    """Run one of the project's own test or lint commands. Raises with the end of its output."""
+    try:
+        p = subprocess.run(
+            command,
+            shell=True,  # written by the user in config.toml
+            cwd=tree,
+            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            text=True,
+            errors="replace",
+            timeout=CHECK_SECONDS,
+        )
+    except subprocess.TimeoutExpired as e:
+        raise CabanaError(
+            f"Push request rejected: `{command}` ran over {CHECK_SECONDS // 60} minutes."
+        ) from e
+    if p.returncode:
+        raise CabanaError(
+            f"Push request rejected: `{command}` failed. Fix it, commit and retry.\n"
+            f"{p.stdout.strip()[-3000:]}"
+        )
+
+
+def card_problems(title: str, title_limit: int, brief: str, points: dict[str, list]) -> list[str]:
+    """What makes a card slow to read. Raises if a list is not a list of text."""
+    problems = []
+    if not 0 < len(title.strip()) <= title_limit:
+        problems.append(f"title is {len(title)} characters, limit {title_limit}")
+    if not 0 < len(brief.split()) <= BRIEF_WORDS:
+        problems.append(f"brief is {len(brief.split())} words, limit {BRIEF_WORDS}")
+    for name, texts in points.items():
+        if not isinstance(texts, list) or not all(isinstance(x, str) for x in texts):
+            raise CabanaError(f"{name} must be a list of text, or [] if there are none.")
+        if len(texts) > (limit := MAX_MAJOR if name == "major_risks" else MAX_POINTS):
+            problems.append(f"{len(texts)} {name}, limit {limit}. Merge related ones")
+        for n, x in enumerate(texts, 1):
+            if not 0 < len(x.split()) <= POINT_WORDS:
+                problems.append(f"{name} {n} is {len(x.split())} words, limit {POINT_WORDS}")
+    every = len({*points["risks"], *points["major_risks"]})
+    if len(points["risks"]) <= MAX_POINTS < every:
+        problems.append(
+            f"{every} risks with the major ones, limit {MAX_POINTS}. Merge related ones"
+        )
+    return problems
+
+
+def diff_size(tree: Path, base: str, alone: bool = False) -> dict[str, int]:
+    """What the branch adds to the base branch, the local one if there is no remote."""
+    try:
+        if not alone:
+            git(tree, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{base}")
+            base = f"origin/{base}"
+    except CabanaError:
+        pass
+    text = git(tree, "diff", "--shortstat", f"{base}...HEAD")
+    counts = {}
+    for key, word in (("files", "file"), ("added", "insertion"), ("removed", "deletion")):
+        m = re.search(rf"(\d+) {word}", text)
+        counts[key] = int(m[1]) if m else 0
+    return counts
+
+
+def visual_path(value) -> Path | None:
+    if not value:
+        return None
+    path = Path(value).resolve() if isinstance(value, str) else None
+    if path is None or not path.is_file() or path.suffix not in VISUALS:
+        raise CabanaError(f"visual must be an existing .html, .png or .svg file: {value}")
+    return path
+
+
+class Ops:
+    def __init__(self, cfg: Config, store: Store, runner: Runner, cloud: CursorCloud | None = None):
+        self.cfg, self.store, self.runner = cfg, store, runner
+        self.cloud = cloud or CursorCloud()
+
+    # chats
+    def start(self, task_id: int) -> str:
+        t = self.store.task(task_id)
+        if t["state"] == "done":
+            raise CabanaError(f"T{task_id} is done.")
+        if self.store.session(task_id):
+            raise CabanaError(f"T{task_id} already has a chat. Use `cabana resume T{task_id}`.")
+        if not t["project"]:
+            raise CabanaError(f"T{task_id} has no project. Pick one on its page first.")
+        if (
+            not t["cloud"]
+            and not t["lead_agent"]
+            and self.files(task_id).setting(t["workflow"]) == "quick"
+        ):
+            config.check_cursor()  # only now, so the bar can still show the old answer
+        kept = self._kept_files(task_id)
+        files = Catalog(self.cfg.home).copy_to(kept)  # later changes are for later tasks
+        try:
+            if t["cloud"]:
+                return cloud.start(self, task_id)
+            return self._spawn(task_id, prompts.start(self.store, task_id, files, self._setup(t)))
+        except BaseException:
+            if not self.store.session(task_id):
+                shutil.rmtree(kept, ignore_errors=True)
+            raise
+
+    def _kept_files(self, task_id: int) -> Path:
+        return self.cfg.home / "files" / f"T{task_id}" / "started-with"
+
+    def files(self, task_id: int) -> Catalog:
+        """The workflows and roles of a task: as they were when it started, or as they are now."""
+        kept = self._kept_files(task_id)
+        return Catalog(kept, shipped=None) if kept.is_dir() else Catalog(self.cfg.home)
+
+    def choose_workflow(self, task_id: int, name: str) -> str:
+        """The lead's own choice. Returns what the lead must do."""
+        flow = self.files(task_id).workflow(name)
+        if not flow.auto:
+            raise CabanaError(f"Only the user chooses {name}.")
+        self.store.choose_workflow(task_id, name)
+        return prompts.instructions(flow, task_id)
+
+    def step(self, task_id: int, name: str) -> None:
+        """The lead begins a step that cabana cannot see by itself."""
+        chosen = self.store.task(task_id)["workflow"]
+        if not chosen:
+            raise CabanaError(f"Choose the workflow first, with `cabana workflow T{task_id} NAME`.")
+        steps = [s.name for s in self.files(task_id).workflow(chosen).steps]
+        if name not in steps:
+            raise CabanaError(f"Unknown step '{name}'. {chosen} has: {', '.join(steps)}.")
+        self.store.event(task_id, "step", name)
+
+    def assign(self, task_id: int, project: str) -> None:
+        """Give a task saved without a project its project. It does not start."""
+        self.cfg.project(project)  # refuses an unknown one
+        with self.store.tx():
+            t = self.store.task(task_id)
+            if t["state"] == "done":
+                raise CabanaError(f"T{task_id} is done.")
+            if t["project"]:
+                raise CabanaError(f"T{task_id} is already in {t['project']}.")
+            self.store.set("task", task_id, project=project)
+
+    def pick_lead(self, task_id: int, agent: str, model: str) -> None:
+        """Choose the agent and lead model of a task that has not started. What is the same as the
+        project's stays unset, so the task follows the settings. A workflow on the quick model ends
+        if the task moves to another model, or to an agent without a quick one. Call it in a transaction."""
+        if not model.strip():
+            raise CabanaError("Pick a model.")
+        t = self.store.task(task_id)
+        if t["state"] == "done":
+            raise CabanaError(f"T{task_id} is done.")
+        if self.store.session(task_id):
+            raise CabanaError(f"T{task_id} has started, so its lead model cannot change.")
+        settings = self.cfg.now
+        if t["cloud"]:
+            return self._pick_cloud_lead(t, agent, model, settings.cloud)
+        label = agents_known(settings).get(agent)
+        if not label:
+            raise CabanaError(f"Unknown agent '{agent}'.")
+        pick = {"agent": agent, "model": model}
+        setting = self.files(task_id).setting(t["workflow"])
+        ends = setting == "quick" and (
+            pick != settings.standard(t["project"], "quick", agent)
+            or not settings.quick_on(agent, t["project"])
+            and agent != settings.standard(t["project"], "quick")["agent"]
+        )
+        if ends:
+            setting = "lead"
+        standard = settings.standard(t["project"], setting, agent)["model"]
+        if not standard:
+            raise CabanaError(f"No standard models for {label}. Set them under Models.")
+        lead = model if model != standard else None
+        own = lead or agent != settings.standard(t["project"], setting)["agent"]
+        self.store.set("task", task_id, lead=lead, lead_agent=agent if own else None)
+        if ends:
+            self.store.set("task", task_id, workflow=None, workflow_by=None)
+
+    def _pick_cloud_lead(self, t, agent: str, model: str, models: dict[str, str]) -> None:
+        """The same in the cloud, which has its own models. Its sub-agents stay on those."""
+        if agent != "cursor":
+            raise CabanaError("A task in the cloud runs on Cursor.")
+        setting = self.files(t["id"]).setting(t["workflow"])
+        if setting == "quick" and model != models["quick"]:
+            setting = "lead"
+            self.store.set("task", t["id"], workflow=None, workflow_by=None)
+        own = model != models[setting]
+        self.store.set(
+            "task", t["id"], lead=model if own else None, lead_agent=agent if own else None
+        )
+
+    def delete(self, task_id: int) -> None:
+        """Remove a task that has not started. It has no chat, folder or branch yet."""
+        with self.store.tx():
+            if self.store.task(task_id)["state"] == "done":
+                raise CabanaError(f"T{task_id} is done.")
+            if self.store.session(task_id):
+                raise CabanaError(f"T{task_id} has started, so it cannot be deleted.")
+            self.store.delete_task(task_id)
+
+    def lead(self, t) -> dict[str, str]:
+        """What a task that has not started will run on. No model if its agent has none set."""
+        setting = self.files(t["id"]).setting(t["workflow"])
+        if t["cloud"]:
+            return {"agent": "cursor", "model": t["lead"] or self.cfg.now.cloud[setting]}
+        standard = self.cfg.now.standard(t["project"], setting, t["lead_agent"])
+        return standard | ({"model": t["lead"]} if t["lead"] else {})
+
+    def _setup(self, t) -> Project:
+        """The task's project on the task's agent. After the start that never changes, so the lead
+        and its sub-agents always run on the same one."""
+        s = self.store.session(t["id"])
+        now = self.cfg.now
+        if t["cloud"]:
+            if t["project"] not in now.projects:
+                return now.project(t["project"])  # refuses it
+            return replace(now.projects[t["project"]], harness="cursor", models=now.cloud)
+        agent = (s and s["agent"]) or t["lead_agent"]
+        if not agent:
+            setting = self.files(t["id"]).setting(t["workflow"])
+            agent = now.standard(t["project"], setting)["agent"]
+        return now.project(t["project"], agent)
+
+    def branch_name(self, t) -> str:
+        slug = re.sub(r"[^a-z0-9]+", "-", t["title"].lower()).strip("-")[:40].strip("-")
+        return t["branch"] or f"cabana/T{t['id']}-{slug}".rstrip("-")
+
+    def _spawn(self, task_id: int, prompt: str) -> str:
+        t = self.store.task(task_id)
+        project = self._setup(t)
+        branch = self.branch_name(t)
+        own = t["lead"] and t["lead_agent"] == project.harness
+        setting = self.files(task_id).setting(t["workflow"])
+        standard = self.cfg.now.standard(t["project"], setting, project.harness)["model"]
+        model = t["lead"] if own else standard
+        name = f"T{task_id} {t['name'] or t['title']}"
+        started = now()
+        fast = setting == "quick" and project.harness in FAST_MODE
+        runner_id = self.runner.start(project, name, prompt, model, branch, fast)
+        with self.store.tx():
+            s = self.store.add_session(task_id, runner_id, model, project.harness)
+            if any(i["created_at"] >= started for i in self.store.open_items(task_id)):
+                self.store.set("session", s, turn_open=0)  # it reported before we got here
+                self.store.fill_model(task_id, model)
+            self.store.set("task", task_id, branch=branch)
+        if fast:
+            try:
+                if tree := worktree_for(project.path, branch):
+                    keep_fast(tree)
+            except (CabanaError, OSError):
+                pass  # the chat runs, and only gets slower once it is resumed
+        return runner_id
+
+    def _reopen(self, task_id: int, text: str | None) -> None:
+        """Load the task's chat and give it text. Falls back to a new chat on the same branch."""
+        s = self.store.session(task_id)
+        if s is None:
+            raise CabanaError(f"T{task_id} has no chat. Use `cabana start T{task_id}`.")
+        rid = s["runner_id"]
+        try:
+            status = self.runner.status().get(rid, SessionStatus.GONE)
+            if status is SessionStatus.GONE:
+                raise SessionLost(f"{rid} is gone.")
+            if self._block_push(task_id) and status in LOADED:
+                self.runner.stop(rid)  # a chat reads the rule only when it starts
+                status = SessionStatus.STOPPED
+            if status not in LOADED:
+                self.runner.resume(rid)
+                status = SessionStatus.IDLE
+            if text:
+                self.runner.send(rid, text)
+        except SessionLost as e:
+            if not text:
+                raise CabanaError(f"{e} A new chat starts when you answer the open item.") from e
+            self._replace(task_id, rid, text)
+            return
+        with self.store.tx():
+            self.store.set("session", s["id"], closed_at=None, status=status, status_at=now())
+
+    def _block_push(self, task_id: int) -> bool:
+        """For worktrees made before cabana did this. New ones get it before their chat starts."""
+        t = self.store.task(task_id)
+        tree = worktree_for(self.cfg.project(t["project"]).path, t["branch"])
+        return bool(tree and tree.exists() and block_push(tree))
+
+    def _replace(self, task_id: int, old_id: str, text: str) -> None:
+        self._stop_subagents(old_id)  # they would keep editing the worktree
+        t = self.store.task(task_id)
+        repo = self.cfg.project(t["project"]).path
+        tree = worktree_for(repo, t["branch"])
+        if tree and git(tree, "status", "--porcelain").strip():
+            raise CabanaError(
+                f"T{task_id}'s chat is lost and its worktree has uncommitted work: {tree}. "
+                "Commit it there, then resume again."
+            )
+        self.runner.discard(old_id)
+        if tree and tree.exists():
+            git(repo, "worktree", "remove", str(tree))  # refuses if anything is uncommitted
+        files = self.files(task_id)
+        self._spawn(task_id, prompts.handoff(self.store, task_id, files, self._setup(t), text))
+        self.store.event(task_id, "chat", f"{old_id} could not be resumed. Started a new chat.")
+
+    def resume(self, task_id: int) -> None:
+        if self.store.task(task_id)["state"] == "done":
+            raise CabanaError(f"T{task_id} is done.")
+        waiting = any(i["kind"] in ("decision", "push") for i in self.store.open_items(task_id))
+        # With an open question, an undelivered answer or an open PR, there is nothing to tell the
+        # agent. For a PR, you say in the chat what to change.
+        quiet = waiting or self.store.pending(task_id) or self.store.pr_open(task_id)
+        text = None if quiet else prompts.resume(task_id)
+        away = self.store.task(task_id)["cloud"]
+        if broken := self.store.pipeline_item(task_id):
+            project = self.cfg.project(self.store.task(task_id)["project"])
+            if "conflict" in json.loads(broken["payload"]):
+                text = prompts.fix_conflict(task_id, project.base)
+            else:
+                logs = self._failed_logs(project, broken, whole=away)
+                text = prompts.fix_pipeline(broken, project.base, logs, files=not away)
+        if not away:
+            self._reopen(task_id, text)
+        with self.store.tx():
+            self._activate(task_id)
+            self._stop_auto_merge(task_id)  # you may ask for changes in the chat, unseen by cabana
+            ready = self.store.ready_item(task_id)  # opening the chat does not change the PR
+            self.store.withdraw(task_id, "stopped", "reminder")
+            if ready:
+                self.store.set("item", ready["id"], state="open")
+            if away:  # sent like an answer, so it also arrives after an outage
+                self._in_use(task_id)
+                if text:
+                    self.store.add_message(task_id, "answer", text)
+            elif text:
+                self.store.open_turn(self.store.session(task_id)["id"])
+
+    def _stop_auto_merge(self, task_id: int) -> None:
+        """You are not done with this pull request after all, so leave the merge to you."""
+        if self.store.pr_open(task_id):
+            push = self._approved(task_id)
+            p = json.loads(push["payload"])
+            if p.get("auto"):
+                self.store.set("item", push["id"], payload=json.dumps(p | {"auto": False}))
+                if not self.store.pipeline_item(task_id):
+                    self.store.set("task", task_id, pr=None)  # the next check puts it in the queue
+
+    def _approved(self, task_id: int):
+        """The last push you approved."""
+        return [i for i in self.store.answered(task_id) if i["kind"] == "push"][-1]
+
+    def _log_folder(self, task_id: int) -> Path:
+        return self.cfg.home / "files" / f"T{task_id}" / "logs"
+
+    def _failed_logs(self, project: Project, item, whole: bool = False) -> str:
+        """Save the failed jobs' whole logs for the agent, which cannot read them itself. With
+        `whole`, the text holds as much of each as fits, for an agent that cannot read the files."""
+        host, out = forge.forge_for(project), []
+        folder = self._log_folder(item["task_id"])
+        shutil.rmtree(folder, ignore_errors=True)  # from an earlier failure
+        folder.mkdir(parents=True, mode=0o700)  # logs can hold more than they should
+        for name, url in json.loads(item["payload"]).get("failed", []):
+            try:
+                logs = host.failed_logs(name, url)
+                if not logs:
+                    out.append(f"### {name}\n{url}\nNo log found on GitHub or GitLab.")
+            except CabanaError as e:  # a missing log must not hold up the fix
+                out.append(f"### {name}\n{url}\nCould not read this log: {e}")
+                continue
+            for log in logs:
+                slug = re.sub(r"[^A-Za-z0-9]+", "-", log.name).strip("-")[:40]
+                path = folder / f"{len(out) + 1}-{slug}.log"
+                path.write_text(log.text)
+                if whole:
+                    out.append(f"### {log.name}\n{log.url}\n{log.text[-CLOUD_LOG:]}")
+                    continue
+                lines = log.text.split("\n")
+                end = "\n".join(lines[-LOG_END:])[-3000:]
+                out.append(
+                    f"### {log.name}\n{log.url}\nWhole log, {len(lines)} lines: {path}\n"
+                    f"It ends with:\n{end}"
+                )
+        return "\n\n".join(out)
+
+    def close(
+        self,
+        task_id: int,
+        state: str | None = None,
+        reason: str | None = None,
+        wake_at: str | None = None,
+        force: bool = False,
+    ) -> None:
+        self.store.task(task_id)
+        if wake_at:
+            try:
+                wake_at = datetime.fromisoformat(wake_at).astimezone().isoformat()
+            except ValueError as e:
+                raise CabanaError("--wake needs a date like 2027-01-05 or 2027-01-05T09:00.") from e
+        s = self.store.session(task_id)
+        if s and not s["closed_at"] and self.store.task(task_id)["cloud"]:
+            if s["turn_open"] and not force:
+                raise CabanaError(f"T{task_id} is working. Add --force to interrupt it.")
+            cloud.stop(self, s)
+        elif s and not s["closed_at"]:
+            status = self.runner.status().get(s["runner_id"], SessionStatus.GONE)
+            if status in (SessionStatus.WORKING, SessionStatus.STARTING) and not force:
+                raise CabanaError(f"T{task_id} is working. Add --force to interrupt it.")
+            if status not in (SessionStatus.GONE, SessionStatus.STOPPED):
+                self.runner.stop(s["runner_id"])
+            self._stop_subagents(s["runner_id"])  # after the lead, so it cannot start another
+        with self.store.tx():
+            if s and not s["closed_at"]:
+                self.store.set("session", s["id"], closed_at=now(), turn_open=0)
+            changes = {}
+            if state:
+                changes = {"state": state, "waiting_on": reason}
+            if wake_at:
+                changes["wake_at"] = wake_at
+            if changes:
+                self.store.set("task", task_id, **changes)
+
+    def _stop_subagents(self, runner_id: str) -> None:
+        for a in self.runner.subagents():
+            if a.parent == runner_id and a.state not in FINISHED:
+                try:
+                    self.runner.stop(a.id)
+                except SessionLost:  # it ended by itself
+                    pass
+
+    def done(self, task_id: int, force: bool = False) -> None:
+        self.close(task_id, "done", force=force)
+        with self.store.tx():
+            self._finish(task_id)
+        self._delete_branch(task_id)
+
+    def cancel(self, task_id: int) -> None:
+        """Stop a started task and end it without counting it as completed. Its folder and branch
+        go too, unless they hold work that is saved nowhere else."""
+        t = self.store.task(task_id)
+        if t["state"] == "done":
+            raise CabanaError(f"T{task_id} is done.")
+        if not self.store.session(task_id):
+            raise CabanaError(f"T{task_id} has not started. Delete it instead.")
+        if json.loads(t["pr"] or "{}").get("state") == "merged":
+            raise CabanaError(f"T{task_id} is already merged. Mark it done instead.")
+        self.close(task_id, force=True)
+        with self.store.tx():
+            self.store.set("task", task_id, cancelled=1)
+            self._finish(task_id)
+        try:
+            kept = self._clear(task_id)
+        except CabanaError as e:  # the task is cancelled either way
+            kept = f"Its folder or branch could not be deleted: {forge.without_logins(str(e))}"
+        if kept:
+            self.store.event(task_id, "kept", kept)
+
+    def _clear(self, task_id: int) -> str | None:
+        """Delete a cancelled task's folder, branch and chat. If that could lose work, say what
+        stays and where. Ignored files, like installed packages, do not count as work."""
+        t = self.store.task(task_id)
+        if t["cloud"]:
+            return cloud.clear(self, t)
+        project, branch = self.cfg.project(t["project"]), t["branch"]
+        repo, ref = project.path, f"refs/heads/{branch}"
+        tree = worktree_for(repo, branch)
+        tip = git(repo, "for-each-ref", "--format=%(objectname)", ref).strip()
+        if not tree:  # the agent may have switched its folder to another branch
+            return f"Branch {branch} was kept, because its folder was not found." if tip else None
+        where = f"Folder: {tree}. Branch: {branch}."
+        stay = "The folder and branch were kept, because"
+        if tree.exists():
+            if (tree / ".git").is_dir():
+                return f"{stay} the branch is checked out in your own folder. {where}"
+            if git(tree, "status", "--porcelain", "--untracked-files=all").strip():
+                return f"{stay} there are uncommitted changes. {where}"
+        if not self._saved(project, branch, tip):
+            return f"{stay} some commits are not merged or on the server. {where}"
+        self.runner.discard(self.store.session(task_id)["runner_id"])  # can remove the folder too
+        if worktree_for(repo, branch):
+            git(repo, "worktree", "remove", str(tree))  # refuses if anything is uncommitted
+        if git(repo, "for-each-ref", ref):
+            git(repo, "branch", "-D", branch)
+        return None
+
+    def _saved(self, project: Project, branch: str, tip: str) -> bool:
+        """Every commit of the branch is also in the base branch, or on the server right now."""
+        bases = (f"refs/heads/{project.base}", f"refs/remotes/origin/{project.base}")
+        known = git(project.path, "for-each-ref", "--format=%(refname)", *bases).split()
+        if git(project.path, "rev-list", "--count", tip, "--not", *known).strip() == "0":
+            return True
+        try:
+            return forge.has_commit(project.path, tip, branch)
+        except CabanaError:  # no server, or it cannot be reached
+            return False
+
+    def _delete_branch(self, task_id: int) -> None:
+        """Delete a merged pull request's branch here and on the server, unless it has commits you
+        did not approve. The task is done either way, so a failure is only noted."""
+        t = self.store.task(task_id)
+        if json.loads(t["pr"] or "{}").get("state") != "merged":
+            return
+        branch, commit = t["branch"], json.loads(self._approved(task_id)["payload"])["commit"]
+        kept = []
+        try:
+            repo = self.cfg.project(t["project"]).path
+            if not forge.delete_branch(repo, commit, branch):
+                kept.append("on the server: it has other commits")
+        except CabanaError as e:
+            kept.append(f"on the server: {forge.without_logins(str(e))}")
+        try:
+            repo = self.cfg.project(t["project"]).path
+            tip = git(repo, "for-each-ref", "--format=%(objectname)", f"refs/heads/{branch}")
+            if tip.strip() == commit:
+                git(repo, "branch", "-D", branch)  # refuses while a worktree has it checked out
+            elif tip:
+                kept.append("here: it has other commits")
+        except CabanaError as e:
+            kept.append(f"here: {e}")
+        for why in kept:
+            self.store.event(task_id, "branch", f"{branch} was not deleted {why}")
+
+    def _finish(self, task_id: int) -> None:
+        self.store.set(
+            "task",
+            task_id,
+            state="done",
+            waiting_on=None,
+            wake_at=None,
+            done_at=self.store.task(task_id)["done_at"] or now(),
+        )
+        self.store.withdraw(task_id, "decision", "push", "finished", "stopped", "reminder")
+        self.store.drop_pending(task_id, "task done")
+        if self.store.events(task_id, "stage"):
+            self.store.event(task_id, "stage", "")  # the last step's time ends here
+        shutil.rmtree(self._log_folder(task_id), ignore_errors=True)
+
+    def _activate(self, task_id: int) -> None:
+        if self.store.task(task_id)["state"] in ("waiting", "blocked"):
+            self.store.set("task", task_id, state="active", waiting_on=None, wake_at=None)
+
+    # your side of a question
+    def answer(self, item_id: int, text: str) -> None:
+        if not text.strip():
+            raise CabanaError("The answer is empty.")
+        landed = self._landed(item_id)
+        with self.store.tx():
+            item = self._open_item(item_id)
+            full = prompts.option_text(item, text)
+            self.store.set("item", item_id, state="answered", answer=full, answered_at=now())
+            self.store.add_message(item["task_id"], "answer", prompts.answer(item, full), item_id)
+            if landed:
+                self._tell_landed(item, landed)
+            self._activate(item["task_id"])
+
+    def _landed(self, item_id: int) -> str | None:
+        """The commit on the local base branch, if cabana stopped between merging and finishing."""
+        item = self.store.item(item_id)
+        p = json.loads(item["payload"] or "{}")
+        if not (p.get("local") and p.get("landed")):
+            return None
+        repo = self.cfg.project(self.store.task(item["task_id"])["project"]).path
+        try:
+            return p["landed"] if local.contains(repo, p["local"], p["landed"]) else None
+        except CabanaError:  # must not hold up your answer
+            return None
+
+    def _tell_landed(self, item, sha: str) -> None:
+        project = self.cfg.project(self.store.task(item["task_id"])["project"])
+        body = prompts.landed(item, project, sha)
+        if any(m["body"] == body for m in self.store.pending(item["task_id"])):
+            return  # you answered between the merge and the check after it
+        self.store.add_message(item["task_id"], "answer", body, item["id"])
+
+    def approve(self, item_id: int) -> str:
+        """Push the commit you approved and open its pull request, or without a remote merge it into
+        the local base branch. Safe to repeat after a failure."""
+        item = self._open_item(item_id)
+        if item["kind"] != "push":
+            raise CabanaError(f"Q{item_id} is a {item['kind']} item. There is nothing to push.")
+        task_id, p = item["task_id"], json.loads(item["payload"])
+        t = self.store.task(task_id)
+        project, branch = self.cfg.project(t["project"]), t["branch"]
+        if not p.get("pushed"):
+            into = project.base if local.no_remote(project.path) else None
+            if p.get("local") != into:
+                p.pop("error", None)  # it was about the other way
+                self.store.set("item", item_id, payload=json.dumps(p | {"local": into}))
+                raise CabanaError(
+                    "The remote or base branch changed after this request. "
+                    "Check the card and approve again."
+                )
+            if into:
+                return self._merge_local(item_id, project)
+        host = forge.forge_for(project)
+        if not p.get("pushed"):
+            if t["cloud"]:
+                cloud.bring(project.path, branch)
+            tip = git(project.path, "rev-parse", f"refs/heads/{branch}").strip()
+            if tip != p["commit"]:
+                moved = f"The branch moved from {p['commit'][:7]} to {tip[:7]} after this request."
+                self.answer(item_id, f"{moved} Check the new commits.")
+                raise CabanaError(f"Not pushed. {moved} The agent will request it again.")
+        try:
+            if not p.get("pushed"):
+                forge.push(project.path, p["commit"], branch)
+                p["pushed"] = True
+            url = host.find_pr(branch) or host.create_pr(
+                branch, project.base, item["title"], self._message(item)
+            )
+        except CabanaError as e:
+            self.store.set("item", item_id, payload=json.dumps(p | {"error": str(e)}))
+            raise
+        with self.store.tx():
+            self.store.set("task", task_id, pr_url=url, pr=None)
+            self.store.withdraw_ready(task_id)
+            self.store.add_link(task_id, url, "PR")
+            if self.store.item(item_id)["state"] != "open":
+                return url  # you asked for changes meanwhile, so the task goes on
+            p["auto"] = not p.get("before_merge")
+            self.store.set(
+                "item",
+                item_id,
+                state="answered",
+                answer=f"Approved. {url}",
+                answered_at=now(),
+                payload=json.dumps(p),
+            )
+            self.store.withdraw(task_id, "stopped")
+            self.store.drop_pending(task_id, "push approved")  # it would reopen the chat
+        try:
+            self.close(task_id, force=True)  # the task stays open until you mark it done
+        except (
+            CabanaError
+        ) as e:  # the runner is down. The PR is open, so only the chat is left over
+            self.store.event(task_id, "chat", f"Not closed after the push: {e}")
+        return url
+
+    def _merge_local(self, item_id: int, project: Project) -> str:
+        """Merge the approved commit into the local base branch and finish the task."""
+        repo, base = project.path, project.base
+        with locked(self.cfg.home, "merge"):  # two approvals at once run in turn
+            item = self._open_item(item_id)
+            task_id, p = item["task_id"], json.loads(item["payload"])
+            # If cabana stopped right after an earlier merge, only the task is left to finish.
+            if not (p.get("landed") and local.contains(repo, base, p["landed"])):
+                branch = self.store.task(task_id)["branch"]
+                tip = git(repo, "rev-parse", f"refs/heads/{branch}").strip()
+                if tip != p["commit"]:
+                    moved = (
+                        f"The branch moved from {p['commit'][:7]} to {tip[:7]} after this request."
+                    )
+                    self.answer(item_id, f"{moved} Check the new commits.")
+                    raise CabanaError(f"Not merged. {moved} The agent will request it again.")
+                try:
+                    p["landed"] = local.build(
+                        project, p["commit"], f"{item['title']}\n\n{self._message(item)}"
+                    )
+                    with self.store.tx():
+                        self._open_item(item_id)  # you may have asked for changes meanwhile
+                        self.store.set("item", item_id, payload=json.dumps(p))
+                    local.move(repo, base, p["landed"])
+                except local.Conflict as e:
+                    more = f" and {len(e.files) - 10} more" if len(e.files) > 10 else ""
+                    files = f" in {', '.join(e.files[:10])}{more}" if e.files else ""
+                    how = "rebase" if project.merge == "rebase" else "merge"
+                    said = f"It conflicts with {base}{files}."
+                    self.answer(
+                        item_id,
+                        f"{said} Run `git {how} {base}` on this branch and resolve it. "
+                        f"Do not change {base} itself.",
+                    )
+                    raise CabanaError(f"Not merged. {said} The agent will request it again.") from e
+                except CabanaError as e:
+                    with self.store.tx():
+                        if self.store.item(item_id)["state"] == "open":
+                            p["error"] = str(e)
+                            self.store.set("item", item_id, payload=json.dumps(p))
+                    raise
+            said = f"Merged into {base} as {p['landed'][:7]}."
+            with self.store.tx():
+                current = self.store.item(item_id)
+                late = current["state"] != "open"  # you did something else during the merge
+                if current["state"] == "answered":
+                    self._tell_landed(current, p["landed"])
+                if not late:
+                    self._finish_merged(item_id, p, said)
+            if late:
+                raise CabanaError(
+                    f"{said} Q{item_id} was answered or closed meanwhile, and that still applies."
+                )
+        try:
+            self.close(task_id, force=True)
+        except CabanaError as e:  # the runner is down. Only the chat is left over
+            self.store.event(task_id, "chat", f"Not closed after the merge: {e}")
+        return said
+
+    def _finish_merged(self, item_id: int, p: dict, said: str) -> None:
+        p.pop("error", None)
+        values = {"answer": said, "answered_at": now(), "payload": json.dumps(p)}
+        self.store.set("item", item_id, state="answered", **values)
+        task_id = self.store.item(item_id)["task_id"]
+        self.store.end_turn(task_id)
+        self._finish(task_id)
+
+    def merge(self, task_id: int) -> None:
+        """Merge the pull request, but only the commit you approved. `watch_pr` does the rest."""
+        t = self.store.task(task_id)
+        if t["state"] == "done" or not self.store.pr_open(task_id):
+            raise CabanaError(f"T{task_id} has no approved pull request to merge.")
+        approved = self._approved(task_id)
+        host = forge.forge_for(self.cfg.project(t["project"]))
+        pr = host.status(t["pr_url"])
+        if pr.state == "closed":
+            raise CabanaError("Not merged. The pull request was closed.")
+        conflict = pr.state == "open" and bool(pr.conflict)
+        if pr.state == "open" and not conflict:
+            if pr.checks in ("running", "failed"):
+                state = "are still running" if pr.checks == "running" else "failed"
+                raise CabanaError(f"Not merged. The pull request's checks {state}.")
+            try:
+                host.merge(t["pr_url"], json.loads(approved["payload"])["commit"])
+                self.store.withdraw_ready(task_id)
+            except CabanaError:
+                if not self._conflicts(host, t["pr_url"]):
+                    raise
+                conflict = True
+        try:
+            self.watch_pr(task_id)
+        except CabanaError:  # the next check tries again
+            pass
+        if conflict:
+            base = self.cfg.project(t["project"]).base
+            raise CabanaError(f"Not merged. The pull request conflicts with {base}.")
+
+    def _conflicts(self, host, url: str) -> bool:
+        """Whether a refused merge was a conflict the server had not reported before."""
+        try:
+            return bool(host.status(url).conflict)
+        except CabanaError:
+            return False
+
+    def watch_pr(self, task_id: int) -> None:
+        """Read the pull request and merge it if your approval said so. Once merged, finish the
+        task or report the failed pipeline."""
+        t = self.store.task(task_id)
+        project = self.cfg.project(t["project"])
+        host = forge.forge_for(project)
+        pr = host.status(t["pr_url"])
+        with self.store.tx():
+            current = self.store.task(task_id)
+            if current["pr_url"] != t["pr_url"] or not self.watched(current):
+                return  # you or the agent moved on during the request
+            checks = pr.checks
+            push = self._approved(task_id)
+            approval = json.loads(push["payload"])
+            # Checks take a moment to appear after a push or merge, and not all at once.
+            since = datetime.fromisoformat(pr.merged_at or push["answered_at"])
+            age = datetime.now(UTC) - since
+            settled = age > timedelta(seconds=SETTLE_SECONDS)
+            # The server refuses to merge until it has worked out the conflicts.
+            ready = pr.state == "merged" or pr.conflict is False
+            settled |= pr.no_ci and ready
+            second = pr.state != "merged" and age < timedelta(seconds=SECOND_SECONDS)
+            settled |= pr.complete and checks == "passed" and ready and not second
+            waiting = pr.state != "closed" and checks in ("passed", "none") and not settled
+            if waiting:
+                checks = "running"
+            known = {"state": pr.state, "checks": checks} | ({"waiting": True} if waiting else {})
+            conflict = pr.conflict
+            if conflict is None:  # being worked out again, so what was known still counts
+                conflict = json.loads(current["pr"] or "{}").get("conflict", False)
+            if conflict := conflict and pr.state == "open":
+                # Checks often do not run at all now. While the agent works, you are not asked.
+                known = {"state": "open", "conflict": True, "asked": not self.store.busy(task_id)}
+            elif pr.manual and pr.state != "closed":
+                known["manual"] = pr.manual_jobs
+            info = json.dumps(known)
+            if info != current["pr"]:
+                self.store.set("task", task_id, pr=info)
+                self.store.withdraw_ready(task_id)
+                if conflict:
+                    if known["asked"]:
+                        self._report_conflict(task_id, project.base)
+                elif "manual" in known:
+                    self._report_manual(task_id, pr)
+                elif pr.state == "open" and checks == "failed":
+                    self._report_failed(
+                        task_id,
+                        "reminder",
+                        "PR checks failed",
+                        "The pull request's checks failed",
+                        pr,
+                    )
+                elif pr.state == "open" and checks != "running" and not approval.get("auto"):
+                    steps = approval.get("before_merge")
+                    said = (
+                        "The pull request's checks passed."
+                        if checks == "passed"
+                        else "The pull request has no checks."
+                    )
+                    self._ready(task_id, push, f"Do this first:\n\n{steps}" if steps else said)
+            merge = (
+                pr.state == "open"
+                and not conflict
+                and checks in ("passed", "none")
+                and bool(approval.get("auto"))
+            )
+            if not merge and (pr.state != "merged" or checks == "running"):
+                return
+            if checks == "failed":
+                if not self.store.pipeline_item(task_id):
+                    title = "The pipeline failed after the merge"
+                    self._report_failed(task_id, "stopped", "Pipeline failed", title, pr)
+                return
+        if merge:
+            self._auto_merge(task_id, push, host, t["pr_url"])
+            return
+        # On GitLab, one status covers all jobs. Anything else can still get a check.
+        sure = project.forge == "gitlab" and pr.complete
+        if pr.no_ci or (age < timedelta(seconds=LATE_SECONDS) and not sure):
+            self.store.set("task", task_id, pr=json.dumps(known | {"late": True}))
+        self.done(task_id)  # refuses while the agent is working, and is tried again
+
+    def _ready(self, task_id: int, push, brief: str) -> None:
+        payload = json.dumps(
+            {"label": "Ready to merge", "ready": self.store.task(task_id)["pr_url"]}
+        )
+        self.store.add_item(task_id, "reminder", push["title"], brief, payload=payload)
+
+    def _report_failed(self, task_id: int, kind: str, label: str, title: str, pr) -> None:
+        names = "\n".join(f"- {n} {url}".rstrip() for n, url in pr.failed)
+        first = next((url for _, url in pr.failed if url), self.store.task(task_id)["pr_url"])
+        payload = json.dumps({"label": label, "failed": pr.failed, "url": first})
+        names = names or "No failed check was named."
+        self.store.add_item(task_id, kind, title, names, payload=payload)
+
+    def _report_manual(self, task_id: int, pr) -> None:
+        jobs = ", ".join(f"`{j}`" for j in pr.manual_jobs)
+        start = f"Start {jobs}" if jobs else "Start its manual job"
+        when = "after the merge" if pr.state == "merged" else "before the merge"
+        payload = json.dumps({"label": "Pipeline needs a click", "manual": pr.manual})
+        self.store.add_item(
+            task_id,
+            "reminder",
+            f"The pipeline {when} waits for you",
+            f"{start} on GitLab. `cabana` then follows the pipeline to its end.",
+            payload=payload,
+        )
+
+    def _report_conflict(self, task_id: int, base: str) -> None:
+        url = self.store.task(task_id)["pr_url"]
+        payload = {"label": "PR conflicts", "failed": [], "url": url, "conflict": True}
+        self.store.add_item(
+            task_id,
+            "reminder",
+            f"The pull request conflicts with {base}",
+            f"Both changed the same lines since this branch started. The agent can bring in `{base}`, "
+            "resolve it and ask for a new push.",
+            payload=json.dumps(payload),
+        )
+
+    def _auto_merge(self, task_id: int, push, host, url: str) -> None:
+        p = json.loads(push["payload"])
+        try:
+            host.merge(url, p["commit"])
+        except CabanaError as e:  # trying again by itself would not help
+            if self._conflicts(host, url):
+                self.watch_pr(task_id)
+                return
+            with self.store.tx():
+                self.store.set("item", push["id"], payload=json.dumps(p | {"auto": False}))
+                self._ready(task_id, push, f"It could not be merged automatically:\n\n{e}")
+            return
+        merged = json.dumps({"state": "merged", "checks": "running", "waiting": True})
+        self.store.set("task", task_id, pr=merged)
+
+    def may_be_late(self, t) -> bool:
+        """It finished without waiting for checks, so one may still appear."""
+        return t["state"] == "done" and bool(json.loads(t["pr"] or "{}").get("late"))
+
+    def look_again(self, task_id: int) -> None:
+        """Follow a check that appeared after the task was done. If it fails, reopen the task."""
+        t = self.store.task(task_id)
+        pr = forge.forge_for(self.cfg.project(t["project"])).status(t["pr_url"])
+        age = datetime.now(UTC) - datetime.fromisoformat(pr.merged_at or t["done_at"])
+        early = pr.checks != "failed" and age < timedelta(seconds=LATE_SECONDS)
+        if pr.checks == "running" or early:
+            return
+        with self.store.tx():
+            if not self.may_be_late(self.store.task(task_id)):
+                return
+            info = json.dumps({"state": "merged", "checks": pr.checks})
+            self.store.set("task", task_id, pr=info)
+            if pr.checks == "failed":
+                self.store.set("task", task_id, state="active", done_at=None)
+                title = "The pipeline failed after the merge"
+                self._report_failed(task_id, "stopped", "Pipeline failed", title, pr)
+
+    def watched(self, t) -> bool:
+        """Its pull request is the next thing to happen. A failed pipeline may be run again."""
+        if t["state"] == "done" or not t["pr_url"]:
+            return False
+        return self.store.pr_open(t["id"]) or self.store.pipeline_item(t["id"]) is not None
+
+    def dismiss(self, item_id: int) -> None:
+        with self.store.tx():
+            item = self._open_item(item_id)
+            if item["kind"] != "reminder":
+                raise CabanaError(f"Q{item_id} is a {item['kind']} item. It cannot be dismissed.")
+            self.store.set("item", item_id, state="withdrawn")
+
+    def followup(self, item_id: int, text: str) -> None:
+        if not text.strip():
+            raise CabanaError("The question is empty.")
+        with self.store.tx():
+            item = self._open_item(item_id)
+            self.store.add_message(item["task_id"], "followup", text, item_id)
+
+    def note(self, task_id: int, text: str) -> None:
+        """Send the agent something new. It arrives when the current turn ends."""
+        if not text.strip():
+            raise CabanaError("The message is empty.")
+        with self.store.tx():
+            if self.store.task(task_id)["state"] == "done":
+                raise CabanaError(f"T{task_id} is done.")
+            if not self.store.session(task_id):
+                raise CabanaError(f"T{task_id} has no chat yet. Start it first.")
+            for i in self.store.open_items(task_id):
+                if i["kind"] in ("decision", "push", "finished"):
+                    raise CabanaError(f"Q{i['id']} is waiting for you. Write it there.")
+            self._stop_auto_merge(task_id)
+            self.store.add_message(task_id, "note", text.strip())
+            if not self.store.pipeline_item(task_id):
+                self.store.withdraw(task_id, "stopped")
+            self.store.withdraw_replies(task_id)
+            self._activate(task_id)
+
+    def tell(self, task_id: int, text: str) -> int:
+        """The agent's answer to a message that asked for no work. It changes nothing else."""
+        if not text.strip():
+            raise CabanaError("The reply is empty.")
+        with self.store.tx():
+            self._agent_task(task_id)
+            notes = self.store.notes(task_id)
+            title = " ".join(notes[-1]["body"].split()) if notes else "Message from the agent"
+            self.store.withdraw_replies(task_id)
+            self.store.end_turn(task_id)
+            return self.store.add_item(
+                task_id,
+                "reminder",
+                title if len(title) <= 80 else f"{title[:79]}…",
+                text,
+                payload=json.dumps({"label": "Reply", "reply": True}),
+            )
+
+    def _open_item(self, item_id: int):
+        item = self.store.item(item_id)
+        if item["state"] != "open":
+            raise CabanaError(f"Q{item_id} is already {item['state']}.")
+        return item
+
+    def deliver(self, message) -> None:
+        text = message["body"]
+        if message["kind"] == "followup":
+            text = prompts.followup(self.store.item(message["item_id"]), text)
+        elif message["kind"] == "note":
+            text = prompts.note(self.store, message["task_id"], text)
+        if self.store.task(message["task_id"])["cloud"]:
+            cloud.deliver(self, message, text)
+            return
+        self._reopen(message["task_id"], text)
+        with self.store.tx():
+            self.store.set("message", message["id"], delivered_at=now(), error=None)
+            s = self.store.session(message["task_id"])
+            self.store.open_turn(s["id"], nudged=message["kind"] == "nudge")
+
+    # the agent's side
+    def ask(self, task_id: int, raw: str) -> int:
+        try:
+            q = json.loads(raw)
+            title, brief, summary = q["title"], q["brief"], q["summary"]
+            recommend, undo = q["recommend"], q["undo"]
+            points = {n: q[n] for n in ("risks", "decided")} | {
+                "major_risks": q.get("major_risks", [])
+            }
+            options = [
+                {"key": o["key"], "label": o["label"], "detail": o.get("detail", "")}
+                for o in q["options"]
+            ]
+        except (ValueError, KeyError, TypeError) as e:
+            raise CabanaError(
+                f"Invalid question ({type(e).__name__}: {e}). Send JSON with title, brief, "
+                "options [{key, label, detail}], recommend, undo, risks [text], decided [text], "
+                "summary and optional visual and major_risks [text]."
+            ) from e
+        texts = [title, brief, summary, recommend, undo, *(v for o in options for v in o.values())]
+        if not all(isinstance(x, str) for x in texts):
+            raise CabanaError("Every value must be text.")
+        problems = card_problems(title, 60, brief, points)
+        if not 0 < (n := len(undo.split())) <= UNDO_WORDS:
+            problems.append(f"undo is {n} words, limit {UNDO_WORDS}")
+        for o in options:
+            for part, limit in (("label", 6), ("detail", 15)):
+                if (n := len(o[part].split())) > limit:
+                    problems.append(f"option {o['key']}'s {part} is {n} words, limit {limit}")
+        if not 2 <= len(options) <= 4:
+            problems.append(f"{len(options)} options, need 2 to 4")
+        keys = [o["key"].lower() for o in options]
+        if keys != list("abcd")[: len(keys)]:  # also the shortcut in the UI, and a file name
+            problems.append("option keys must be a, b, c, d in order")
+        if recommend.lower() not in keys:
+            problems.append("recommend must be one option key")
+        if not summary.strip():
+            problems.append("summary is empty")
+        if problems:
+            raise CabanaError("Question rejected: " + "; ".join(problems) + ".")
+        visual = visual_path(q.get("visual"))
+        option_visuals = [visual_path(o.get("visual")) for o in q["options"]]
+        for o in options:
+            o["key"] = o["key"].lower()
+            o["recommended"] = o["key"] == recommend.lower()
+        with self.store.tx():
+            self._named_task(task_id)
+            if any(i["kind"] == "decision" for i in self.store.open_items(task_id)):
+                raise CabanaError(f"T{task_id} already has an open question. End your turn.")
+            payload = json.dumps(self._number(task_id, points) | {"undo": undo.strip()})
+            item_id = self.store.add_item(task_id, "decision", title, brief, payload=payload)
+            for o, source in zip(options, option_visuals, strict=True):
+                o["visual"] = self._keep(task_id, f"Q{item_id}-{o['key']}", source)
+            self.store.set(
+                "item",
+                item_id,
+                options=json.dumps(options),
+                visual=self._keep(task_id, f"Q{item_id}", visual),
+            )
+            self.store.set("task", task_id, summary=summary)
+            self.store.end_turn(task_id)
+        return item_id
+
+    def decided(self, task_id: int, text: str) -> str:
+        """Record a decision the agent made alone. Returns its code."""
+        if not 0 < (n := len(text.split())) <= POINT_WORDS:
+            raise CabanaError(f"The decision is {n} words, limit {POINT_WORDS}.")
+        with self.store.tx():
+            self.store.task(task_id)
+            return self.store.add_point(task_id, "decided", text)
+
+    def _number(self, task_id: int, points: dict[str, list[str]]) -> dict:
+        """Save a card's risks and decisions. Returns what the card must remember."""
+        for text in points["decided"]:
+            self.store.add_point(task_id, "decided", text)
+        major, other = (
+            [self.store.add_point(task_id, "risk", text) for text in points[name]]
+            for name in ("major_risks", "risks")
+        )
+        return {"risks": list(dict.fromkeys(major + other)), "major": major}
+
+    def _message(self, item) -> str:
+        """The pull request's text, or the end of the commit message without a remote."""
+        risks = self.store.card_points(item)["risks"]
+        if not risks:
+            return item["brief"]
+        return f"{item['brief']}\n\nRisks:\n" + "\n".join(f"- {r['text']}" for r in risks)
+
+    def subagent(self, task_id: int, role: str, doing: str, job: str, parent: str) -> None:
+        """Start a helper for the lead's chat, on the model configured for its role."""
+        files = self.files(task_id)
+        does = files.role(role)
+        editors = {r.label for r in files.roles.values() if r.edits}
+        doing = " ".join(doing.split())
+        if not doing or not job.strip():
+            raise CabanaError("Say what it is doing in a few words, and send its job on stdin.")
+        t = self._named_task(task_id)
+        for a in self.runner.subagents():
+            if a.id == parent:
+                raise CabanaError("Only the lead starts sub-agents. Do this work yourself.")
+            busy = a.parent == parent and a.state not in FINISHED
+            other = a.name.partition(": ")[0]
+            if busy and does.edits and other in editors:
+                raise CabanaError(f"{other} is already running. End your turn and wait for it.")
+        folder = self.cfg.home / "files" / f"T{task_id}" / "work"
+        folder.mkdir(parents=True, exist_ok=True)
+        project = self._setup(t)
+        brief = prompts.subagent(self.store, task_id, does, project, folder, job)
+        model = project.models[does.model]
+        self.runner.start_subagent(project, f"{does.label}: {doing}", brief, model)
+
+    def show(self, item_id: int) -> str:
+        """Put a question's visuals in the agent's own chat. Returns what to tell the agent."""
+        item = self.store.item(item_id)
+        page = chat_page(item, self.cfg.home / "files" / f"T{item['task_id']}")
+        if page is None:
+            return ""
+        try:
+            self.runner.show(f"Q{item_id} {item['title']}", page)
+        except CabanaError as e:  # the question is saved, and the UI has the visuals
+            return f" Its visuals are in cabana, but not in this chat ({e})."
+        return " Its visuals now show in this chat. Do not describe them again."
+
+    def _keep(self, task_id: int, name: str, source: Path | None) -> str | None:
+        """Copy a visual into cabana's own folder, so it outlives the worktree."""
+        if source is None:
+            return None
+        folder = self.cfg.home / "files" / f"T{task_id}"
+        folder.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, folder / (name + source.suffix))
+        return name + source.suffix
+
+    def reply(self, item_id: int, text: str, visual: str | None = None) -> None:
+        if not text.strip():
+            raise CabanaError("The reply is empty.")
+        source = visual_path(visual)
+        with self.store.tx():
+            item = self._open_item(item_id)
+            message = self.store.add_message(item["task_id"], "reply", text, item_id)
+            if source:  # a new name each time, because the page keeps a picture it has loaded
+                name = self._keep(item["task_id"], f"Q{item_id}-{message}", source)
+                self.store.set("item", item_id, visual=name)
+            self.store.end_turn(item["task_id"])
+
+    def answered(self, item_id: int, text: str) -> None:
+        """The user answered in the chat itself. Record it. There is nothing to deliver."""
+        if not text.strip():
+            raise CabanaError("The answer is empty.")
+        with self.store.tx():
+            item = self._open_item(item_id)
+            if item["kind"] != "decision":
+                raise CabanaError(
+                    f"Q{item_id} is a {item['kind']} item. Only the user can answer it."
+                )
+            task_id = item["task_id"]
+            full = prompts.option_text(item, text)
+            self.store.set("item", item_id, state="answered", answer=full, answered_at=now())
+            self.store.event(task_id, "chat", f"Q{item_id} was answered in the chat: {full}")
+            self._in_use(task_id)
+            if s := self.store.session(task_id):
+                self.store.open_turn(s["id"])
+
+    def _in_use(self, task_id: int) -> None:
+        """You used the chat directly, so it is open even if cabana had closed it."""
+        self._activate(task_id)
+        if s := self.store.session(task_id):
+            self.store.set("session", s["id"], closed_at=None)
+
+    def done_step(self, task_id: int, summary: str) -> int:
+        if not summary.strip():
+            raise CabanaError("The summary is empty.")
+        with self.store.tx():
+            t = self._named_task(task_id)
+            self.store.withdraw(task_id, "finished", "decision", "push")
+            self._in_use(task_id)
+            self.store.set("task", task_id, summary=summary)
+            self.store.end_turn(task_id)
+            return self.store.add_item(task_id, "finished", f"Finished: {t['title']}", summary)
+
+    def request_push(self, task_id: int, raw: str) -> int:
+        try:
+            q = json.loads(raw)
+            title, brief, summary = q["title"], q["brief"], q["summary"]
+            try_it, before_merge = q["try_it"], q.get("before_merge") or ""
+            points = {n: q[n] for n in ("risks", "decided")} | {
+                "major_risks": q.get("major_risks", [])
+            }
+        except (ValueError, KeyError, TypeError, AttributeError) as e:
+            raise CabanaError(
+                f"Invalid push request ({type(e).__name__}: {e}). "
+                'Send JSON with title, brief, try_it ("" if nothing to try), risks [text], '
+                "decided [text], summary and optional visual, before_merge and major_risks [text]."
+            ) from e
+        if not all(isinstance(x, str) for x in (title, brief, try_it, summary, before_merge)):
+            raise CabanaError("Every value must be text.")
+        problems = card_problems(title, 80, brief, points)
+        if "\n" in title.strip():
+            problems.append("title must be one line")
+        if "\n" in try_it.strip():
+            problems.append("try_it must be one line")
+        if (n := len(try_it.split())) > POINT_WORDS:
+            problems.append(f"try_it is {n} words, limit {POINT_WORDS}")
+        if not summary.strip():
+            problems.append("summary is empty")
+        if problems:
+            raise CabanaError("Push request rejected: " + "; ".join(problems) + ".")
+        visual = visual_path(q.get("visual"))
+        t = self._named_task(task_id)
+        project = self.cfg.project(t["project"])
+        with self._tree(t, q) as tree:
+            self._clean(tree, "Commit or remove it, then retry")
+            commit = git(tree, "rev-parse", "HEAD").strip()
+            alone = local.no_remote(project.path)
+            size = diff_size(tree, project.base, alone)
+            if not size["files"]:
+                raise CabanaError(
+                    "Push request rejected: the branch changes nothing. Use `cabana done-step`."
+                )
+            checks = [("Tests", c) for c in project.test] + [("Lint", c) for c in project.lint]
+            session = self.store.session(task_id)
+            if session and checks:
+                self.store.set("session", session["id"], checks_pid=os.getpid())  # shown as a step
+                self.store.stage(task_id, checks_step(project))  # may end before the next tick
+            try:
+                if t["cloud"]:  # the folder is new
+                    for command in project.setup:
+                        run_check(tree, command)
+                for _, command in checks:
+                    run_check(tree, command)
+            finally:
+                if session:
+                    self.store.set("session", session["id"], checks_pid=None)
+            self._clean(tree, "The test or lint commands left it")
+            if git(tree, "rev-parse", "HEAD").strip() != commit:
+                raise CabanaError(
+                    "Push request rejected: the branch moved during the tests. Retry."
+                )
+            payload = {
+                "commit": commit,
+                "checks": list(dict.fromkeys(n for n, _ in checks)),
+                **size,
+            }
+            payload |= {"try_it": try_it.strip(), "before_merge": before_merge.strip()}
+            if alone:
+                payload["local"] = project.base
+        with self.store.tx():
+            self._agent_task(task_id)  # you may have marked it done during the tests
+            self.store.withdraw(task_id, "finished", "decision", "push", "stopped")
+            self.store.withdraw_ready(task_id)
+            self._in_use(task_id)
+            self.store.set("task", task_id, summary=summary)
+            self.store.end_turn(task_id)
+            payload |= self._number(task_id, points)
+            item_id = self.store.add_item(
+                task_id, "push", title.strip(), brief, payload=json.dumps(payload)
+            )
+            self.store.set("item", item_id, visual=self._keep(task_id, f"Q{item_id}", visual))
+            return item_id
+
+    @contextmanager
+    def _tree(self, t, q: dict) -> Iterator[Path]:
+        """The folder with the committed work: the agent's own, or a new one if it works elsewhere."""
+        if t["cloud"]:
+            with cloud.tree(self, t, q["commit"]) as tree:
+                yield tree
+            return
+        tree = (
+            worktree_for(self.cfg.project(t["project"]).path, t["branch"]) if t["branch"] else None
+        )
+        if tree is None:
+            raise CabanaError(f"Push request rejected: no worktree has T{t['id']}'s branch.")
+        yield tree
+
+    def chat_url(self, t, s) -> str | None:
+        """Where the task's chat opens."""
+        if t["cloud"]:
+            return self.cloud.url(s["runner_id"])
+        project = self.cfg.projects.get(t["project"])
+        return self.runner.url(project, s["runner_id"]) if project else None
+
+    def _clean(self, tree: Path, hint: str) -> None:
+        if changes := git(tree, "status", "--porcelain").rstrip():
+            raise CabanaError(f"Push request rejected: uncommitted work. {hint}.\n{changes[:1000]}")
+
+    def _agent_task(self, task_id: int):
+        t = self.store.task(task_id)
+        if t["state"] == "done":
+            raise CabanaError(f"T{task_id} is done. End your turn.")
+        return t
+
+    def _named_task(self, task_id: int):
+        t = self._agent_task(task_id)
+        if not t["name"]:
+            raise CabanaError(
+                f"T{task_id} has no short name. {prompts.name_it(task_id)} Then retry."
+            )
+        return t

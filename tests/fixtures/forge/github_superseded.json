@@ -1,0 +1,66 @@
+{
+    "data": {
+        "resource": {
+            "state": "MERGED",
+            "headRefOid": "009191d9a5c6a207b460d031c4be84f8f1d8f301",
+            "mergedAt": "2026-12-25T03:42:07Z",
+            "mergeCommit": {
+                "oid": "58f7d1ef2b0df01a41510224f58443182072683e",
+                "statusCheckRollup": {
+                    "state": "FAILURE",
+                    "contexts": {
+                        "nodes": [
+                            {
+                                "context": "Vercel",
+                                "state": "FAILURE",
+                                "targetUrl": "https://vercel.com/me/app/XybeYF1jpcL2fX1fjpNu2d6VKMXU"
+                            }
+                        ]
+                    }
+                }
+            },
+            "baseRef": {
+                "target": {
+                    "oid": "dd0f3d8b9bdc65203fb998b5f98052c18a3052de",
+                    "statusCheckRollup": {
+                        "state": "SUCCESS",
+                        "contexts": {
+                            "nodes": [
+                                {
+                                    "context": "Vercel",
+                                    "state": "SUCCESS",
+                                    "targetUrl": "https://vercel.com/me/app/FRNRBJNSmhkZwr6Nquthxk45RRP9"
+                                }
+                            ]
+                        }
+                    }
+                }
+            },
+            "commits": {
+                "nodes": [
+                    {
+                        "commit": {
+                            "statusCheckRollup": {
+                                "state": "SUCCESS",
+                                "contexts": {
+                                    "nodes": [
+                                        {
+                                            "context": "Vercel",
+                                            "state": "SUCCESS",
+                                            "targetUrl": "https://vercel.com/me/app/3s3bSvHzUq3rGKrDKzajdnfVVEtL"
+                                        },
+                                        {
+                                            "name": "Vercel Preview Comments",
+                                            "conclusion": "SUCCESS",
+                                            "detailsUrl": "https://vercel.com/github"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                ]
+            }
+        }
+    }
+}

@@ -1,0 +1,568 @@
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+from cabana import (
+    cloud,
+    config,
+    forge,
+    local,
+    notify,
+    projects,
+    prompts,
+    robot,
+    service,
+    update,
+    workflows,
+)
+from cabana.config import CabanaError
+from cabana.ops import Ops
+from cabana.runner.ao import AoRunner
+from cabana.runner.base import Runner
+from cabana.store import Store, parse_id
+from cabana.supervisor import serve
+from cabana.worktree import block_push
+
+HUMAN_ONLY = {
+    "start",
+    "close",
+    "resume",
+    "done",
+    "answer",
+    "followup",
+    "approve",
+    "merge",
+    "message",
+    "project",
+    "release",
+    "serve",
+    "service",
+    "sync",
+    "open",
+}
+
+
+def T(text: str) -> int:
+    return parse_id(text, "T")
+
+
+def Q(text: str) -> int:
+    return parse_id(text, "Q")
+
+
+def parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="cabana")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def cmd(name: str, help: str, *args: str):
+        c = sub.add_parser(name, help=help)
+        for a in args:
+            c.add_argument(a)
+        return c
+
+    c = cmd("new", "create a task", "title")
+    c.add_argument("-p", "--project", help="without it, the one this folder belongs to")
+    c.add_argument(
+        "--name",
+        default="",
+        help='what changes and its kind, like "Completed tasks page", up to 28 characters',
+    )
+    c.add_argument("--body", default="")
+    c.add_argument("--link", action="append", default=[])
+    c.add_argument("--workflow", help="without it, the agent chooses")
+    c.add_argument("--start", action="store_true")
+    c.add_argument("--cloud", action="store_true", help="run it on Cursor's servers")
+    c = cmd("ls", "what needs you, then tasks")
+    c.add_argument("--all", action="store_true", help="include done tasks")
+    cmd("show", "one task", "task")
+    cmd("name", "set the task's short feature name", "task", "name")
+    c = cmd("link", "save a link on a task", "task", "url")
+    c.add_argument("--note", default="")
+    c = cmd("links", "search links across tasks")
+    c.add_argument("text", nargs="?", default="")
+    cmd("start", "start the task's chat", "task")
+    c = cmd("close", "close the chat, keep the task", "task")
+    g = c.add_mutually_exclusive_group()
+    g.add_argument("--waiting", metavar="REASON")
+    g.add_argument("--blocked", metavar="REASON")
+    c.add_argument("--wake", metavar="DATE")
+    c.add_argument("--force", action="store_true")
+    cmd("resume", "reopen the chat", "task")
+    c = cmd("done", "finish the task", "task")
+    c.add_argument("--force", action="store_true")
+    cmd("answer", "answer with an option key or your own text", "item", "text")
+    cmd("followup", "ask about an item without deciding", "item", "text")
+    cmd("message", "send the agent something new", "task", "text")
+    cmd(
+        "approve",
+        "push the approved commit and open its pull request, or merge it if there is no remote",
+        "item",
+    )
+    cmd("merge", "merge the pull request, then watch its pipeline", "task")
+    c = sub.add_parser("project", help="manage projects").add_subparsers(dest="sub", required=True)
+    c = c.add_parser("add")
+    c.add_argument("name")
+    c.add_argument("path", type=Path)
+    c.add_argument("--base", default="main")
+    c.add_argument("--forge", choices=["github", "gitlab"], help="without it, read from origin")
+    c.add_argument("--forge-host", help="without it, read from origin")
+    for f in ("--test", "--lint", "--setup"):
+        c.add_argument(f, action="append", default=[], help="command, repeatable")
+    cmd("serve", "run the UI, deliver answers and watch chats")
+    cmd("open", "show an item in the browser tab that is already open", "item")
+    c = cmd("service", "keep `cabana serve` running after login")
+    c.add_argument("action", choices=["install", "uninstall"])
+    cmd("sync", "install the skills and apply project settings to ao")
+    cmd("release", "publish cabana: move its release branch up to main")
+    cmd("doctor", "check this computer")
+    cmd("context", "agent: print the task", "task")
+    cmd("ask", "agent: ask a question, JSON on stdin", "task")
+    c = cmd("subagent", "agent: start a helper, its job on stdin", "task")
+    c.add_argument("role")
+    c.add_argument("doing", help="a few words, shown to the user")
+    c = cmd("reply", "agent: answer a follow-up, text on stdin", "item")
+    c.add_argument("--visual", help="a picture to show with it: .html, .png or .svg")
+    cmd("tell", "agent: answer a message that needs no work, text on stdin", "task")
+    cmd("answered", "agent: record an answer the user gave in the chat", "item", "text")
+    c = cmd("workflows", "list the workflows, and new versions of files you changed")
+    c.add_argument("--keep", metavar="FILE", help="stay with your version of a file")
+    cmd("workflow", "agent: choose the task's workflow and print it", "task", "name")
+    cmd("level", "agent: the old name of `workflow`", "task", "name")  # chats from before know it
+    cmd("step", "agent: begin a step of the workflow that you do yourself", "task", "name")
+    cmd("decided", "agent: record a decision made alone", "task", "text")
+    cmd("request-push", "agent: ask to push or merge the committed work, JSON on stdin", "task")
+    cmd("worktree-setup", "ao: stop agents in this worktree from pushing")
+    cmd("done-step", "agent: finished with nothing to push or merge, summary on stdin", "task")
+    return p
+
+
+def session_line(s) -> str:
+    if not s:
+        return "no chat"
+    return "chat closed" if s["closed_at"] else f"chat {s['status']} (checked {s['status_at']})"
+
+
+def point_lines(store: Store, i) -> str:
+    """The card's risks and decisions, with the codes the user sees."""
+    out = []
+    if undo := json.loads(i["payload"] or "{}").get("undo"):
+        out.append(f"  If wrong: {undo}")
+    for name, points in store.card_points(i).items():
+        if points is not None:
+            out.append(f"  {name.capitalize()}:{'' if points else ' none'}")
+            out += [
+                f"    {p['code']} {'(major) ' if p.get('major') else ''}{p['text']}" for p in points
+            ]
+    return "\n".join(out)
+
+
+def show_item(store: Store, i) -> None:
+    folder = config.home_dir() / "files" / f"T{i['task_id']}"
+    print(f"\nQ{i['id']} (T{i['task_id']}, {i['kind']}) {i['title']}\n{i['brief']}")
+    if i["kind"] == "push":
+        p = json.loads(i["payload"])
+        passed = ", ".join(f"{c} passed" for c in p["checks"]) or "No tests configured"
+        size = f"{p['files']} files, +{p['added']} -{p['removed']}"
+        print(f"  {passed}. {size}. Commit {p['commit'][:7]}")
+        if p.get("error"):
+            what = "PR" if p.get("pushed") else "Merge" if p.get("local") else "Push"
+            print(f"  {what} failed: {p['error']}")
+        if p.get("local"):
+            print(f"  Merges into local {p['local']}")
+        if p.get("before_merge"):
+            when = "Do this before you approve" if p.get("local") else "Before merging"
+            print(f"  {when}: {p['before_merge']}")
+        print(f"  Approve with: cabana approve Q{i['id']}")
+    for o in json.loads(i["options"]):
+        mark = " (recommended)" if o["recommended"] else ""
+        print(f"  {o['key']}. {o['label']}{mark}: {o['detail']}")
+        if o.get("visual"):
+            print(f"     visual: {folder / o['visual']}")
+    if i["visual"]:
+        print(f"  visual: {folder / i['visual']}")
+    if lines := point_lines(store, i):
+        print(lines)
+    for m in store.thread(i["id"]):
+        print(f"  {'agent' if m['kind'] == 'reply' else 'you'}: {m['body']}")
+
+
+def state_of(t) -> str:
+    return "cancelled" if t["cancelled"] else t["state"]
+
+
+def list_tasks(store: Store, include_done: bool) -> None:
+    items = store.open_items()
+    print(f"Needs you: {len(items)}")
+    for i in items:
+        show_item(store, i)
+    if items:
+        print(
+            '\nAnswer in the chat, or run: cabana answer Q1 a   or   cabana answer Q1 "your own words"\n'
+        )
+    for m in store.pending():
+        if m["error"]:
+            print(f"  T{m['task_id']}  not delivered: {m['error']}")
+    print("Tasks")
+    for t in store.tasks(include_done):
+        why = f" on {t['waiting_on']}" if t["waiting_on"] else ""
+        print(
+            f"  T{t['id']}  {state_of(t)}{why}  {t['name'] or t['title']}  ({session_line(store.session(t['id']))})"
+        )
+
+
+def show_task(store: Store, task_id: int) -> None:
+    t = store.task(task_id)
+    print(
+        f"T{t['id']} {t['title']}  [{state_of(t)}]  {t['project'] or 'No project'}  {t['branch'] or ''}"
+    )
+    if t["name"]:
+        print(f"Name: {t['name']}")
+    if t["workflow"]:
+        whose = "your" if t["workflow_by"] == "user" else "the lead's"
+        print(f"Workflow: {t['workflow']}, {whose} choice")
+    if t["waiting_on"]:
+        print(f"Waiting on: {t['waiting_on']}")
+    if t["wake_at"]:
+        print(f"Reminder: {t['wake_at']}")
+    print(session_line(store.session(task_id)))
+    for x in store.links(task_id):
+        print(f"- {x['url']} {x['note']}")
+    if t["summary"]:
+        print(f"\n{t['summary']}")
+    for d in store.points(task_id, "decided"):
+        print(f"{d['code']} decided: {d['text']}")
+    for i in store.open_items(task_id):
+        show_item(store, i)
+
+
+def project_here(cfg: config.Config) -> str:
+    """The project of the current folder, which can be a worktree of its repository."""
+
+    here = projects.git_dir(Path.cwd())
+    found = [n for n, p in cfg.projects.items() if here and projects.git_dir(p.path) == here]
+    if len(found) != 1:
+        known = ", ".join(found or cfg.projects) or "none"
+        why = "belongs to several projects" if found else "belongs to no project"
+        raise CabanaError(f"This folder {why}. Pick one with -p: {known}.")
+    return found[0]
+
+
+def add_project(cfg: config.Config, runner: Runner, a) -> None:
+    path = a.path.expanduser().absolute()
+    projects.add(
+        *(cfg, runner, path, a.name, a.base, a.forge, a.forge_host),
+        test=a.test,
+        lint=a.lint,
+        setup=a.setup,
+    )
+    print(f"Added {a.name}.")
+
+
+def list_workflows(cfg: config.Config) -> None:
+    files = workflows.Catalog(cfg.home)
+    for w in files.workflows.values():
+        print(f"{w.name}: {w.description}{'' if w.auto else ' (only you choose it)'}")
+    print(f"Files: {cfg.home / 'workflows'} and {cfg.home / 'agents'}")
+    for line in [*files.problems, *map(workflows.newer, workflows.outdated(cfg.home))]:
+        print(line)
+
+
+def sync(cfg: config.Config) -> None:
+    for name in workflows.install(cfg.home):
+        print(f"Copied {name} to {cfg.home}")
+    for name in workflows.outdated(cfg.home):
+        print(workflows.newer(name))
+    for root in (Path.home() / ".agents/skills", Path.home() / ".claude/skills"):
+        root.mkdir(parents=True, exist_ok=True)
+        for skill in sorted((config.REPO / "skills").iterdir()):
+            link = root / skill.name
+            if link.is_symlink() and link.resolve() == skill:
+                continue
+            if link.exists() or link.is_symlink():
+                raise CabanaError(f"{link} already exists and is not ours. Move it first.")
+            link.symlink_to(skill)
+            print(f"Linked {link}")
+    for p in cfg.projects.values():
+        try:
+            AoRunner(cfg).register(p.path, p.base, p.setup, cfg.harness_for(p.name))
+        except CabanaError as e:
+            raise CabanaError(forge.without_logins(str(e))) from None
+        print(f"Applied settings to {p.name}")
+
+
+def notifier() -> None:
+    """Without it, notifications still come, from terminal-notifier."""
+    try:
+        if robot.build():
+            print(f"Made {robot.app()}, which sends the notifications")
+        if robot.program().exists() and robot.state(robot.program()) == "not requested yet":
+            robot.ask()
+            print('macOS asks whether "cabana" may send notifications. Click Allow.')
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"Notifications keep the icon of terminal-notifier: {e}", file=sys.stderr)
+
+
+def doctor(cfg: config.Config) -> bool:
+    ok = True
+    new = not cfg.projects  # the setup page still shows what is left
+
+    def check(good: bool, text: str, later: bool = False) -> None:
+        nonlocal ok
+        ok &= good or later
+        print(("ok    " if good else "todo  " if later else "FAIL  ") + text)
+
+    def run(*args: str) -> str:
+        try:
+            p = subprocess.run(args, check=False, capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return f"error: {e}"
+        return p.stdout or p.stderr
+
+    pinned = tomllib.loads((config.REPO / "versions.toml").read_text())
+    cursor = cfg.now.models_on("cursor") is not None
+    if new and cursor and not shutil.which("cursor-agent"):
+        check(False, "an agent (choose one on the page)", later=True)
+        cursor = False
+    versions = [("ao", ["version"]), *([("cursor-agent", ["--version"])] if cursor else [])]
+    for tool, args in versions:
+        found = run(tool, *args).strip()
+        check(found.startswith(pinned[tool]), f"{tool} {pinned[tool]} (found {found[:40]})")
+    said = run("cursor-agent", "--list-models") if cursor else ""
+    listed = {line.split(" - ")[0] for line in said.splitlines()}
+    if cursor and cfg.harness == "cursor":
+        for role in config.ROLES:
+            check(cfg.models[role] in listed, f"{role} model {cfg.models[role]}", later=new)
+    for p in cfg.projects.values():
+        for role in config.ROLES if cfg.harness_for(p.name) == "cursor" else ():
+            if model := p.models.get(role):
+                check(model in listed, f"{p.name} {role} model {model}")
+    for role, model in cfg.agents.get("cursor", {}).items():
+        check(model in listed, f"cursor {role} model {model}")
+    if cursor:
+        quick = cfg.quick["cursor"]
+        check(quick in listed, f"quick model {quick}", later=new)
+    if used := {cfg.harness, *cfg.agents, *(cfg.harness_for(p) for p in cfg.projects)} - {"cursor"}:
+        try:  # these agents have no model list to check against
+            agents = {
+                a["id"]: a for a in json.loads(run("ao", "agent", "ls", "--json"))["supported"]
+            }
+        except (ValueError, KeyError, TypeError):
+            agents = {}
+        for h in sorted(used):
+            status = agents.get(h, {}).get("authStatus")
+            # "configured" means ao found a login but has not verified it.
+            unsure = "login not verified, " if status == "configured" else ""
+            check(
+                status in ("authorized", "configured"),
+                f"{h} is installed and logged in ({unsure}its model names are not checked)",
+                later=new,
+            )
+    check(shutil.which("cabana") is not None, "cabana is on PATH")
+    for name in ("cabana-protocol", "cabana-feature", "save"):
+        for root in (".agents", ".claude"):
+            found = (Path.home() / root / "skills" / name).exists()
+            check(found, f"skill {name} in ~/{root} (cabana sync)")
+    for problem in workflows.Catalog(cfg.home).problems:
+        check(False, problem)
+    for p in cfg.projects.values():
+        check(p.path.is_dir(), f"project {p.name} at {p.path}")
+        try:
+            alone = p.path.is_dir() and local.no_remote(p.path)
+        except CabanaError:
+            alone = False
+        if alone:
+            try:
+                local.check(p)
+                check(True, f"{p.name} can merge into local {p.base}")
+            except CabanaError as e:
+                check(False, f"{p.name} can merge into local {p.base} ({e})")
+            continue
+        try:
+            forge.forge_for(p).check()
+            check(True, f"{p.name} can reach {p.forge_host}")
+        except (CabanaError, OSError) as e:
+            check(False, f"{p.name} can reach {p.forge_host} ({e})")
+    check(shutil.which("terminal-notifier") is not None, "terminal-notifier (brew install)")
+    by = "cabana" if robot.sender() != robot.TOOL else robot.TOOL
+    allowed = by == "cabana" or robot.state(by) == "authorized"
+    check(allowed, f"{by} allowed in System Settings > Notifications", later=new)
+    check(service.loaded(), "login service (cabana service install)")
+    check(service.running(cfg.home), "cabana serve is running")
+    return ok
+
+
+def run(a) -> None:
+    if a.cmd in HUMAN_ONLY and os.environ.get("AO_SESSION_ID"):
+        raise CabanaError(f"`cabana {a.cmd}` is for the user, not an agent.")
+    cfg = config.load()
+    store = Store(cfg.home / "cabana.db")
+    ops = Ops(cfg, store, AoRunner(cfg))
+    match a.cmd:
+        case "new":
+            project = a.project or project_here(cfg)
+            cfg.project(project)
+            if a.workflow:
+                workflows.Catalog(cfg.home).workflow(a.workflow)  # refuses an unknown one
+            if a.cloud:
+                cloud.ready(ops, project)
+            with store.tx():
+                task_id = store.new_task(
+                    *(a.title, project, a.body),
+                    name=a.name,
+                    workflow=a.workflow,
+                    cloud=a.cloud,
+                )
+                for url in a.link:
+                    store.add_link(task_id, url)
+            print(f"T{task_id}")
+            if a.start:
+                print(f"Started {ops.start(task_id)}")
+        case "ls":
+            list_tasks(store, a.all)
+        case "show":
+            show_task(store, T(a.task))
+        case "name":
+            if os.environ.get("AO_SESSION_ID") and store.task(T(a.task))["name"]:
+                raise CabanaError(f"{a.task} already has a name. Keep it.")
+            store.rename(T(a.task), a.name)
+        case "link":
+            store.add_link(T(a.task), a.url, a.note)
+        case "links":
+            for x in store.find_links(a.text):
+                print(f"T{x['task_id']} {x['name'] or x['title']}: {x['url']} {x['note']}".rstrip())
+        case "start":
+            print(f"Started {ops.start(T(a.task))}")
+        case "close":
+            state = "waiting" if a.waiting else "blocked" if a.blocked else None
+            if a.wake and not state:
+                raise CabanaError("--wake needs --waiting or --blocked.")
+            ops.close(T(a.task), state, a.waiting or a.blocked, a.wake, a.force)
+        case "resume":
+            ops.resume(T(a.task))
+        case "done":
+            ops.done(T(a.task), a.force)
+        case "answer" | "followup":
+            (ops.answer if a.cmd == "answer" else ops.followup)(Q(a.item), a.text)
+            if not service.running(cfg.home):
+                print("Saved. It is sent when `cabana serve` runs.")
+        case "message":
+            ops.note(T(a.task), a.text)
+            print("Saved. It is sent when the agent is free.")
+        case "approve":
+            said = ops.approve(Q(a.item))
+            item = store.item(Q(a.item))
+            p = json.loads(item["payload"])
+            waits = p.get("before_merge")
+            if p.get("local"):
+                print(said)
+                if store.task(item["task_id"])["state"] == "done":
+                    print(f"T{item['task_id']} is done.")
+            else:
+                then = f"Before merging: {waits}" if waits else "It merges when its checks pass."
+                print(f"Pushed. {said}\n{then}")
+        case "merge":
+            ops.merge(T(a.task))
+            print("Merged. The task finishes when the pipeline passes.")
+        case "worktree-setup":
+            block_push(Path.cwd())
+        case "project":
+            add_project(cfg, ops.runner, a)
+        case "serve":
+            serve(ops)
+        case "open":
+            notify.open_item(Q(a.item), cfg.port)
+        case "service":
+            if a.action == "install":
+                service.install(cfg.home)
+                print(f"Running at http://127.0.0.1:{cfg.port}, and after every login.")
+            else:
+                service.uninstall(cfg.home)
+                print("Removed.")
+        case "workflows":
+            if a.keep:
+                workflows.keep(cfg.home, a.keep)
+            list_workflows(cfg)
+        case "sync":
+            sync(cfg)
+            notifier()
+        case "release":
+            titles = update.release()
+            for t in titles:
+                print(f"- {t}")
+            print("Released." if titles else "Nothing new to release.")
+        case "doctor":
+            if not doctor(cfg):
+                raise SystemExit(1)
+        case "context":
+            print(prompts.context(store, T(a.task)))
+        case (
+            "ask"
+            | "request-push"
+            | "done-step"
+            | "decided"
+            | "reply"
+            | "tell"
+            | "answered"
+            | "workflow"
+            | "level"
+            | "step"
+            | "subagent"
+        ):
+            agent(store, ops, a)
+
+
+def agent(store: Store, ops: Ops, a) -> None:
+    task_id = store.item(Q(a.item))["task_id"] if "item" in a else T(a.task)
+    if runner_id := os.environ.get("AO_SESSION_ID"):
+        own = store.one("SELECT task_id FROM session WHERE runner_id = ?", runner_id)
+        if own and own["task_id"] != task_id:
+            raise CabanaError(f"This chat belongs to T{own['task_id']}, not T{task_id}.")
+    if a.cmd == "ask":
+        item_id = ops.ask(task_id, sys.stdin.read())
+        shown = ops.show(item_id) if runner_id else ""
+        print(point_lines(store, store.item(item_id)))
+        print(f"Asked Q{item_id}.{shown} End your turn now.")
+    elif a.cmd == "request-push":
+        item_id = ops.request_push(task_id, sys.stdin.read())
+        does = "merges" if json.loads(store.item(item_id)["payload"]).get("local") else "pushes"
+        print(point_lines(store, store.item(item_id)))
+        print(f"Requested as Q{item_id}. The user approves and cabana {does}. End your turn now.")
+    elif a.cmd == "done-step":
+        print(f"Reported as Q{ops.done_step(task_id, sys.stdin.read())}. End your turn now.")
+    elif a.cmd == "subagent":
+        if not runner_id:
+            raise CabanaError("`cabana subagent` only works inside a task's chat.")
+        ops.subagent(task_id, a.role, a.doing, sys.stdin.read(), runner_id)
+        print(
+            "Started. Start others that can run beside it, or end your turn. "
+            "You are woken with the result."
+        )
+    elif a.cmd == "tell":
+        print(f"Sent as Q{ops.tell(task_id, sys.stdin.read())}. End your turn now.")
+    elif a.cmd == "reply":
+        ops.reply(Q(a.item), sys.stdin.read(), a.visual)
+        print("Sent. End your turn now.")
+    elif a.cmd == "answered":
+        ops.answered(Q(a.item), a.text)
+        print("Recorded. Carry on with the task.")
+    elif a.cmd in ("workflow", "level"):
+        print(f"Recorded. Follow this now:\n\n{ops.choose_workflow(task_id, a.name)}")
+    elif a.cmd == "step":
+        ops.step(task_id, a.name)
+        print("Recorded. Carry on with the task.")
+    else:
+        print(f"Recorded as {ops.decided(task_id, a.text)}. Carry on with the task.")
+
+
+def main() -> None:
+    try:
+        run(parser().parse_args())
+    except CabanaError as e:
+        sys.exit(f"cabana: {e}")
+    except KeyboardInterrupt:
+        sys.exit(130)

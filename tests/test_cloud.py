@@ -1,0 +1,754 @@
+"""Tasks in the cloud, from start to merge. Cursor and GitHub are stand-ins: an API in memory behind
+the real client, and a bare repository."""
+
+import json
+from dataclasses import replace
+from types import SimpleNamespace
+
+import pytest
+from conftest import sh
+
+from cabana import cloud, forge
+from cabana.config import CabanaError
+from cabana.ops import Ops
+from cabana.runner.base import RunnerError, SessionLost
+from cabana.runner.cursor_cloud import CursorCloud, KeyRefused, Refused
+from cabana.store import Store
+from cabana.supervisor import Supervisor
+from cabana.web.app import view
+from cabana.worktree import git
+
+KEY = "key_never-shown-anywhere"
+ASK = {
+    "kind": "ask",
+    "name": "Login page",
+    "workflow": "complex",
+    "title": "Which store?",
+    "brief": "Sessions need a store.",
+    "options": [
+        {"key": "a", "label": "SQLite", "detail": "No service.", "visual_html": "<p>A</p>"},
+        {"key": "b", "label": "Postgres", "detail": "Needs hosting."},
+    ],
+    "recommend": "a",
+    "undo": "Easy to undo",
+    "risks": ["One server only"],
+    "decided": ["Sessions last 30 days"],
+    "summary": "### Next\nBuild it.",
+    "helpers": [{"role": "planner", "doing": "how to log in"}, {"role": "nobody"}, 7],
+}
+
+
+class FakeCursor(CursorCloud):
+    """Cursor's server, as it answered on 2026-12-28. `lost` drops the answer after the work."""
+
+    def __init__(self):
+        super().__init__(lambda: self.saved)
+        self.saved, self.valid, self.down, self.lost = KEY, True, False, 0
+        self.agents, self.asked = {}, []
+
+    def _call(self, method, path, body=None, key=None):
+        if not self.key():
+            raise KeyRefused("No Cursor API key is saved.")
+        if self.down:
+            raise RunnerError("Cursor could not be reached (URLError).")
+        if not self.valid:
+            raise KeyRefused("Cursor does not accept the saved API key.")
+        self.asked.append((method, path))
+        out = self._answer(method, path.removeprefix("/v1/").split("/"), body)
+        if self.lost and method == "POST":
+            self.lost -= 1
+            raise RunnerError("Cursor could not be reached (TimeoutError).")
+        return out
+
+    def _answer(self, method, path, body):
+        match method, path:
+            case "GET", ["models"]:
+                efforts = ("low", "medium", "high")
+                variants = [{"params": [{"id": "effort", "value": v}]} for v in efforts]
+                return {"items": [{"id": "grok-4.7", "variants": variants}]}
+            case "POST", ["agents"]:
+                if body["agentId"] in self.agents:
+                    raise Refused("agent_id_conflict", "Exists.")
+                self.agents[body["agentId"]] = SimpleNamespace(
+                    body=body, runs=[], archived=False, gone=False
+                )
+                return {"run": {"id": self._begin(body["agentId"], body)}}
+        a = self.agents[path[1]]
+        if a.gone:
+            raise SessionLost("The cloud agent is gone.")
+        match method, path[2:]:
+            case "GET", []:
+                return {"latestRunId": a.runs[-1]["id"]}
+            case "POST", ["runs"]:
+                if a.archived:
+                    raise Refused("agent_archived", "Archived.")
+                if a.runs[-1]["status"] == "RUNNING":
+                    raise Refused("agent_busy", "Busy.")
+                return {"run": {"id": self._begin(path[1], body)}}
+            case "GET", ["runs", run]:
+                return next(r for r in a.runs if r["id"] == run)
+            case "POST", ["runs", run, "cancel"]:
+                next(r for r in a.runs if r["id"] == run)["status"] = "CANCELLED"
+            case "GET", ["usage"]:
+                return {"cost": {"rawCostCents": 50.0 * len(a.runs)}}
+            case "POST", ["archive"]:
+                a.archived = True
+            case "POST", ["unarchive"]:
+                a.archived = False
+        return {}
+
+    def _begin(self, agent, body):
+        runs = self.agents[agent].runs
+        text = body["prompt"]["text"]
+        runs.append({"id": f"run-{len(runs) + 1}", "status": "RUNNING", "text": text})
+        return runs[-1]["id"]
+
+
+class World:
+    def __init__(self, ops, remote, work):
+        self.ops, self.store, self.cursor = ops, ops.store, ops.cloud
+        self.remote, self.work = remote, work
+        self.watch = cloud.Watch(ops)
+
+    def start(self, title="Add login", **kw):
+        self.task = self.store.new_task(title, "app", cloud=True, **kw)
+        self.ops.start(self.task)
+        return self.task
+
+    @property
+    def session(self):
+        return self.store.session(self.task)
+
+    @property
+    def agent(self):
+        return self.cursor.agents[self.session["runner_id"]]
+
+    def end(self, report="", status="FINISHED"):
+        """The agent's turn ends, and cabana looks."""
+        text = json.dumps(report) if isinstance(report, dict) else report
+        self.agent.runs[-1] |= {"status": status, "result": text}
+        return self.watch.round()
+
+    def cards(self):
+        return [(i["kind"], i["title"]) for i in self.store.open_items(self.task)]
+
+    def commit(self, name="login.txt", text="hi"):
+        """What the agent does on the server: commit on the task's branch and push it."""
+        branch = self.store.task(self.task)["branch"]
+        sh("git", "fetch", "-q", "origin", cwd=self.work)
+        sh("git", "checkout", "-q", "-B", branch, f"origin/{branch}", cwd=self.work)
+        (self.work / name).write_text(text)
+        sh("git", "add", "-A", cwd=self.work)
+        sh("git", "commit", "-qm", "work", cwd=self.work)
+        sh("git", "push", "-q", "origin", branch, cwd=self.work)
+        return self.head()
+
+    def head(self):
+        return git(self.work, "rev-parse", "HEAD").strip()
+
+    def push(self, commit=None, **kw):
+        return {
+            "kind": "request-push",
+            "name": "Login page",
+            "commit": commit or self.commit(),
+            "title": "Add a login page",
+            "brief": "Users can log in.",
+            "try_it": "",
+            "risks": [],
+            "decided": [],
+            "summary": "### Done\nAll.",
+        } | kw
+
+    def branches(self):
+        out = git(self.remote, "branch", "--format=%(refname:short)")
+        return set(out.split()) - {"main"}
+
+
+@pytest.fixture
+def world(ops, repo, tmp_path, monkeypatch):
+    remote, work = tmp_path / "remote.git", tmp_path / "server"
+    sh("git", "init", "-q", "--bare", "-b", "main", str(remote), cwd=tmp_path)
+    sh("git", "remote", "add", "origin", str(remote), cwd=repo)
+    sh("git", "push", "-q", "-u", "origin", "main", cwd=repo)
+    sh("git", "clone", "-q", str(remote), str(work), cwd=tmp_path)
+    for k, v in (("email", "a@example.com"), ("name", "agent")):
+        sh("git", "config", f"user.{k}", v, cwd=work)
+    monkeypatch.setattr(forge, "repo_url", lambda p: "https://github.com/me/app")
+    return World(Ops(ops.cfg, ops.store, ops.runner, FakeCursor()), remote, work)
+
+
+def project(world, **kw):
+    now = world.ops.cfg.now
+    now.projects["app"] = now.projects["app"].__class__(**{**now.projects["app"].__dict__, **kw})
+
+
+# starting
+
+
+def test_it_starts_on_its_own_branch_with_all_it_needs(world):
+    world.start()
+    body = world.agent.body
+    text = body["prompt"]["text"]
+    assert body["repos"][0]["startingRef"] == "cabana/T1-add-login"
+    assert world.branches() == {"cabana/T1-add-login"}
+    for part in ("You run in the cloud", "Name the task", "Choose the workflow", "## 2. Build"):
+        assert part in text
+    assert {h["name"] for h in body["customSubagents"]} >= {"builder", "planner", "reviewer"}
+    builder = next(h for h in body["customSubagents"] if h["name"] == "builder")
+    assert builder["model"]["params"] == [{"id": "effort", "value": "low"}]
+    assert "You are the builder" in builder["prompt"] and "Add login" in builder["prompt"]
+    assert not world.ops.runner.started  # nothing on this computer
+
+
+def test_a_quick_task_gets_its_model_and_no_feature_skill(world):
+    world.start(workflow="quick")
+    assert world.session["model"] == "grok-4.7@low"
+    text = world.agent.body["prompt"]["text"]
+    assert "marked this task quick" in text and "Choose the workflow" not in text
+
+
+def test_a_running_task_shows_the_models_it_started_with(world):
+    world.start()
+    now = world.ops.cfg.now
+    world.ops.cfg.now = replace(now, cloud=dict.fromkeys(now.cloud, "newer"))
+    world.end(ASK)
+    [helper] = cloud.subagents(world.store, world.task)
+    assert helper["model"] == now.cloud["strong"]
+
+
+def test_a_start_whose_answer_got_lost_does_not_start_two(world):
+    world.cursor.lost = 1
+    with pytest.raises(RunnerError):
+        world.start()
+    assert world.store.session(world.task) is None
+    world.ops.start(world.task)
+    assert len(world.cursor.agents) == 1 and world.session["run_id"] == "run-1"
+
+
+def on_gitlab(world, monkeypatch):
+    project(world, forge="gitlab", forge_host="gitlab.com")
+    monkeypatch.setattr(forge, "repo_url", lambda p: "https://gitlab.com/me/app")
+
+
+@pytest.mark.parametrize("kind", ["github", "gitlab"])
+def test_not_on_your_own_server(world, kind):
+    project(world, forge=kind, forge_host="git.example.com")
+    with pytest.raises(CabanaError, match="not on github.com or gitlab.com"):
+        world.start()
+
+
+def test_a_project_on_gitlab(world, monkeypatch):
+    on_gitlab(world, monkeypatch)
+    world.start()
+    assert world.agent.body["repos"][0]["url"] == "https://gitlab.com/me/app"
+    assert world.branches() == {"cabana/T1-add-login"}
+
+
+@pytest.mark.parametrize(
+    "said",
+    ["[invalid_argument] Error", "The SCM integration does not have access to repository me/app."],
+)
+def test_a_repository_on_gitlab_that_cursor_cannot_use(world, monkeypatch, said):
+    def refuse(*args):
+        raise Refused("validation_error", said)
+
+    on_gitlab(world, monkeypatch)
+    monkeypatch.setattr(world.cursor, "create", refuse)
+    with pytest.raises(CabanaError, match="Sync Repos"):
+        world.start()
+    assert not world.branches()
+
+
+def test_without_a_key_nothing_is_pushed(world):
+    world.cursor.saved = None
+    with pytest.raises(CabanaError, match="setup page"):
+        world.start()
+    assert not world.branches()
+
+
+def test_a_repository_that_cursor_cannot_use(world, monkeypatch):
+    def refuse(*args):
+        raise Refused("validation_error", "No access to repository me/app to verify.")
+
+    monkeypatch.setattr(world.cursor, "create", refuse)
+    with pytest.raises(CabanaError, match="Allow it under"):
+        world.start()
+    assert not world.branches()  # nothing is left behind
+
+
+def test_unpushed_commits_are_named(world, repo):
+    sh("git", "commit", "-q", "--allow-empty", "-m", "mine", cwd=repo)
+    world.start()
+    assert world.cards() == [("reminder", "Started without your unpushed commits on main")]
+
+
+def test_its_lead_can_be_picked_until_it_starts(world):
+    task = world.store.new_task("X", "app", cloud=True)
+    lead = lambda: world.ops.lead(world.store.task(task))["model"]
+    with pytest.raises(CabanaError, match="runs on Cursor"):
+        world.ops.pick_lead(task, "codex", "other")
+    world.ops.pick_lead(task, "cursor", "grok-4.7@medium")  # the standard one
+    assert world.store.task(task)["lead"] is None and lead() == "grok-4.7@medium"
+    world.ops.pick_lead(task, "cursor", "grok-4.7@high")
+    assert lead() == "grok-4.7@high"
+    agent = world.ops.start(task)
+    body = world.cursor.agents[agent].body
+    assert body["model"]["params"] == [{"id": "effort", "value": "high"}]
+    cheap = [{"id": "effort", "value": "low"}]
+    assert cheap in [a["model"]["params"] for a in body["customSubagents"]]
+    assert world.store.session(task)["model"] == "grok-4.7@high"
+    with pytest.raises(CabanaError, match="has started"):
+        world.ops.pick_lead(task, "cursor", "grok-4.7@low")
+
+
+def test_another_lead_ends_a_quick_task_in_the_cloud(world):
+    task = world.store.new_task("X", "app", cloud=True, workflow="quick")
+    world.ops.pick_lead(task, "cursor", "grok-4.7@low")
+    t = world.store.task(task)
+    assert (t["workflow"], t["lead"]) == ("quick", None)
+    world.ops.pick_lead(task, "cursor", "grok-4.7@medium")
+    t = world.store.task(task)
+    assert (t["workflow"], t["lead"]) == (None, None)
+
+
+# reports
+
+
+def test_a_question_becomes_a_card_and_the_answer_goes_back(world):
+    world.start()
+    assert world.watch.round() is None and not world.cards()  # still working
+    world.end(ASK)
+    [item] = world.store.open_items(world.task)
+    assert item["kind"] == "decision" and world.store.task(world.task)["name"] == "Login page"
+    assert world.store.task(world.task)["workflow"] == "complex"
+    shown = json.loads(item["options"])[0]["visual"]
+    assert (world.ops.cfg.home / "files" / "T1" / shown).read_text() == "<p>A</p>"
+    world.watch.round()
+    assert len(world.store.open_items(world.task)) == 1
+    world.ops.answer(item["id"], "a")
+    world.watch.round()
+    assert "a. SQLite" in world.agent.runs[-1]["text"] and len(world.agent.runs) == 2
+    assert world.session["turn_open"] and world.session["run_id"] == "run-2"
+
+
+def test_sub_agents_show_as_steps(world):
+    world.start()
+    world.end(ASK)
+    state = view(world.ops, Supervisor(world.ops), world.task)
+    steps = {s["name"]: s for s in state["detail"]["steps"]}
+    assert steps["Plan"]["agent"]["doing"] == "how to log in"
+    assert state["detail"]["cost"]["usd"] == 0.5
+    assert state["detail"]["chat_url"].startswith("https://cursor.com/agents/bc-")
+
+
+def test_a_reply_a_message_and_finished_work(world):
+    world.start(name="Login")
+    world.end(ASK)
+    [item] = world.store.open_items(world.task)
+    world.ops.followup(item["id"], "Why?")
+    world.watch.round()
+    world.end({"kind": "reply", "item": f"Q{item['id']}", "text": "Because."})
+    assert [m["body"] for m in world.store.thread(item["id"])] == ["Why?", "Because."]
+    world.ops.answer(item["id"], "a")
+    world.watch.round()
+    world.end({"kind": "done-step", "text": "Found it.", "decided": ["Kept the old one"]})
+    assert world.cards() == [("finished", "Finished: Add login")]
+    assert "Kept the old one" in [p["text"] for p in world.store.points(world.task, "decided")]
+
+
+def test_a_reply_to_a_question_you_answered_meanwhile_is_dropped(world):
+    world.start()
+    world.end(ASK)
+    [item] = world.store.open_items(world.task)
+    world.ops.followup(item["id"], "Why?")
+    world.watch.round()
+    world.ops.answer(item["id"], "a")
+    world.end({"kind": "reply", "item": f"Q{item['id']}", "text": "Because."})
+    world.watch.round()
+    assert "Answer to Q" in world.agent.runs[-1]["text"]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "I am done.",
+        "",
+        "[]",
+        '{"kind": "party"}',
+        {**ASK, "options": 3},
+        {**ASK, "brief": "x " * 50},
+    ],
+)
+def test_a_bad_report_goes_back_twice_and_then_to_you(world, bad):
+    world.start(name="Login")
+    for n in (1, 2):
+        world.end(bad)
+        assert not world.cards()
+        world.watch.round()
+        assert "Your report was rejected" in world.agent.runs[-1]["text"]
+        assert len(world.agent.runs) == n + 1
+    world.end(bad)
+    assert world.cards() == [("stopped", "Its reports were rejected")]
+    world.ops.resume(world.task)
+    world.watch.round()
+    world.end(f"Here it is:\n```json\n{json.dumps(ASK)}\n```")
+    assert world.cards() == [("decision", "Which store?")]
+
+
+# pushing
+
+
+def test_a_push_is_tested_here_and_approved_as_usual(world, repo, monkeypatch):
+    project(world, setup=["echo made > made.tmp"], test=["test -f login.txt && rm made.tmp"])
+    world.start()
+    commit = world.commit()
+    world.end(world.push(commit))
+    [item] = world.store.open_items(world.task)
+    p = json.loads(item["payload"])
+    assert p["commit"] == commit and p["checks"] == ["Tests"] and p["added"] == 1
+    assert not (world.ops.cfg.home / "files" / "T1" / "checks").exists()
+    assert len(git(repo, "worktree", "list").splitlines()) == 1
+    host = SimpleNamespace(
+        find_pr=lambda b: None, create_pr=lambda *a: "https://github.com/me/app/pull/1"
+    )
+    monkeypatch.setattr(forge, "forge_for", lambda p: host)
+    world.ops.approve(item["id"])
+    assert world.agent.archived and world.session["closed_at"]
+
+
+def test_a_failed_test_goes_back_to_the_agent(world):
+    project(world, test=["echo broken; false"])
+    world.start()
+    world.end(world.push())
+    world.watch.round()
+    assert not world.cards() and "broken" in world.agent.runs[-1]["text"]
+
+
+def test_a_report_about_another_commit_is_refused(world):
+    world.start()
+    world.commit()
+    world.end(world.push("0" * 40))
+    world.watch.round()
+    assert "Push your work" in world.agent.runs[-1]["text"]
+
+
+def test_an_approval_covers_only_the_commit_you_saw(world):
+    world.start()
+    world.end(world.push())
+    [item] = world.store.open_items(world.task)
+    world.commit("more.txt")
+    with pytest.raises(CabanaError, match="moved"):
+        world.ops.approve(item["id"])
+
+
+def test_github_being_away_is_not_the_agents_fault(world, monkeypatch):
+    world.start()
+    report = world.push()
+    real = forge.run
+
+    def offline(*args, **kw):
+        raise CabanaError("git fetch: Could not resolve host")
+
+    monkeypatch.setattr(forge, "run", offline)
+    assert "resolve host" in world.end(report)
+    assert world.session["turn_open"] and not world.session["rejected"]
+    monkeypatch.setattr(forge, "run", real)
+    world.watch.round()
+    assert world.cards() == [("push", "Add a login page")]
+
+
+def test_leftovers_of_an_interrupted_check_do_not_matter(world, repo):
+    world.start()
+    left = world.ops.cfg.home / "files" / "T1" / "checks"
+    sh("git", "worktree", "add", "-q", "--detach", str(left), "main", cwd=repo)
+    (left / "junk").write_text("x")
+    world.end(world.push())
+    assert world.cards() == [("push", "Add a login page")]
+
+
+def test_a_failed_pipeline_sends_the_log_itself(world, monkeypatch):
+    world.start()
+    world.end(world.push())
+    payload = json.dumps({"label": "x", "failed": [["ci", "u"]], "url": "u"})
+    world.store.add_item(world.task, "stopped", "Pipeline failed", "ci", payload=payload)
+    [push, _] = world.store.open_items(world.task)
+    world.store.set("item", push["id"], state="answered", answer="Approved. https://x")
+    log = SimpleNamespace(name="ci", url="u", text="start\n" + "x\n" * 200 + "the cause")
+    host = SimpleNamespace(failed_logs=lambda name, url: [log])
+    monkeypatch.setattr(forge, "forge_for", lambda p: host)
+    world.ops.resume(world.task)
+    world.watch.round()
+    text = world.agent.runs[-1]["text"]
+    assert "the cause" in text and "start\n" in text and str(world.ops.cfg.home) not in text
+
+
+# outages
+
+
+def restarted(world):
+    """cabana stopped and started again: only the database is left."""
+    store = Store(world.ops.cfg.home / "cabana.db")
+    world.ops = Ops(world.ops.cfg, store, world.ops.runner, world.cursor)
+    world.store, world.watch = store, cloud.Watch(world.ops)
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_offline_changes_nothing(world, restart):
+    world.start()
+    world.agent.runs[-1] |= {"status": "FINISHED", "result": json.dumps(ASK)}
+    world.cursor.down = True
+    for _ in range(5):
+        assert "could not be reached" in world.watch.round()
+    assert not world.cards() and world.session["turn_open"]
+    if restart:
+        restarted(world)
+    world.cursor.down = False
+    assert world.watch.round() is None
+    assert world.cards() == [("decision", "Which store?")]
+
+
+@pytest.mark.parametrize("restart", [False, True])
+@pytest.mark.parametrize("arrived", [False, True])
+def test_an_answer_is_neither_lost_nor_sent_twice(world, monkeypatch, arrived, restart):
+    monkeypatch.setattr(cloud, "RETRY", cloud.timedelta())
+    world.start()
+    world.end(ASK)
+    world.ops.answer(world.store.open_items(world.task)[0]["id"], "a")
+    if arrived:
+        world.cursor.lost = 1
+    else:
+        world.cursor.down = True
+    assert "could not be reached" in world.watch.round()
+    assert world.store.pending(world.task)[0]["error"]
+    world.cursor.down = False
+    if restart:
+        restarted(world)
+    world.watch.round()
+    assert not world.store.pending(world.task)
+    assert [("SQLite" in r["text"]) for r in world.agent.runs[1:]] == [True]
+    world.end({"kind": "done-step", "text": "Done."})
+    assert world.cards() == [("finished", "Finished: Add login")]
+
+
+def test_a_refused_key_gives_one_card_until_it_works(world):
+    world.start()
+    world.agent.runs[-1] |= {"status": "FINISHED", "result": json.dumps(ASK)}
+    world.cursor.valid = False
+    for _ in range(3):
+        assert "does not accept" in world.watch.round()
+    [card] = world.store.open_items(world.task)
+    assert card["title"] == "Cursor needs a new API key"
+    world.ops.dismiss(card["id"])
+    world.watch.round()
+    assert not world.cards()  # not again
+    world.cursor.valid = True
+    world.watch.round()
+    assert world.cards() == [("decision", "Which store?")]
+
+
+def test_a_turn_that_fails_gets_one_more(world):
+    world.start()
+    world.end(status="ERROR")
+    world.watch.round()
+    assert len(world.agent.runs) == 2 and not world.cards()
+    world.end(status="EXPIRED")
+    assert world.cards() == [("stopped", "Stopped early twice")]
+
+
+def test_one_you_cancelled_at_cursor_waits_for_you(world):
+    world.start()
+    world.end(status="CANCELLED")
+    assert world.cards() == [("stopped", "Stopped at Cursor")]
+
+
+def test_a_new_agent_takes_over_from_one_that_is_gone(world):
+    world.start()
+    world.commit()
+    world.end(ASK)
+    first = world.agent
+    first.gone = True
+    world.ops.answer(world.store.open_items(world.task)[0]["id"], "a")
+    world.watch.round()
+    text = world.agent.runs[0]["text"]
+    assert world.agent is not first and len(world.cursor.agents) == 2
+    assert "Its commits are on this branch" in text and "a. SQLite" in text
+    assert "You run in the cloud" in text and world.agent.body["repos"][0]["startingRef"]
+    assert not world.store.pending(world.task) and world.session["turn_open"]
+
+
+def test_one_bad_task_does_not_hold_up_another(world):
+    world.start("First")
+    world.agent.runs.clear()  # makes the stand-in fail in an unexpected way
+    first = world.task
+    world.start("Second")
+    world.end(ASK)
+    assert world.cards() == [("decision", "Which store?")]
+    assert not world.store.open_items(first)
+
+
+def test_the_local_loop_leaves_cloud_tasks_alone(world):
+    world.start()
+    world.end(ASK)
+    world.ops.answer(world.store.open_items(world.task)[0]["id"], "a")
+    world.cursor.down = True
+    local = world.store.new_task("Here", "app", name="Here")
+    world.ops.start(local)
+    asked = len(world.cursor.asked)
+    Supervisor(world.ops).tick()
+    assert len(world.cursor.asked) == asked and world.store.pending(world.task)
+    assert world.store.session(local)["status"] == "idle"
+
+
+# ending
+
+
+def test_cancelling_removes_an_empty_branch(world):
+    world.start()
+    world.ops.cancel(world.task)
+    assert world.agent.archived and world.agent.runs[-1]["status"] == "CANCELLED"
+    assert not world.branches() and not world.store.events(world.task, "kept")
+
+
+def test_cancelling_keeps_a_branch_with_work(world):
+    world.start()
+    world.commit()
+    world.ops.cancel(world.task)
+    assert world.branches() == {"cabana/T1-add-login"}
+    assert "kept on GitHub" in world.store.events(world.task, "kept")[0]["body"]
+
+
+def test_a_task_you_cancel_during_the_tests_gets_no_card(world):
+    world.start()
+    report = world.push()
+    s = world.session
+    world.ops.cancel(world.task)
+    world.watch._take(s, json.dumps(report))
+    assert not world.cards() and not world.store.pending(world.task)
+
+
+def test_closing_a_working_task_needs_force(world):
+    world.start()
+    with pytest.raises(CabanaError, match="working"):
+        world.ops.close(world.task)
+    world.ops.close(world.task, force=True)
+    assert world.agent.archived
+    world.ops.resume(world.task)
+    world.watch.round()
+    assert not world.agent.archived and world.session["turn_open"]
+
+
+def test_the_key_is_nowhere(world, capfd):
+    world.start()
+    world.end(ASK)
+    world.cursor.valid = False
+    world.ops.answer(world.store.open_items(world.task)[0]["id"], "a")
+    world.watch.round()
+    page = json.dumps(view(world.ops, Supervisor(world.ops), world.task))
+    out = capfd.readouterr()
+    files = [p.read_bytes() for p in world.ops.cfg.home.rglob("*") if p.is_file()]
+    assert KEY not in page + out.out + out.err and not any(KEY.encode() in f for f in files)
+    assert all(KEY not in r["text"] for r in world.agent.runs)
+
+
+# the page and the command line
+
+
+def test_a_new_task_in_the_cloud_is_checked_first(world):
+    from fastapi.testclient import TestClient
+
+    from cabana.web.app import create_app
+
+    host = f"http://127.0.0.1:{world.ops.cfg.port}"
+    app = create_app(Supervisor(world.ops))
+    web = TestClient(app, base_url=host, headers={"Origin": host})
+    data = {"title": "Fix it", "project": "app", "cloud": True}
+    world.cursor.saved = None
+    assert "setup page" in web.post("/api/tasks", json=data).json()["detail"]
+    world.cursor.saved = KEY
+    said = web.post("/api/tasks", json=data).json()
+    assert said["cloud"] and said["tasks"][0]["cloud"] and KEY not in json.dumps(said)
+    project(world, forge="gitlab", forge_host="git.example.com")
+    assert "github.com" in web.post("/api/tasks", json=data).json()["detail"]
+    assert len(world.store.tasks()) == 1
+
+
+def test_a_failed_check_shows_on_its_own_task(world):
+    world.start()
+    world.cursor.down = True
+    world.watch.round()
+    sup = Supervisor(world.ops)
+    sup.cloud_errors = dict(world.watch.seen)
+    [t] = view(world.ops, sup)["tasks"]
+    assert "could not be reached" in t["away"] and t["line"] == "Working"
+
+
+# which projects can run there
+
+
+@pytest.fixture
+def checks(world, monkeypatch):
+    world.cursor.repositories = lambda: ["https://github.com/Me/App"]
+    return cloud.Checks(world.ops)
+
+
+def test_a_project_that_can_run_in_the_cloud(checks):
+    assert checks.round() == {"app": {"problem": None, "warnings": []}}
+
+
+def test_nothing_is_checked_without_a_key(world, checks):
+    world.cursor.saved = None
+    assert checks.round() == {}
+
+
+@pytest.mark.parametrize("kind", ["github", "gitlab"])
+def test_a_project_elsewhere_is_a_problem(world, checks, kind):
+    project(world, forge=kind, forge_host="git.example.com")
+    assert checks.round()["app"]["problem"] == "Not on github.com or gitlab.com"
+
+
+def test_gitlab_is_missing_from_cursors_list_without_a_warning(world, checks, monkeypatch):
+    on_gitlab(world, monkeypatch)
+    monkeypatch.setattr(world.cursor, "repositories", lambda: pytest.fail("nothing to look up"))
+    assert checks.round() == {"app": {"problem": None, "warnings": []}}
+    project(world, base="next")
+    assert checks.round()["app"]["problem"] == "No next branch on GitLab"
+
+
+def test_a_project_without_an_address_is_a_problem(checks, monkeypatch):
+    monkeypatch.setattr(forge, "repo_url", lambda p: None)
+    assert checks.round()["app"]["problem"] == "No GitHub address"
+
+
+def test_a_base_branch_that_is_only_here_is_a_problem_until_pushed(world, checks, repo):
+    sh("git", "branch", "next", cwd=repo)
+    project(world, base="next")
+    assert checks.round()["app"]["problem"] == "No next branch on GitHub"
+    sh("git", "push", "-q", "origin", "next", cwd=repo)
+    assert checks.round()["app"]["problem"] is None  # at once
+
+
+def test_offline_stops_nothing(world, checks, repo, monkeypatch):
+    def offline(*args, **kw):
+        raise RunnerError("offline")
+
+    project(world, base="next")
+    monkeypatch.setattr(cloud, "_remote", offline)
+    world.cursor.repositories = offline
+    assert checks.round() == {"app": {"problem": None, "warnings": []}}
+
+
+def test_what_the_agent_would_lack_is_a_warning(world, checks, repo):
+    asked = []
+    world.cursor.repositories = lambda: asked.append(1) or ["https://github.com/me/other"]
+    sh("git", "commit", "-q", "--allow-empty", "-m", "mine", cwd=repo)
+    found = checks.round()["app"]
+    assert found["problem"] is None
+    assert [x["text"] for x in found["warnings"]] == [
+        "Cursor may not have access to me/app.",
+        "The cloud agent will not see your 1 unpushed commit on main.",
+    ]
+    checks.round()
+    assert len(asked) == 1  # Cursor's limit is strict
+    world.cursor.known = world.cursor.saved = "another"
+    checks.round()
+    assert len(asked) == 2

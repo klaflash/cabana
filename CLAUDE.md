@@ -1,0 +1,31 @@
+# Cabana
+
+- Requirements: read [REQUIREMENTS.md](REQUIREMENTS.md) before designing or changing behavior.
+- The plan, past decisions and the backlog are in `PLAN.md` in the main checkout, if it exists. It is private and ignored by Git: never commit it or copy from it into a tracked file.
+- This repository is public. Keep names of private projects, local paths and personal details out of code, tests, examples and commit messages.
+
+## Git
+
+- Commit, push and merge finished work to `main` without asking, once the tests pass. Then delete its branch and worktree.
+
+## UI
+
+- The source is in `ui/`. `src/cabana/web/static/` is its build output: never edit it by hand.
+- After changing `ui/`, run `npm run build` there and commit the result with the source. The first time, run `npm ci` in `ui/`.
+- To work on it with fake data, run `uv run python tests/browser/server.py`, then `npm run dev` in `ui/`, and open http://localhost:5173/static/.
+- The browser tests in `tests/browser/` run with `uv run pytest`. The first time, run `uv run playwright install chromium`.
+
+## Frontend Design Rules
+
+- Existing project design tokens and conventions take precedence.
+- Use Impeccable for visual direction, layout, typography, usability, design audits, and final polish.
+- Use shadcn/ui as the primary component foundation.
+- Use Beautiful UI for specialized AI and agent interactions.
+- Adapt all components to the project's shared design tokens.
+- Use pick-ui-library only when existing dependencies and components do not adequately solve the problem.
+- Draw icons in the style of Medium: simple outlines with a thin, even line and no fill. Follow the navigation icons (`THIN` in `ui/src/components/icons.tsx`).
+- Make the main action button white with dark text, in every theme: the default `Button` variant. Never gray while it can be clicked. Gray means disabled.
+- Prioritize application usability and workflow efficiency.
+- Do not introduce redundant component libraries.
+- Do not independently redefine typography, spacing, colors, border radii, or animation conventions per feature.
+- Invoke each skill only when relevant to its responsibility.

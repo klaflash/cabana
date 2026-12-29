@@ -1,0 +1,163 @@
+"""A task's steps: what is done, what is happening now and what is still to come.
+
+The workflow's file names the first ones. cabana works out where the lead is from what it already
+knows, so the lead reports only what cabana cannot see (`cabana step`).
+"""
+
+import os
+from datetime import datetime
+from itertools import zip_longest
+
+from cabana.ops import Ops
+from cabana.store import Store
+from cabana.workflows import Catalog, Step, checks_step
+
+UNSIZED = (Step("Build", "builder"),)  # until the workflow is known, or if its file is gone
+YOURS = "Your approval"
+# What follows the workflow's own steps, counted from its last one.
+FIX, TESTS, APPROVAL, OVER = range(4)
+
+
+def progress(agent: dict) -> str:
+    """The state of a sub-agent's step. In a closed chat the runner no longer says how it ended."""
+    known = {"working": "now", "needs_input": "now", "done": "done"}
+    known |= {"stopped": "failed", "failed": "failed"}
+    return known.get(agent["state"]) or ("done" if agent["done_at"] else "now")
+
+
+def running_checks(session) -> bool:
+    """`cabana request-push` is running the tests. A killed one leaves its ID, so look for it."""
+    if not session or not session["checks_pid"]:
+        return False
+    try:
+        os.kill(session["checks_pid"], 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass  # it exists
+    return True
+
+
+def where(store: Store, t, steps: tuple[Step, ...], agents: list[dict]) -> int:
+    """The workflow's step the lead is at, or waits at while a sub-agent runs. After the last one,
+    the number of steps."""
+    names = [s.name for s in steps]
+    said = [e["body"] for e in store.events(t["id"], "step") if e["body"] in names]
+    told = names.index(said[-1]) if said else 0
+    ran = {n: a for n, s in enumerate(steps) for a in agents if s.role == a["role"].lower()}
+    if not ran:
+        return told
+    reached = max(ran)
+    last = ran[reached]
+    if progress(last) != "done":
+        return max(told, reached)  # it runs, or the lead tries again
+    if steps[reached].ask and not any(
+        i["kind"] == "decision" and i["answered_at"] > (last["started_at"] or "")
+        for i in store.answered(t["id"])
+    ):
+        return max(told, reached)  # the lead reads the result and asks you about it
+    return max(told, reached + 1)
+
+
+def stage_of(steps: list[dict], line: str) -> str:
+    """The step whose time runs now: the lead's while it works, or yours while a push waits. Empty
+    while a sub-agent works, which has its own times, or while nobody does."""
+    now = next((s["name"] for s in steps if s["state"] == "now" and not s["agent"]), "")
+    return now if now == YOURS or line == "Working" else ""
+
+
+def times(store: Store, task_id: int) -> dict[str, dict]:
+    """For each step the lead or you were at: the seconds so far, and since when it runs again."""
+    out: dict[str, dict] = {}
+    log = store.events(task_id, "stage")
+    for e, after in zip_longest(log, log[1:]):
+        if not e["body"]:
+            continue
+        spent = out.setdefault(e["body"], {"spent": 0, "since": None})
+        if after:
+            ran = datetime.fromisoformat(after["created_at"]) - datetime.fromisoformat(
+                e["created_at"]
+            )
+            spent["spent"] += ran.total_seconds()
+        else:
+            spent["since"] = e["created_at"]
+    return out
+
+
+def steps_of(ops: Ops, t, agents: list[dict], line: str) -> list[dict]:
+    """Each step's name, state (done, now, next or failed) and the sub-agent that does it.
+    A step without one has its own time, or None if cabana did not record it."""
+    store = ops.store
+    session = store.session(t["id"])
+    if not session:
+        return []
+    files: Catalog = ops.files(t["id"])
+    timed = times(store, t["id"])
+
+    def step(name: str, state: str, agent: dict | None = None) -> dict:
+        time = None if agent or state == "next" else timed.get(name)
+        return {"name": name, "state": state, "agent": agent, "time": time}
+
+    def of_agent(a: dict, name: str | None = None) -> dict:
+        role = files.roles.get(a["role"].lower())
+        return step(name or (role.step if role else a["role"]), progress(a), a)
+
+    items = store.open_items(t["id"])
+    finished = t["state"] == "done" or any(i["kind"] == "finished" for i in items)
+    shipped = store.shipped(t["id"]) if finished else None
+    if finished and not shipped:
+        return [of_agent(a) for a in agents]  # without a push, others may not have run
+
+    pushes = [i for i in store.answered(t["id"]) if i["kind"] == "push"]
+    if shipped:  # a later request never shipped
+        pushes = [i for i in pushes if i["id"] <= shipped["id"]]
+    checking = running_checks(session)
+    working = line in ("Working", "Sending", "Not delivered, retrying")
+    if not (t["workflow"] or agents or pushes or checking or items):
+        return [step("Choose the workflow", "now")] if working else []
+
+    flow = files.workflows.get(t["workflow"])
+    steps = flow.steps if flow else UNSIZED
+    end = len(steps)
+    # You approved, and the agent has not been asked for anything since.
+    over = finished or (store.pr_open(t["id"]) and not working)
+    changing = len(pushes) > over
+    if over:
+        at = end + OVER
+    elif any(i["kind"] == "push" for i in items):
+        at = end + APPROVAL
+    elif checking:
+        at = end + TESTS
+    elif changing:
+        at = end + FIX
+    else:  # past the last step, the lead is still finishing it, until it requests the push
+        at = min(where(store, t, steps, agents), end - 1)
+    waits = any(progress(a) == "now" for a in agents)
+
+    def by_lead(n: int, name: str) -> dict:
+        now = "next" if waits else "now"
+        return step(name, "done" if n < at else now if n == at else "next")
+
+    said = {e["body"] for e in store.events(t["id"], "step")}
+    out = [of_agent(a) for a in agents if a["role"].lower() not in {s.role for s in steps}]
+    skipped = False  # the last step before this one
+    for n, s in enumerate(steps):
+        own = [of_agent(a, s.name) for a in agents if s.role == a["role"].lower()]
+        out += own
+        if own and own[-1]["state"] != "failed":
+            skipped = False
+            if n == at and not waits:
+                own[-1]["state"] = "now"
+            continue
+        seen = own or n >= at or s.name in said
+        # What the lead does after a skipped step, like fixing what a review found, went with it.
+        skipped = not seen and (s.optional or (skipped and not s.role))
+        if not skipped:
+            out.append(by_lead(n, s.name))
+    if changing:
+        out.append(by_lead(end + FIX, "Make changes"))
+    project = ops.cfg.projects.get(t["project"])
+    if project and (project.test or project.lint):
+        out.append(by_lead(end + TESTS, checks_step(project)))
+    out.append(by_lead(end + APPROVAL, YOURS))
+    return out

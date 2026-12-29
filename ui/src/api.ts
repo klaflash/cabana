@@ -1,0 +1,348 @@
+// The API's shape. It follows view() in src/cabana/web/app.py.
+
+export type Status =
+  | 'need'
+  | 'stopped'
+  | 'finished'
+  | 'undelivered'
+  | 'working'
+  | 'idle'
+  | 'waiting'
+  | 'blocked'
+  | 'done'
+  | 'cancelled';
+
+export interface Option {
+  key: string;
+  label: string;
+  detail: string;
+  recommended: boolean;
+  visual: string | null;
+}
+
+export interface Push {
+  checks: string[];
+  files: number;
+  added: number;
+  removed: number;
+  commit: string;
+  pushed: boolean;
+  local: string | null; // without a remote, the branch it merges into
+  error: string | null;
+  before_merge: string | null; // HTML
+}
+
+/** A risk or decision, numbered within its task so you can refer to it. */
+export interface Point {
+  code: string; // R1 or D1
+  html: string;
+  major?: true; // a risk that stands out
+}
+
+export type Message = { by: 'agent'; html: string } | { by: 'you'; text: string };
+
+export interface Item {
+  id: number;
+  task: number;
+  project: string;
+  name: string;
+  kind: 'decision' | 'push' | 'finished' | 'stopped' | 'reminder';
+  title: string;
+  brief: string; // HTML
+  visual: string | null;
+  options: Option[];
+  push: Push | null;
+  undo: string | null; // HTML: the cost of choosing wrong, on questions
+  risks: Point[] | null; // null: this kind of card has no such list
+  decided: Point[] | null;
+  failed: string | null;
+  reply: boolean;
+  ready: string | null;
+  manual: string | null; // the pipeline that waits for a click on GitLab
+  pipeline: string | null;
+  conflict: string | null; // the pull request that conflicts with the base branch
+  created_at: string;
+  model: string | null;
+  agent: string | null; // whose model it is. null for chats from before cabana recorded it
+  thread: Message[];
+  waiting: 'sending' | 'replying' | 'failed' | null;
+  error: string | null;
+  has_chat: boolean;
+  cloud: boolean; // its agent runs on Cursor's servers
+  chat_url: string | null;
+}
+
+/** A card you answered. */
+export interface Answered extends Item {
+  answer: string;
+  answered_at: string;
+  picked: string | null; // the option's key, unless you wrote your own answer
+}
+
+export interface Subagent {
+  role: string;
+  doing: string;
+  model: string;
+  state: string;
+  started_at: string | null;
+  done_at: string | null; // null while it works, or if cabana did not see it finish
+}
+
+/** How long the lead worked on a step, or how long an approval waited for you. */
+export interface StepTime {
+  spent: number; // seconds, without the time since `since`
+  since: string | null; // null: it does not run now
+}
+
+/** One step of a task. cabana works these out in src/cabana/web/steps.py. */
+export interface Step {
+  name: string;
+  state: 'done' | 'now' | 'next' | 'failed';
+  agent: Subagent | null; // null: the lead or you do it
+  time: StepTime | null; // of a step without a sub-agent. null: not recorded, or not started
+}
+
+export interface Task {
+  id: number;
+  project: string; // empty: saved without one
+  name: string;
+  title: string;
+  status: Status;
+  line: string;
+  card: boolean; // it has one in the queue
+  agent: { status: Status; line: string } | null; // while the line above is about an open card
+  working_since: string | null;
+  cloud: boolean;
+  away: string | null; // why cabana cannot check on it in the cloud right now
+  done_at: string | null;
+  steps: Step[];
+  cost: Total | null; // null: not over yet, or not known
+}
+
+/** What a finished task shipped, from its last approved push request. */
+export interface Past {
+  id: number;
+  title: string; // the task's own, without such a request
+  brief: string | null; // HTML. null: there is no such request
+  text: string; // the brief as written, for search
+  try_it: string | null; // HTML
+  visual: string | null;
+  pr_url: string | null;
+}
+
+/** The lead's model, like `claude-opus-5-6@low`, and the agent whose list it is from. */
+export interface Lead {
+  agent: string;
+  model: string;
+}
+
+/** What a task cost at API prices, in dollars. */
+export interface Total {
+  usd: number;
+  complete: boolean; // false: part of it is not known, so this is a minimum
+}
+
+export interface Cost extends Total {
+  chats: { role: string; doing: string; model: string; usd: number | null }[]; // the lead first
+}
+
+/** One file in ~/.cabana/workflows. */
+export interface Workflow {
+  name: string; // also its command
+  label: string;
+  description: string;
+  auto: boolean; // the lead may choose it
+  model: Role | 'quick'; // the setting that says what the lead runs on
+}
+
+export interface Detail {
+  id: number;
+  body: string; // HTML
+  workflow: string | null; // null: the lead has not chosen yet
+  workflow_by: 'user' | 'lead' | null;
+  summary: string; // HTML
+  links: { url: string; note: string }[];
+  unsent: string[];
+  decisions: { point: Point | null; card: Answered | null }[]; // a point: the agent decided alone
+  branch: string | null;
+  pr_url: string | null;
+  merged: boolean; // its pull request
+  kept: string | null; // why a cancelled task's folder and branch are still there, and where
+  wake_at: string | null;
+  waiting: string | null;
+  chat: 'open' | 'closed' | null;
+  chat_url: string | null;
+  working: boolean;
+  model: string | null;
+  agent: string | null; // like an item's
+  lead: Lead | null; // what it will start on. null once it has a chat or is done
+  steps: Step[];
+  cost: Cost | null; // null: not started, or its agent does not report it, like Cursor
+}
+
+export interface Link {
+  id: number;
+  url: string;
+  note: string;
+  title: string;
+  project: string;
+  created_at: string;
+  task: number;
+  name: string;
+}
+
+export interface ServerState {
+  update: { running: boolean; error: string | null }; // of cabana itself
+  version: string; // of the built page that the server has
+  runner: { error: string | null; checked_at: string | null };
+  projects: string[];
+  agents: Record<string, string>; // names by ID, like Cursor
+  standards: Record<Role, Record<string, Record<string, string>>>; // standard model by project, then agent. '' if not set
+  workflows: Workflow[];
+  workflow_problems: string[]; // files that cannot be used, or have a newer version
+  lead: Lead; // what a new task runs on, unless its project has its own
+  leads: Record<string, Lead>; // by project
+  cloud_models: Settings['cloud']; // what a task in the cloud runs on
+  // What a workflow on the quick model runs on: this agent if it has standard models, or else the project's.
+  quick: { agent: string | null; models: Record<string, string> }; // models: only of agents with a fast one
+  repos: Record<string, { url: string; forge: Forge }>; // by project, only those with a web page
+  cloud: boolean; // Cursor's cloud is connected
+  // By project. A problem stops it from running in the cloud, a warning does not. Missing: not checked yet.
+  cloud_checks: Record<string, { problem: string | null; warnings: { text: string; url: string | null }[] }>;
+  undelivered: { task: number; name: string; error: string }[];
+  items: Item[];
+  tasks: Task[];
+  detail: Detail | null;
+  links: Link[]; // of every task, the newest first
+  created?: number; // only after creating a task
+  settings?: Settings; // only after saving them
+}
+
+export type Role = 'lead' | 'cheap' | 'strong' | 'review';
+
+/** An agent and the model of each role, like `claude-opus-5-6@low`. The part after @ is the effort. */
+export interface Setup {
+  agent: string;
+  models: Record<Role, string>;
+}
+
+export interface Settings {
+  agents: { id: string; label: string }[];
+  all: Setup;
+  quick: Record<string, string>; // by agent, only those with a fast model
+  cloud: Record<Role | 'quick', string>; // of tasks on Cursor's servers
+  others: Record<string, Setup['models'] | null>; // agents that are not the one in `all`
+  projects: Record<string, Setup & { own: boolean }>; // not own: the same as `all`
+}
+
+export interface Model {
+  id: string;
+  label: string;
+  efforts: string[]; // empty if it takes none
+  standard: string; // the effort without a picked one. '' if the agent decides
+}
+
+export type Forge = 'github' | 'gitlab';
+
+/** A repository on this computer that is not a project yet. */
+export interface Repository {
+  name: string;
+  path: string;
+}
+
+/** A repository on GitHub or GitLab. */
+export interface RemoteRepository {
+  forge: Forge;
+  host: string;
+  name: string; // owner/name
+}
+
+export interface RemoteRepositories {
+  repositories: RemoteRepository[]; // the latest of each account
+  accounts: { forge: Forge; host: string }[]; // those you are logged in to
+  problems: string[];
+}
+
+/** An install or login that waits for you in the browser. */
+export interface SetupJob {
+  doing: string;
+  running: boolean;
+  error: string;
+  url: string | null; // its login page
+  code: string | null; // what to enter there
+}
+
+export interface SetupState {
+  agents: Record<string, 'missing' | 'login' | 'ready'>;
+  agent: string | null; // the one in use, once it is ready
+  unknown_models: string[]; // of that agent, not in its list
+  github: boolean;
+  gitlab: string[]; // hosts
+  git: { name: string; email: string };
+  suggested: { name: string; email: string } | null;
+  cloud: boolean; // Cursor's cloud is connected
+  notifications: 'on' | 'off' | 'ask';
+  jobs: Record<string, SetupJob | undefined>; // by agent, github or gitlab
+}
+
+/** What `origin` says about where to push. */
+export interface Remote {
+  state: 'found' | 'unclear' | 'none' | 'unusable';
+  forge: Forge | '';
+  host: string; // for an unclear one only a suggestion
+  problem: string; // for unclear and unusable
+}
+
+/** What to fill in for a picked repository. */
+export interface Checked {
+  path: string;
+  name: string;
+  base: string;
+  remote: Remote;
+}
+
+/** Throws a message to show if it fails. */
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let r: Response;
+  try {
+    r = await fetch(path, init);
+  } catch {
+    throw new Error(`cabana serve is not running.${init ? ' Nothing was saved.' : ''}`);
+  }
+  const out = await r.json().catch(() => null);
+  if (!r.ok) throw new Error(typeof out?.detail === 'string' ? out.detail : `Failed (${r.status}).`);
+  return out;
+}
+
+export const get = <T,>(path: string) => request<T>(path);
+
+export const post = <T,>(path: string, data: object) =>
+  request<T>(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+
+/** Send an action. Every action returns the new state. */
+export const send = (path: string, data: object, task: number | null) =>
+  post<ServerState>(path + (task ? `?task=${task}` : ''), data);
+
+let stream: EventSource | undefined;
+
+/** One stream per page, because a task page adds that task's details. */
+export function listen(
+  query: string,
+  onState: (state: ServerState, first: boolean) => void,
+  onLost: () => void,
+  onShow: (item: number) => void,
+): void {
+  stream?.close();
+  stream = new EventSource(`/api/stream${query}`);
+  let first = true;
+  stream.onmessage = (e) => {
+    onState(JSON.parse(e.data), first);
+    first = false;
+  };
+  stream.onerror = onLost;
+  stream.addEventListener('show', (e) => onShow(Number(e.data)));
+}

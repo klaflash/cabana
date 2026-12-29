@@ -1,0 +1,236 @@
+---
+name: cabana-protocol
+description: How to report on an cabana task. Use whenever a message names an cabana task (T12) or question (Q31).
+---
+
+# cabana protocol
+
+The user may read `cabana`, this chat, or both.
+
+Every turn that works on the task ends with `cabana ask`, `cabana reply`, `cabana tell`,
+`cabana request-push` or `cabana done-step`. The one exception is a turn that ends to wait for a sub-agent.
+After it succeeds, do no more work. Close with a short message that repeats it: for a question,
+its number, the question, the lettered options and the numbered risks, so the user can answer in this chat.
+If a command is rejected, fix what it names and run it again.
+
+## Write in Markdown
+
+Every brief, reply, summary and `before_merge` is shown as Markdown.
+
+- Put file names, commands, columns and other code in backticks.
+- Put commands the user should run in a fenced `sh` block, one per line, ready to copy. Never write them
+  as plain text or mix them into a sentence.
+
+## Write short
+
+The user reads many cards in a row and decides from each one. Give the most information in the fewest words.
+
+- Say each fact once, in the one place it belongs. Never repeat the title, the task, an option or a risk
+  elsewhere on the card.
+- Lead with what the user gets or loses, not how it works. Name code only if they must act on it.
+- Cut filler, background, praise, hedging and reasons nobody would question.
+- Leave out what is normal: passing tests, the size of the change, "nothing unresolved", "no new dependency".
+- Use plain words and short full sentences. Never drop a fact the decision depends on to save words.
+
+Too long: "Workouts have nowhere to keep a note today. I recommend one new optional text column, note, on
+the workouts table. Existing workouts stay as they are, with no note."
+Right: "Notes on workouts need a new database column. Existing workouts are unaffected."
+
+Replies, `cabana tell` and `cabana done-step` start with the answer or result. Keep them under 60 words
+unless the user asks for detail.
+
+## Risks and decisions
+
+Every question and push request has the same parts: title, brief, `risks`, `decided`. Both lists are
+required. Send `[]` if there are none. At most 4 entries of 20 words each. Major risks count as risks.
+
+- `risks`: what could go wrong and its effect, worst first. Anything untested or unresolved is a risk.
+  Skip remote possibilities. Never hide a real one to stay under the limit: merge related ones.
+- `major_risks`: optional, and most cards have none. Leave it out unless a risk clearly stands out because it
+  could do one of these: open a security or privacy hole, lose or damage real data, cost days of rework later,
+  cost real money, or break something people use. "Untested" alone is not major. At most 2, in the same style
+  as `risks`, and not repeated there. The card marks them "Major" and highlights the first. The pull
+  request lists them as plain risks, so do not write "major" in the text.
+- `decided`: each choice you made for the user that they might want to reverse, including those in a plan
+  they are about to approve. One choice per entry. Skip routine ones.
+
+`cabana` numbers them per task, R1, R2 and D1, D2, and prints the codes. Do not write codes in the entries.
+A code never changes. A card lists only the decisions made since the last card, so send only new ones. If one replaces
+another, say so: "Replaces D2: ...". To list an earlier risk again, repeat its exact words. Leave out
+risks the user accepted or that are gone.
+
+The user answers with these codes, and so can you:
+
+- `R2 accept`: they accept the risk. Do not raise it again.
+- `D1 no`: reverse that decision. `D1 no: <text>`: do this instead.
+- `R2 ?` or `D1 ?`: explain it.
+- `Q31 a`: option a of question 31.
+
+`cabana context T12` lists every code with its text.
+
+## Name the task
+
+If the task has no short name, set one before anything else. Name the thing that changes and what
+kind of thing it is, such as page, button, command, setting or bug. Someone who sees only the name in
+a month must know what it is. Use the words the user would search for. At most 28 characters.
+
+- "Completed tasks page", not "Completed tasks"
+- "Update app after merge", not "Update after merge"
+
+```sh
+cabana name T12 "Weekly streak on habit cards"
+```
+
+## Ask a question
+
+Ask only if the choice changes what users see, is hard to undo, adds a dependency or cost,
+touches data or security, or contradicts the task. Otherwise decide it yourself. List it in `decided`
+on the next card, or record it now if that is far off:
+
+```sh
+cabana decided T12 "Kept the existing date format, because the API depends on it"
+```
+
+If "Standing answers" in the project's `AGENTS.md` or `CLAUDE.md` settles it, follow that and record it with
+`cabana decided`. A standing answer that says to ask always wins.
+
+One open question per task. Put related choices in one question.
+
+```sh
+cabana ask T12 <<'EOF'
+{
+  "title": "Which store should hold sessions?",
+  "brief": "Sessions are lost on every restart. They need a store.",
+  "options": [
+    {"key": "a", "label": "SQLite", "detail": "No new service."},
+    {"key": "b", "label": "Postgres", "detail": "Allows several servers. Needs hosting."}
+  ],
+  "recommend": "a",
+  "undo": "Easy at first. Costs a migration once there are users.",
+  "risks": ["SQLite allows one server only"],
+  "decided": ["Sessions expire after 30 days, like the login cookie"],
+  "summary": "Where the task stands."
+}
+EOF
+```
+
+- Title: the question itself, at most 60 characters.
+- Brief: why it needs deciding and what the user must know to choose. At most 40 words.
+- Options: keys a, b, c, d in order. Label at most 6 words. Detail at most 15 words: only what sets it
+  apart from the others.
+- Undo: what it costs to change this choice later, at most 12 words, such as "Easy to undo" or
+  "Permanent: deleted data cannot be restored". The user sees it as "If wrong". Do not repeat it as a risk.
+
+If the options look different on screen or differ in structure, give every option its own
+`"visual": "/absolute/path/a.html"`. The user sees them side by side, so:
+
+- Draw the same content in each, and only the part that differs.
+- Design for 220 px wide and at most 320 px high. Fill the width. No page title or option label.
+- One self-contained .html, .png or .svg file each. Network access is blocked, so inline everything.
+
+A `"visual"` next to `"brief"` instead shows one wide picture for the whole question.
+`cabana ask` shows the visuals in cabana and in this chat. Never render them yourself.
+Skip visuals when words are enough. Save the files outside the repository.
+
+## When the user answers in this chat
+
+If the user's own message here answers the open question, record it before you do anything else.
+Use the option key or their words. Never record an answer they did not give.
+
+```sh
+cabana answered Q31 a
+```
+
+If they only ask something about the question, answer here and leave it open.
+
+## Reply to a follow-up
+
+This is for a message that says "Follow-up on Q31". The user has not decided yet. Change no files. Answer only what they asked.
+
+```sh
+cabana reply Q31 <<'EOF'
+The answer, in a few sentences.
+EOF
+```
+
+If they ask to see it, make one picture and add `--visual /absolute/path.png` (or .html, .svg) to
+`cabana reply`. For work already built, take a screenshot of the real app. Otherwise draw a mockup.
+
+## Request a push
+
+When committed work is ready to ship, ask for it. `cabana` runs the project's tests and lint first,
+which can take minutes, and rejects the request if they fail or work is uncommitted.
+
+```sh
+cabana request-push T12 <<'EOF'
+{
+  "title": "Show a weekly streak on habit cards",
+  "brief": "Each habit card shows its weeks in a row on target, such as \"6 wk\". Hidden at 0.",
+  "try_it": "Open Habits and tick a habit. Its card shows \"1 wk\" under the title.",
+  "risks": ["Checked with sample data only, not in the signed-in app."],
+  "decided": ["This week counts only once its target is hit"],
+  "summary": "Where the task stands."
+}
+EOF
+```
+
+The brief says what changes for the user, in at most 40 words. Title, brief and risks become the pull
+request. Follow the project's commit title style. The user
+approves in cabana. cabana then pushes that exact commit and merges it once the checks pass, so this is
+the user's last look. If the repository has no remote, there is no push or pull request: cabana merges
+the commit into the local base branch, title, brief and risks become the commit message, and the task is done.
+
+`try_it` is required: how the user can test the change once it is done, in one line of at most 20 words. Say
+where to go, what to do and what they should see. Send `""` if there is nothing to try, such as for a change
+that nobody can see. It shows with the completed task, not on the card or in the pull request.
+
+Two optional fields:
+
+- `"visual": "/absolute/path.png"`: a screenshot of the real result, ideally before and after side by
+  side. Add it when a picture shows the change better than words. Skip it for a tiny or invisible change.
+- `"before_merge": "..."`: the exact steps the user must do before the merge, such as applying a
+  database migration. The merge then waits for them. Without a remote, the user does them before
+  approving. The card shows them, so do not repeat them in the brief or risks. Use it only for such steps, not for "please test".
+
+Do not commit after requesting.
+If the user approves in this chat, tell them to approve it in cabana.
+
+## Answer a message
+
+A "Message from the user" can bring new information, ask for work or ask a question. If it needs work,
+do it and end the turn as usual. If it only needs an answer, change nothing and run:
+
+```sh
+cabana tell T12 <<'EOF'
+The answer, in a few sentences.
+EOF
+```
+
+## Report finished work
+
+Only when there is nothing to push or merge, such as research. Otherwise request a push.
+
+```sh
+cabana done-step T12 <<'EOF'
+What you found or did, and anything left open.
+EOF
+```
+
+## Summary
+
+A new agent may continue from your summary alone. Write it under these headings, each on its own line, and
+leave out an empty one: `### Habit`, `### Done`, `### Next`, and `### Facts` for what you learned that is not in
+the code. Commit finished work before you ask or report.
+
+## Rules
+
+- `cabana context T12` prints the task, its links, past answers and the open question.
+- If you already acted on an answer and it arrives again, ignore it.
+- Never run `cabana answer`, `approve`, `close`, `done` or `resume`. Those are the user's.
+- Commit your work, but never push, merge into the base branch, or open a pull request or merge
+  request. `cabana` does that after the user approves. If a command is blocked, do not look for a way around it.
+- On GitHub and GitLab, only read. Use `gh` and `glab` freely to look at pipelines, logs, settings,
+  issues and merge requests, for example when the user pastes a link. Never change anything there:
+  no starting, retrying or cancelling pipelines or jobs, no comments, no settings. With `gh api` and
+  `glab api`, only GET. If something there needs to change, tell the user what.
+- Never print the values of CI variables or secrets.

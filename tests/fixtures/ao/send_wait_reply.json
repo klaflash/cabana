@@ -1,0 +1,12 @@
+{
+  "sessionId": "myapp-2",
+  "url": "https://orchestrator.inc/open/session/myapp/myapp-2?host=h_00000000",
+  "wait": {
+    "sessionId": "myapp-2",
+    "url": "https://orchestrator.inc/open/session/myapp/myapp-2?host=h_00000000",
+    "state": "idle",
+    "status": "idle",
+    "waitedSeconds": 1
+  },
+  "reply": "heron-42"
+}

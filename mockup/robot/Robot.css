@@ -1,0 +1,183 @@
+.robot {
+  --lift: -4%;
+  --dim: 0;
+  --amber: #FFB547;
+  flex: none;
+}
+
+.robot[data-pose="attention"] {
+  .upper { transform: translateY(-1px); }
+  .torso { y: 6px; height: 3px; }
+  .visor { y: 3px; }
+  .antenna { fill: var(--amber); }
+}
+
+.robot[data-pose="error"] .visor { fill: #FF5252; }
+
+.robot[data-pose="sleeping"] .visor { x: 4px; width: 1px; opacity: 0.4; }
+.robot[data-pose="listening"] .antenna { fill: var(--light); }
+.robot[data-pose="offline"] {
+  opacity: 0.4;
+  .visor { opacity: 0; }
+}
+
+.robot[data-pose="thinking"] .visor,
+.robot[data-pose="curious"] .visor { x: 3px; width: 3px; }
+
+.robot[data-motion="subtle"] {
+  --lift: -2%;
+  --dim: 0.5;
+  --peak: -1px;
+  --minimum: 65%;
+  --left: 0px;
+  --right: 0px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .robot:not([data-motion="off"]) {
+    & .sleep-z rect {
+      animation: robot-sleep calc(3s / var(--speed)) linear infinite;
+    }
+    & .sleep-z + .sleep-z {
+      transform: translate(9px, 1px);
+      rect { animation-delay: calc(-1.5s / var(--speed)); }
+    }
+    &[data-pose="progress-bar"] .visor {
+      animation: robot-progress calc(2.4s / var(--speed)) steps(5) infinite;
+    }
+    &[data-pose="listening"] .antenna {
+      animation: robot-listen calc(1.5s / var(--speed)) steps(8) infinite;
+    }
+    &[data-pose="curious"] .visor {
+      transform: translate(var(--look-x, 0px), var(--look-y, 0px));
+    }
+    &[data-motion="subtle"][data-pose="curious"] .visor {
+      transform: translateX(var(--look-x, 0px));
+    }
+    &[data-pose="booting"] .visor {
+      animation: robot-start calc(600ms / var(--speed)) steps(1) both;
+    }
+    &[data-pose="shutting-down"] .visor {
+      animation: robot-stop calc(600ms / var(--speed)) steps(1) both;
+    }
+    &[data-pose="waking"] {
+      .antenna { fill: var(--light); }
+      .visor { animation: robot-start calc(600ms / var(--speed)) steps(1) calc(400ms / var(--speed)) both; }
+    }
+    &[data-pose="acknowledging"] .upper {
+      animation: robot-nod calc(400ms / var(--speed)) steps(1);
+    }
+    &[data-pose="hover"] {
+      animation: robot-hover calc(2s / var(--speed)) ease-in-out infinite;
+    }
+
+    &:is([data-pose="fade"], [data-pose="error"]) .visor {
+      animation: robot-fade calc(5s / var(--speed)) steps(25) infinite;
+    }
+
+    &:is([data-pose="blink"], [data-pose="signal"]) .visor {
+      animation: robot-blink calc(300ms / var(--speed)) steps(1);
+    }
+    &[data-pose="signal"] .antenna { fill: var(--light); }
+
+    &[data-pose="thinking"] {
+      .visor { animation: robot-scan calc(1.2s / var(--speed)) steps(1) infinite; }
+      .antenna { animation: robot-flash calc(1.2s / var(--speed)) steps(1) infinite; }
+    }
+
+    &[data-pose="success"] {
+      .figure { animation: robot-jump calc(900ms / var(--speed)) steps(1); }
+      .upper { animation: robot-squash calc(900ms / var(--speed)) steps(1); }
+      .antenna { animation: robot-light calc(900ms / var(--speed)) steps(1); }
+      .left-foot { --spread: var(--left, -1px); animation: robot-spread calc(900ms / var(--speed)) steps(1); }
+      .right-foot { --spread: var(--right, 1px); animation: robot-spread calc(900ms / var(--speed)) steps(1); }
+    }
+
+    &[data-pose="attention"] .antenna {
+      animation: robot-alert calc(400ms / var(--speed)) steps(1);
+    }
+  }
+}
+
+@keyframes robot-hover {
+  50% { transform: translateY(var(--lift)); }
+}
+
+@keyframes robot-fade {
+  0%, 100% { opacity: 1; }
+  50% { opacity: var(--dim); }
+}
+
+@keyframes robot-blink {
+  0%, 66.667% { x: 3px; width: 3px; }
+  33.333% { x: 4px; width: 1px; }
+}
+
+@keyframes robot-scan {
+  16.667% { x: 2px; }
+  33.333%, 66.667% { x: 3px; }
+  50% { x: 4px; }
+}
+
+@keyframes robot-flash {
+  83.333% { fill: var(--light); }
+}
+
+/* Nine 100 ms beats. The head overlaps the torso on compression. */
+@keyframes robot-jump {
+  11.111%, 44.444%, 77.778% { transform: translateY(-1px); }
+  22.222% { transform: translateY(var(--peak, -2px)); }
+  55.556%, 88.889% { transform: none; }
+}
+
+@keyframes robot-squash {
+  0%, 55.556% { transform: translateY(1px); }
+  11.111%, 66.667% { transform: none; }
+}
+
+@keyframes robot-light {
+  22.222% { fill: var(--light); }
+  55.556% { fill: var(--body); }
+}
+
+@keyframes robot-spread {
+  22.222% { transform: translateX(var(--spread)); }
+  44.444% { transform: none; }
+}
+
+@keyframes robot-alert {
+  0%, 50% { fill: var(--body); }
+  25%, 75% { fill: var(--amber); }
+}
+
+@keyframes robot-listen {
+  50% { fill: color-mix(in srgb, var(--light) var(--minimum, 25%), var(--body)); }
+}
+
+@keyframes robot-start {
+  0% { x: 4px; width: 1px; }
+  33.333% { x: 3px; width: 3px; }
+  66.667%, 100% { x: 2px; width: 5px; }
+}
+
+@keyframes robot-stop {
+  25% { x: 3px; width: 3px; }
+  50% { x: 4px; width: 1px; }
+  75%, 100% { opacity: 0; }
+}
+
+@keyframes robot-nod {
+  25% { transform: translateY(1px); }
+  75% { transform: none; }
+}
+
+@keyframes robot-progress {
+  0% { width: 0px; }
+  80%, 100% { width: 5px; }
+}
+
+@keyframes robot-sleep {
+  0% { transform: translate(0, 1px); opacity: 0; }
+  20%, 55% { opacity: 1; }
+  100% { transform: translate(4px, -5px); opacity: 0; }
+}

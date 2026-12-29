@@ -1,0 +1,265 @@
+import json
+import os
+import subprocess
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from test_cabana import question
+from test_push import configure
+
+from cabana.runner.base import SessionStatus, Subagent
+from cabana.supervisor import Supervisor
+from cabana.web.app import view
+
+AFTER_BUILD = ["Review", "Fix review findings", "Run tests", "Your approval"]
+
+
+@pytest.fixture
+def sup(ops):
+    configure(ops, test=["true"])
+    return Supervisor(ops)
+
+
+@pytest.fixture
+def seen(ops, sup, task):
+    """The steps as one line of text: + done, > now, ! failed, - not started."""
+
+    def read(*helpers):
+        if helpers:
+            ops.runner.helpers = [
+                Subagent(f"x{n}", "s1", f"{role}: x", "m", state, f"2026-01-01T0{n}:00:00Z", "t")
+                for n, (role, state) in enumerate(helpers)
+            ]
+            sup.subagents = ops.runner.helpers
+        marks = {"done": "+", "now": ">", "failed": "!", "next": "-"}
+        steps = view(ops, sup, task)["detail"]["steps"]
+        return ", ".join(marks[s["state"]] + s["name"] for s in steps)
+
+    return read
+
+
+def begin(ops, task, level):
+    ops.store.set("task", task, workflow=level)
+    ops.start(task)
+
+
+def push(ops, task):
+    ops.store.end_turn(task)
+    payload = json.dumps({"commit": "c", "checks": [], "files": 1, "added": 1, "removed": 0})
+    return ops.store.add_item(task, "push", "t", "b", payload=payload)
+
+
+def answer_push(ops, task, text):
+    q = push(ops, task)
+    ops.store.set("item", q, state="answered", answer=text, answered_at="2026-02-01")
+
+
+def test_a_complex_task_from_start_to_approval(ops, task, seen):
+    assert seen() == ""  # not started
+    begin(ops, task, "complex")
+    rest = "-Review, -Fix review findings, -Run tests, -Your approval"
+    assert seen() == f">Plan, -Build, {rest}"
+    research = ("Researcher", "working")
+    assert seen(research) == f">Research, -Plan, -Build, {rest}"
+    planner = ("Planner", "done")
+    assert seen(("Planner", "working")) == f">Plan, -Build, {rest}"
+    assert seen(planner) == f">Plan, -Build, {rest}"  # the lead has not asked you yet
+    q = ops.ask(task, question())
+    assert seen() == f">Plan, -Build, {rest}"
+    ops.answer(q, "a")
+    assert seen() == f"+Plan, >Build, {rest}"
+    builder = ("Builder", "done")
+    assert seen(planner, ("Builder", "working")) == f"+Plan, >Build, {rest}"
+    rest = "-Fix review findings, -Run tests, -Your approval"
+    assert seen(planner, builder) == f"+Plan, +Build, >Review, {rest}"
+    assert seen(planner, builder, ("Reviewer", "working")) == f"+Plan, +Build, >Review, {rest}"
+    seen(planner, builder, ("Reviewer", "done"))
+    done = "+Plan, +Build, +Review"
+    assert seen() == f"{done}, >Fix review findings, -Run tests, -Your approval"
+    ops.store.set("session", 1, checks_pid=os.getpid())
+    assert seen() == f"{done}, +Fix review findings, >Run tests, -Your approval"
+    push(ops, task)
+    assert seen() == f"{done}, +Fix review findings, +Run tests, >Your approval"
+
+
+def test_a_simple_task(ops, task, seen):
+    begin(ops, task, "simple")
+    assert seen() == ">Build, -Run tests, -Your approval"
+    push(ops, task)
+    assert seen() == "+Build, +Run tests, >Your approval"
+
+
+def test_changes_you_ask_for_are_a_step(ops, task, seen):
+    begin(ops, task, "simple")
+    answer_push(ops, task, "Make it blue")
+    ops.store.open_turn(1)
+    assert seen() == "+Build, >Make changes, -Run tests, -Your approval"
+    answer_push(ops, task, "Approved. ")
+    assert seen() == "+Build, +Make changes, +Run tests, +Your approval"
+
+
+def test_a_pull_request_leaves_nothing_until_you_ask_for_more(ops, task, seen):
+    begin(ops, task, "simple")
+    answer_push(ops, task, "Approved. ")
+    assert seen() == "+Build, +Run tests, +Your approval"
+    ops.note(task, "Also on the phone")
+    assert seen() == "+Build, >Make changes, -Run tests, -Your approval"
+
+
+def test_a_failed_sub_agent_is_tried_again(ops, task, seen):
+    begin(ops, task, "complex")
+    helpers = ("Planner", "done"), ("Builder", "failed")
+    assert seen(*helpers).startswith("+Plan, !Build, >Build, -Review")
+    assert seen(*helpers, ("Builder", "working")).startswith("+Plan, !Build, >Build, -Review")
+    # The lead built it alone.
+    assert seen(*helpers, ("Reviewer", "working")).startswith("+Plan, !Build, +Build, >Review")
+
+
+def test_steps_the_lead_skipped_do_not_show(ops, task, seen):
+    begin(ops, task, "complex")
+    push(ops, task)
+    assert seen() == "+Build, +Run tests, >Your approval"
+
+
+def test_a_sub_agent_of_a_closed_chat_stays_done(ops, task, sup, seen):
+    begin(ops, task, "simple")
+    seen(("Researcher", "done"))
+    sup.tick()
+    assert seen(("Researcher", "ended")) == "+Research, >Build, -Run tests, -Your approval"
+
+
+def test_before_the_workflow_is_known(ops, task, seen):
+    ops.start(task)
+    assert seen() == ">Choose the workflow"
+    ops.store.end_turn(task)
+    assert seen() == ""
+
+
+def test_finished_work_has_no_steps_to_come(ops, task, seen):
+    begin(ops, task, "complex")
+    ops.done_step(task, "Found it.")
+    assert seen(("Researcher", "done")) == "+Research"
+    ops.done(task)
+    assert seen() == "+Research"
+
+
+def test_a_finished_task_keeps_the_steps_of_an_approved_push(ops, task, seen):
+    begin(ops, task, "simple")
+    answer_push(ops, task, "Make it blue")
+    answer_push(ops, task, "Approved. https://x/pr/1")
+    answer_push(ops, task, "Not this one")  # after the approval, so it never shipped
+    ops.done(task)
+    assert seen() == "+Build, +Make changes, +Run tests, +Your approval"
+
+
+def test_a_finished_task_merged_without_a_remote_keeps_its_steps(ops, task, seen):
+    begin(ops, task, "complex")
+    answer_push(ops, task, "Merged into main as abc1234.")
+    ops.done(task)
+    reviewed = "+Review, +Fix review findings, +Run tests, +Your approval"
+    assert seen(("Builder", "done"), ("Reviewer", "done")) == f"+Build, {reviewed}"
+
+
+def test_a_finished_task_whose_push_was_not_approved(ops, task, seen):
+    begin(ops, task, "simple")
+    answer_push(ops, task, "Drop it")
+    ops.done(task)
+    assert seen() == ""
+
+
+def test_a_project_without_tests(ops, task, seen):
+    begin(ops, task, "simple")
+    configure(ops, test=[])
+    assert seen() == ">Build, -Your approval"
+
+
+def test_a_killed_test_run_is_not_shown(ops, task, seen):
+    begin(ops, task, "simple")
+    p = subprocess.Popen(["true"])
+    p.wait()
+    ops.store.set("session", 1, checks_pid=p.pid, status=SessionStatus.WORKING)
+    assert seen().startswith(">Build")
+
+
+@pytest.fixture
+def clock(ops, sup, task, monkeypatch):
+    """Lets minutes pass, with `cabana serve` looking before and after."""
+    at = datetime(2026, 12, 28, tzinfo=UTC)
+    monkeypatch.setattr("cabana.store.now", lambda: at.isoformat(timespec="microseconds"))
+    sup.checked_at = "t"
+
+    def wait(minutes):
+        nonlocal at
+        sup.stages()
+        at += timedelta(minutes=minutes)
+        sup.stages()
+
+    return wait
+
+
+@pytest.fixture
+def minutes(ops, sup, task):
+    def read():
+        steps = view(ops, sup, task)["detail"]["steps"]
+        return {s["name"]: s["time"]["spent"] / 60 for s in steps if s["time"]}
+
+    return read
+
+
+def test_the_time_of_each_step(ops, task, clock, minutes):
+    begin(ops, task, "simple")
+    clock(10)
+    ops.store.set("session", 1, checks_pid=os.getpid())
+    clock(3)
+    push(ops, task)
+    clock(60)
+    assert minutes() == {"Build": 10, "Run tests": 3, "Your approval": 0}  # the last one still runs
+    ops.store.withdraw(task, "push")
+    answer_push(ops, task, "Make it blue")
+    ops.store.set("session", 1, checks_pid=None)
+    ops.store.open_turn(1)
+    clock(5)
+    push(ops, task)
+    clock(20)
+    ops.store.db.execute(
+        "UPDATE item SET state = 'answered', answer = 'Approved. https://x/pr/1', "
+        "answered_at = '2026-12-28' WHERE state = 'open'"
+    )
+    ops.done(task)
+    clock(999)  # nothing counts once it is done
+    expected = {"Build": 10, "Make changes": 5, "Run tests": 3, "Your approval": 80}
+    assert minutes() == expected
+
+
+def test_no_time_counts_while_the_lead_waits(ops, task, clock, minutes):
+    begin(ops, task, "simple")
+    clock(10)
+    q = ops.ask(task, question())
+    ops.store.set("session", 1, status=SessionStatus.IDLE)
+    clock(500)
+    assert minutes() == {"Build": 10}
+    ops.answer(q, "a")
+    ops.store.set("message", ops.store.pending()[0]["id"], delivered_at="t")
+    ops.store.open_turn(1)
+    clock(7)
+    ops.ask(task, question())
+    clock(1)
+    assert minutes() == {"Build": 17}
+
+
+def test_a_sub_agents_work_is_not_the_leads(ops, sup, task, clock, minutes):
+    begin(ops, task, "complex")
+    clock(4)
+    sup.subagents = [Subagent("x1", "s1", "Planner: x", "m", "working", "t", None)]
+    clock(30)
+    sup.subagents = []
+    clock(1)
+    assert minutes() == {"Plan": 4}
+
+
+def test_a_late_look_does_not_restart_a_finished_task(ops, task):
+    begin(ops, task, "simple")
+    ops.store.stage(task, "Build")
+    ops.done(task)
+    ops.store.stage(task, "Build")
+    assert [e["body"] for e in ops.store.events(task, "stage")] == ["Build", ""]

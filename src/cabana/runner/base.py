@@ -1,0 +1,83 @@
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import Path
+from typing import Protocol
+
+from cabana.config import CabanaError, Project
+
+
+class SessionStatus(StrEnum):
+    STARTING = "starting"
+    WORKING = "working"
+    IDLE = "idle"  # turn ended, agent still loaded
+    NEEDS_RUNNER = "needs_runner"  # waiting on something only the runner can answer
+    STOPPED = "stopped"  # agent exited, resumable
+    GONE = "gone"  # cannot be resumed
+    UNKNOWN = "unknown"
+
+
+@dataclass(frozen=True)
+class Subagent:
+    id: str
+    parent: str  # the chat that started it
+    name: str
+    model: str
+    state: str  # working, needs_input, done, stopped, failed, or whatever a new runner reports
+    started_at: str = ""
+    active_at: str = ""  # when it finished, while its chat is still open
+
+
+@dataclass(frozen=True)
+class Cost:
+    usd: float
+    complete: bool  # False: part of the chat has no known price
+
+
+@dataclass(frozen=True)
+class Model:
+    id: str
+    label: str
+    efforts: list[str]  # empty if it takes none
+    standard: str = ""  # the effort without a picked one. Empty: the agent decides
+
+
+# A subagent in any other state may still be working.
+FINISHED = {"done", "stopped", "failed"}
+
+
+class RunnerError(CabanaError):
+    """The runner failed. The session may be fine, so try again later."""
+
+
+class SessionLost(RunnerError):
+    """This chat cannot be resumed. Continue in a new one."""
+
+
+class Runner(Protocol):
+    # Both start calls run on `project.harness`, so pass one from `Config.project`.
+    # `fast` asks an agent in FAST_MODE for its faster, more expensive service.
+    def start(
+        self, project: Project, name: str, prompt: str, model: str, branch: str, fast: bool = False
+    ) -> str: ...
+    def send(self, runner_id: str, text: str) -> None: ...
+    def status(self) -> dict[str, SessionStatus]: ...
+    def show(self, title: str, page: str) -> None: ...  # HTML in the chat this runs in
+    def subagents(self) -> list[Subagent]: ...
+    def costs(self) -> dict[str, Cost]: ...  # by chat, only those whose agent reports it
+
+    # Called inside the parent's chat, which the runner wakes with the result.
+    def start_subagent(self, project: Project, name: str, brief: str, model: str) -> None: ...
+    def stop(self, runner_id: str) -> None: ...
+    def resume(self, runner_id: str) -> None: ...
+
+    def url(self, project: Project, runner_id: str) -> str: ...  # opens the chat in the runner
+
+    # Used only when a lost chat is replaced or reported.
+    def discard(self, runner_id: str) -> None: ...
+    def tail(self, runner_id: str) -> str: ...
+    def online(self, runner_id: str) -> bool: ...  # can its agent reach the model provider
+
+    def models(self, agent: str) -> list[Model]: ...
+
+    # Tells the runner about a project and its agent. Returns the runner's project ID.
+    def register(self, path: Path, base: str, setup: list[str], harness: str) -> str: ...

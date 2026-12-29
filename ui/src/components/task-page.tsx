@@ -1,0 +1,337 @@
+import type { ReactNode } from 'react';
+import type { Detail, Item, ServerState, Task } from '@/api';
+import { Card } from '@/components/card';
+import { Chevron, Icon } from '@/components/icons';
+import { LinkRow } from '@/components/links-page';
+import { MessageBox } from '@/components/message-box';
+import { ModelName } from '@/components/model-name';
+import { LeadPicker } from '@/components/model-picker';
+import { PastCard } from '@/components/past-card';
+import { Points } from '@/components/points';
+import { Handoff } from '@/components/sketch';
+import { Working } from '@/components/working';
+import { Column, Empty, External, Md, StepName, Sub, Tag, Title } from '@/components/text';
+import { Button, buttonVariants } from '@/components/ui/button';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { age, agentLineOf, dollars, isOver, labelOf, lineOf, projectOf, standardsOf, STATUS, stepCount, stepLine, stepTime, totalOf, worked } from '@/format';
+import { cn } from '@/lib/utils';
+import { endHandoff, getUi, set, task, toggled, useUi } from '@/state';
+
+// Lines a task shows while its pull request is what is left.
+const PR_LINES = [
+  'PR open',
+  'PR checks running',
+  'PR checks failed',
+  'PR conflicts',
+  'PR closed',
+  'Ready to merge',
+  'Pipeline running',
+  'Waiting for checks',
+];
+const Mute = (props: React.ComponentProps<'span'>) => <span className="text-muted-foreground" {...props} />;
+
+function Section({ name, count, closed = false, children }: { name: string; count?: number | string; closed?: boolean; children: ReactNode }) {
+  const { flippedSections } = useUi();
+  const key = `${name} ${closed}`; // a section can start open on one task and closed on another
+  return (
+    <Collapsible
+      open={flippedSections.has(key) === closed}
+      onOpenChange={() => set({ flippedSections: toggled(getUi().flippedSections, key) })}
+      className="border-t"
+    >
+      <h2>
+        <CollapsibleTrigger className="group flex w-full items-center gap-2.5 rounded-lg py-4.5 text-left text-lg/6 font-bold">
+          <Chevron />
+          {name} {count !== undefined && <span className="text-sm/5 font-normal text-muted-foreground">{count}</span>}
+        </CollapsibleTrigger>
+      </h2>
+      <CollapsibleContent className="pb-8">{children}</CollapsibleContent>
+    </Collapsible>
+  );
+}
+
+function Acts({ t, d, items, state }: { t: Task; d: Detail; items: Item[]; state: ServerState }) {
+  const { projects } = state;
+  const standards = standardsOf(state, t.project, d.workflow);
+  const busy = useUi().busy.has(`T${t.id}`);
+  const done = isOver(t);
+  const starting = t.line === 'Starting';
+  const off = busy || starting;
+  // A stopped or reminder card has its own Resume button.
+  const canResume =
+    (d.chat === 'closed' || (d.chat && (t.line === 'Idle' || PR_LINES.includes(t.line)))) &&
+    !items.some((i) => ['stopped', 'reminder'].includes(i.kind) && !i.ready && !i.reply);
+  // Under a card these must not compete with its own buttons.
+  const under = items.length > 0;
+  const variant = under ? 'quiet' : 'outline';
+  const link = cn(buttonVariants({ variant }));
+  return (
+    <div data-row className={cn('flex flex-wrap items-center', under ? 'ml-auto gap-x-4' : 'mt-4 mb-6.5 gap-2')}>
+      {t.status === 'undelivered' && (
+        <Button disabled={off} onClick={() => task.retry(t.id)}>
+          Retry now
+        </Button>
+      )}
+      {t.line === 'Ready to merge' && !items.length && (
+        <Button disabled={off} onClick={() => task.merge(t.id)}>
+          {busy ? 'Working' : 'Merge'}
+        </Button>
+      )}
+      {!t.project && !done && (
+        <Select value={null} onValueChange={(p: string | null) => p && void task.assign(t.id, p)}>
+          <SelectTrigger aria-label="Project" disabled={off || !projects.length} className="max-w-52">
+            <SelectValue placeholder={projects.length ? 'Choose a project' : 'Add a project first'} className="truncate" />
+          </SelectTrigger>
+          <SelectContent>
+            {projects.map((p) => (
+              <SelectItem key={p} value={p}>
+                {p}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
+      {t.project && !d.chat && !done && (
+        <Button disabled={off} onClick={() => task.start(t.id)}>
+          {starting ? 'Starting' : 'Start'}
+        </Button>
+      )}
+      {d.lead && <LeadPicker cloud={t.cloud} lead={d.lead} standards={standards} disabled={off} onChange={(lead) => void task.lead(t.id, lead)} />}
+      {canResume && !done && (
+        <Button variant={variant} disabled={off} onClick={() => task.resume(t.id)}>
+          Resume chat
+        </Button>
+      )}
+      {d.chat === 'open' && (
+        <Button
+          variant={variant}
+          disabled={off}
+          onClick={() => set({ dialog: { kind: 'close', task: t.id, working: d.working } })}
+        >
+          Close chat
+        </Button>
+      )}
+      {d.chat_url && t.cloud && (
+        <External className={link} href={d.chat_url}>
+          Open in Cursor
+        </External>
+      )}
+      {d.chat_url && !t.cloud && (
+        <a className={link} href={d.chat_url}>
+          Open in Orchestrator
+        </a>
+      )}
+      {d.pr_url && (
+        <External className={link} href={d.pr_url}>
+          View PR
+        </External>
+      )}
+      {!done && d.merged && !items.some((i) => i.kind === 'finished') && (
+        <Button variant={variant} disabled={off} onClick={() => task.done(t, d)}>
+          Mark done
+        </Button>
+      )}
+      {!done && d.chat && !d.merged && (
+        <Button
+          variant={variant}
+          disabled={off}
+          onClick={() => set({ dialog: { kind: 'cancel', task: t.id, working: d.working, pr: !!d.pr_url } })}
+        >
+          Cancel task
+        </Button>
+      )}
+      {!done && !d.chat && (
+        <Button variant={variant} disabled={off} onClick={() => set({ dialog: { kind: 'delete', task: t.id } })}>
+          Delete
+        </Button>
+      )}
+    </div>
+  );
+}
+
+export function TaskPage({ id, state }: { id: number; state: ServerState }) {
+  const t = state.tasks.find((x) => x.id === id);
+  const d = state.detail;
+  const { handoff } = useUi();
+  if (!t) {
+    return (
+      <Empty>
+        <Title>No task T{id}</Title>
+      </Empty>
+    );
+  }
+  if (d?.id !== id) return <Column />; // its stream is connecting
+  const { tone, icon } = STATUS[t.status];
+  const items = state.items.filter((i) => i.task === id);
+  const wrote = items.filter(
+    (i, n) => i.model && items.findIndex((x) => x.model === i.model && x.agent === i.agent) === n,
+  );
+  // Once it is over, what was decided matters more than how it went.
+  const over = isOver(t);
+  const first = d.decisions.find((x) => x.card)?.card;
+  const decisions = d.decisions.length > 0 && (
+    <Section name="Decisions" count={d.decisions.length} closed={!over}>
+      {d.decisions.map((x) =>
+        x.card ? (
+          <PastCard key={`${x.card.id} ${over}`} card={x.card} open={over && x.card === first} />
+        ) : (
+          x.point && <Points key={x.point.code} items={[x.point]} className="my-1.5" />
+        ),
+      )}
+    </Section>
+  );
+  return (
+    <Column>
+      {items.map((i) => (
+        <Card key={i.id} item={i} page />
+      ))}
+      {!items.length && (
+        <>
+          {handoff === id && <Handoff onEnd={endHandoff} />}
+          <Sub className="mb-1.5 text-sm/5">
+            {projectOf(t)} / T{id}
+          </Sub>
+          <Title>{t.name}</Title>
+        </>
+      )}
+      <div
+        className={cn(
+          'flex flex-wrap items-center gap-x-3.5 gap-y-1 text-sm/5',
+          items.length ? 'mt-5 border-t py-3.5' : 'mt-2.25',
+        )}
+      >
+        {t.agent?.status === 'working' || t.working_since ? (
+          <span title={t.away ?? undefined}>
+            <Working>{agentLineOf(t) ?? lineOf(t)}</Working>
+          </span>
+        ) : (
+          !items.length && (
+            <Tag tone={tone} icon={icon}>
+              {lineOf(t)}
+            </Tag>
+          )
+        )}
+        {t.done_at && <Mute>{age(t.done_at)}</Mute>}
+        {d.waiting && d.waiting !== t.line && items.length > 0 && <Mute>{d.waiting}</Mute>}
+        {d.wake_at && (
+          <Mute>
+            Reminder {new Date(d.wake_at).toLocaleDateString('en', { month: 'short', day: 'numeric' })}
+          </Mute>
+        )}
+        {wrote.map((i) => (
+          <Mute key={i.id}>
+            <ModelName agent={i.agent} model={i.model!} title="Model that wrote this" />
+          </Mute>
+        ))}
+        {d.chat && d.model && !wrote.some((i) => i.model === d.model && i.agent === d.agent) && (
+          <Mute>
+            <ModelName agent={d.agent} model={d.model} title="Lead model" />
+          </Mute>
+        )}
+        {t.cloud && (
+          <Mute>
+            <span title="Runs on Cursor’s servers" className="inline-flex items-center gap-1.5">
+              <Icon name="cloud" className="size-3.5" />
+              Cloud
+            </span>
+          </Mute>
+        )}
+        {d.chat && !items.length && <Mute>Chat {d.chat}</Mute>}
+        {d.workflow && (
+          <Mute title="Task workflow">
+            {labelOf(state, d.workflow)}, {d.workflow_by === 'user' ? 'your choice' : 'lead’s choice'}
+          </Mute>
+        )}
+        {items.length > 0 && <Acts t={t} d={d} items={items} state={state} />}
+      </div>
+      {!items.length && <Acts t={t} d={d} items={items} state={state} />}
+      {d.kept && <p className="mb-5.5 max-w-reading text-sm/5 wrap-anywhere text-muted-foreground">{d.kept}</p>}
+      <MessageBox t={t} d={d} items={items} />
+      {d.summary && (
+        <Section name="Summary">
+          <Md html={d.summary} />
+        </Section>
+      )}
+      {over && decisions}
+      {(d.body || t.title !== t.name) && (
+        <Section name="Original brief" closed={!!d.summary || items.length > 0}>
+          {t.title !== t.name && <p className="max-w-reading font-serif text-read wrap-anywhere">{t.title}</p>}
+          {d.body && <Md html={d.body} className="not-first:mt-3.75" />}
+        </Section>
+      )}
+      {d.steps.length > 0 && (
+        <Section name="Steps" count={stepCount(d.steps)} closed={over}>
+          <ol>
+            {d.steps.map((s, n) => {
+              const line = stepLine(s, t);
+              return (
+                <li
+                  key={n}
+                  aria-current={s.state === 'now' ? 'step' : undefined}
+                  className="grid grid-cols-[16px_1fr_auto] items-start gap-2.5 py-1.5 max-sm:grid-cols-[16px_1fr] max-sm:gap-y-0.5"
+                >
+                  <Icon name={line.icon} tone={line.tone} className="mt-0.75" />
+                  <span>
+                    <StepName step={s} says={line.says} />
+                    {line.text && <Mute> {line.text}</Mute>}
+                  </span>
+                  {s.agent && (
+                    <Sub className="text-right max-sm:col-start-2 max-sm:text-left">
+                      {s.agent.model}
+                      <span title="Time worked" className="block tabular-nums">
+                        {worked(s.agent)}
+                      </span>
+                    </Sub>
+                  )}
+                  {s.time && (
+                    <Sub className="text-right max-sm:col-start-2 max-sm:text-left">
+                      <span
+                        title={s.name === 'Your approval' ? 'Time it waited for you' : 'Time worked'}
+                        className="block tabular-nums"
+                      >
+                        {stepTime(s.time)}
+                      </span>
+                    </Sub>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        </Section>
+      )}
+      {d.cost && (
+        <Section name="Cost" count={totalOf(d.cost)} closed>
+          <ul>
+            {d.cost.chats.map((c, n) => (
+              <li key={n} className="grid grid-cols-[1fr_auto] items-start gap-2.5 py-1.5">
+                <span className="min-w-0 wrap-anywhere">
+                  {c.role}
+                  {c.doing && <Mute> {c.doing}</Mute>}
+                  <Sub>{c.model}</Sub>
+                </span>
+                <span className="text-right tabular-nums">
+                  {c.usd === null ? <Mute>Not known</Mute> : dollars(c.usd)}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <Sub className="mt-2">Estimated at API prices. A subscription is billed differently.</Sub>
+        </Section>
+      )}
+      <Section name="Links" count={d.links.length} closed={over}>
+        {d.links.map((l) => (
+          <LinkRow key={l.url} {...l} />
+        ))}
+        <button
+          type="button"
+          onClick={() => set({ dialog: { kind: 'link', task: id } })}
+          className="-mx-2 block w-[calc(100%+16px)] rounded-lg px-2 py-1.75 text-left text-muted-foreground hover:bg-accent"
+        >
+          Add link
+        </button>
+      </Section>
+      {!over && decisions}
+    </Column>
+  );
+}

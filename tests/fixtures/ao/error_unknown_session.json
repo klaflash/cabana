@@ -1,0 +1,10 @@
+{
+  "error": {
+    "message": "Unknown session (SESSION_NOT_FOUND) [request host/req-1]",
+    "code": "SESSION_NOT_FOUND",
+    "requestId": "host/req-1",
+    "exitCode": 1,
+    "hint": "list session ids with `ao session ls`",
+    "suggestions": []
+  }
+}

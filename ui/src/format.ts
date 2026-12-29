@@ -1,0 +1,177 @@
+import type { Item, ServerState, Status, Step, StepTime, Subagent, Task, Total } from '@/api';
+import type { IconName } from '@/components/icons';
+
+export type Tone = 'need' | 'work' | 'ok' | 'bad' | 'mute';
+export const TONE: Record<Tone, string> = {
+  need: 'text-need',
+  work: 'text-work',
+  ok: 'text-ok',
+  bad: 'text-status-bad',
+  mute: 'text-muted-foreground',
+};
+
+/** Color, icon, and order in the sidebar (what needs you comes first). */
+export const STATUS: Record<Status, { tone: Tone; icon: IconName; order: number }> = {
+  need: { tone: 'need', icon: 'need', order: 0 },
+  stopped: { tone: 'bad', icon: 'bad', order: 1 },
+  finished: { tone: 'ok', icon: 'ok', order: 2 },
+  undelivered: { tone: 'need', icon: 'up', order: 3 },
+  working: { tone: 'work', icon: 'work', order: 4 },
+  idle: { tone: 'mute', icon: 'idle', order: 5 },
+  waiting: { tone: 'mute', icon: 'mute', order: 6 },
+  blocked: { tone: 'bad', icon: 'block', order: 6 },
+  done: { tone: 'ok', icon: 'ok', order: 9 },
+  cancelled: { tone: 'mute', icon: 'block', order: 10 },
+};
+
+/** Done or cancelled, so nothing more happens to it. */
+export const isOver = (t: Task) => t.status === 'done' || t.status === 'cancelled';
+
+const KIND: Record<Item['kind'], [Tone, string]> = {
+  decision: ['need', 'Question'],
+  push: ['need', 'Approve push'],
+  stopped: ['bad', 'Stopped early'],
+  reminder: ['mute', 'Reminder'],
+  finished: ['ok', 'Finished'],
+};
+
+export function kindOf(i: Item): [Tone, string] {
+  if (i.failed) return ['bad', i.failed];
+  if (i.ready) return ['need', 'Ready to merge'];
+  if (i.manual) return ['need', 'Pipeline needs a click'];
+  if (i.push?.local) return ['need', 'Approve merge'];
+  return i.reply ? ['need', 'Reply'] : KIND[i.kind];
+}
+
+export function age(stamp: string): string {
+  const m = Math.max(0, Math.floor((Date.now() - new Date(stamp).getTime()) / 60_000));
+  if (m < 1) return 'now';
+  return m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`;
+}
+
+/** What to show for a task's project. A real name has no spaces. */
+export const projectOf = (x: { project: string }) => x.project || 'No project';
+
+const timed = (line: string, since: string | null) =>
+  since ? `${line} ${age(since).replace('now', '<1m')}` : line;
+
+/** Says so if the agent works in the cloud, or if cabana cannot check on it there. */
+const placed = (t: Task, line: string) =>
+  !t.cloud || line !== 'Working' ? line : t.away ? 'Offline, checking again' : 'Working in the cloud';
+
+/** The task's line, with how long the agent has been working. */
+export const lineOf = (t: Task) => (t.agent ? t.line : timed(placed(t, t.line), t.working_since));
+
+/** What the agent is doing while a card is open. */
+export const agentLineOf = (t: Task) => t.agent && timed(placed(t, t.agent.line), t.working_since);
+
+/** Compares tasks: what needs you first, then the newest. */
+export function byNeed(items: Item[]) {
+  const first = (t: Task) => items.findIndex((i) => i.task === t.id);
+  return (a: Task, b: Task) =>
+    STATUS[a.status].order - STATUS[b.status].order ||
+    (b.done_at ?? '').localeCompare(a.done_at ?? '') ||
+    first(a) - first(b) ||
+    b.id - a.id;
+}
+
+/** The finished tasks, the most recent first. */
+export const completedOf = (tasks: Task[]) =>
+  tasks
+    .filter((t) => t.status === 'done')
+    .sort((a, b) => (b.done_at ?? '').localeCompare(a.done_at ?? '') || b.id - a.id);
+
+/** The day in your time zone: Today, Yesterday, or like "Wednesday, 23 December". */
+export function dayOf(stamp: string): string {
+  const at = new Date(stamp);
+  const now = new Date();
+  if (at.toDateString() === now.toDateString()) return 'Today';
+  // From the calendar, because a day can have 23 or 25 hours.
+  const before = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  if (at.toDateString() === before.toDateString()) return 'Yesterday';
+  const part = (options: Intl.DateTimeFormatOptions) => at.toLocaleDateString('en', options);
+  const year = at.getFullYear() === now.getFullYear() ? '' : ` ${at.getFullYear()}`;
+  return `${part({ weekday: 'long' })}, ${at.getDate()} ${part({ month: 'long' })}${year}`;
+}
+
+/** True if every word of `search` is somewhere in `about`. */
+export function matches(search: string, about: string): boolean {
+  const text = about.toLowerCase();
+  return search.toLowerCase().split(/\s+/).every((w) => text.includes(w));
+}
+
+// Sub-agent states from the runner. A state not listed here shows its own name.
+const AGENT = new Map<string, Tone>([
+  ['working', 'work'],
+  ['needs_input', 'need'],
+  ['done', 'ok'],
+  ['stopped', 'bad'],
+  ['failed', 'bad'],
+]);
+
+function agentLine(a: Subagent): { tone: Tone; text: string } {
+  const known = AGENT.has(a.state) && a.state !== 'needs_input';
+  const state = known ? '' : a.state.replaceAll('_', ' ');
+  return { tone: AGENT.get(a.state) ?? 'mute', text: [a.doing, state].filter(Boolean).join(', ') };
+}
+
+/** How to show a step. The one at hand looks like its task: working, waiting for you or stopped. */
+export function stepLine(s: Step, t: Task): { tone: Tone; icon: IconName; text: string; says: string } {
+  const agent = s.agent && agentLine(s.agent);
+  const text = agent?.text ?? '';
+  if (s.state === 'done') return { tone: 'ok', icon: 'ok', text, says: 'Done' };
+  if (s.state === 'failed') return { tone: 'bad', icon: 'bad', text, says: 'Failed' };
+  if (s.state === 'next') return { tone: 'mute', icon: 'idle', text, says: 'Not started' };
+  const running = agent && s.agent?.state !== 'done';
+  // Your approval waits for you, whatever the agent does meanwhile.
+  const status = t.agent && s.name !== 'Your approval' ? t.agent.status : t.status;
+  const { tone, icon } = running ? { tone: agent.tone, icon: agent.tone } : STATUS[status];
+  return { tone, icon, text, says: 'Now' };
+}
+
+/** How many steps are done, like 2/6. */
+export const stepCount = (steps: Step[]) =>
+  `${steps.filter((s) => s.state === 'done').length}/${steps.length}`;
+
+/** How long a sub-agent worked, or has worked so far. Empty if that is not known. */
+export function worked(a: Subagent): string {
+  const running = a.state === 'working' || a.state === 'needs_input';
+  const end = running ? Date.now() : a.done_at && new Date(a.done_at).getTime();
+  if (!a.started_at || !end) return '';
+  return duration(end - new Date(a.started_at).getTime());
+}
+
+/** The same for a step without a sub-agent. */
+export const stepTime = (t: StepTime) =>
+  duration(t.spent * 1000 + (t.since ? Date.now() - new Date(t.since).getTime() : 0));
+
+function duration(ms: number): string {
+  const m = Math.floor(ms / 60_000);
+  if (m < 1) return '<1m';
+  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`;
+}
+
+/** Dollars, like $4.27. */
+export const dollars = (usd: number) => (usd > 0 && usd < 0.01 ? '<$0.01' : `$${usd.toFixed(2)}`);
+
+export const totalOf = (cost: Total) => `${cost.complete ? '' : 'at least '}${dollars(cost.usd)}`;
+
+/** The setting that says what the lead runs on. */
+export const settingOf = ({ workflows }: ServerState, workflow?: string | null) =>
+  workflows.find((w) => w.name === workflow)?.model ?? 'lead';
+
+/** Each agent's standard lead model for a task. '' if it has none set. */
+export function standardsOf(state: ServerState, project?: string, workflow?: string | null) {
+  const { standards, quick } = state;
+  const setting = settingOf(state, workflow);
+  const all = standards[setting === 'quick' ? 'lead' : setting];
+  const by = all[project ?? ''] ?? all[''];
+  if (setting !== 'quick') return by;
+  return Object.fromEntries(Object.entries(by).map(([agent, model]) => [agent, model && (quick.models[agent] ?? model)]));
+}
+
+/** A workflow's name to show, also after its file is gone. */
+export const labelOf = ({ workflows }: ServerState, name: string) =>
+  workflows.find((w) => w.name === name)?.label ?? name;
+
+export const FORGE = { github: 'GitHub', gitlab: 'GitLab' };

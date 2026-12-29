@@ -1,0 +1,331 @@
+"""Workflows and sub-agent roles: Markdown files with a small header.
+
+cabana ships its own in `workflows/` and `agents/`. `cabana sync` copies them to the same folders in
+~/.cabana, where you can change them and add others. A task keeps the version it started with.
+"""
+
+import hashlib
+import json
+import re
+import shutil
+from dataclasses import dataclass
+from pathlib import Path
+
+from cabana.config import REPO, ROLES, CabanaError
+
+KINDS = ("workflows", "agents")
+ORDER = ("quick", "simple", "complex")  # then your own, by name
+# Other commands in the bar, and "auto", which means that the lead chooses.
+TAKEN = {
+    *("auto", "cloud", "mockup", "model", "name", "save", "done", "guide"),
+    *("claude", "cursor", "codex", "completed"),
+}
+STEP = re.compile(r"([^()]+?)(?:\s*\(([^()]*)\))?")
+
+
+@dataclass(frozen=True)
+class Step:
+    name: str
+    role: str | None = None  # the sub-agent that does it. None: the lead
+    ask: bool = False  # it lasts until you have answered the lead's question about it
+    optional: bool = False  # it does not show if the lead skipped it
+
+
+def checks_step(project) -> str:
+    """What the step before your approval is called."""
+    return "Run tests" if project.test else "Run lint"
+
+
+@dataclass(frozen=True)
+class Workflow:
+    name: str
+    description: str
+    when: str  # what the lead goes by when it chooses
+    auto: bool  # the lead may choose it
+    model: str  # the setting that says what the lead runs on
+    skills: bool  # false: the first message holds all the lead needs, so it loads no skill
+    steps: tuple[Step, ...]
+    text: str
+
+    @property
+    def label(self) -> str:
+        return self.name.replace("-", " ").capitalize()
+
+
+@dataclass(frozen=True)
+class Role:
+    name: str
+    description: str
+    model: str
+    step: str  # what its work is called on the task page
+    edits: bool  # it changes the repository, so only one such sub-agent runs at a time
+    text: str
+
+    @property
+    def label(self) -> str:
+        """How its sub-agents are named, before the colon."""
+        return self.name.capitalize()
+
+
+def read(path: Path) -> tuple[dict[str, str | list[str]], str]:
+    """The header, one `key: value` or a list per key, and the text under it."""
+    try:
+        text = path.read_text()
+    except (OSError, ValueError) as e:
+        raise CabanaError(f"cannot be read: {e}") from e
+    m = re.match(r"---[ \t]*\n(.*?)\n---[ \t]*(?:\n|$)(.*)", text, re.DOTALL)
+    if not m:
+        raise CabanaError("needs a header between two lines of ---.")
+    if not m[2].strip():
+        raise CabanaError("has no instructions under its header.")
+    header: dict[str, str | list[str]] = {}
+    key = ""
+    for line in m[1].splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if item := re.fullmatch(r"\s*-\s+(.+?)\s*", line):
+            if not isinstance(header.get(key), list):
+                raise CabanaError(f"has a list item without a key: {line.strip()}")
+            header[key].append(unquoted(item[1]))
+        elif pair := re.fullmatch(r"([a-z]+):\s*(.*?)\s*", line):
+            key = pair[1]
+            if key in header:
+                raise CabanaError(f"has {key} twice.")
+            header[key] = unquoted(pair[2]) if pair[2] else []
+        else:
+            raise CabanaError(f"has a header line that is not `key: value`: {line.strip()}")
+    return header, m[2].strip()
+
+
+def unquoted(text: str) -> str:
+    return text[1:-1] if len(text) > 1 and text[0] == text[-1] and text[0] in "\"'" else text
+
+
+class Header:
+    """Takes each key out once, so that what is left is unknown."""
+
+    def __init__(self, values: dict[str, str | list[str]]):
+        self.values = values
+
+    def text(self, key: str, default: str | None = None) -> str:
+        value = self.values.pop(key, default)
+        if not isinstance(value, str) or (default is None and not value):
+            raise CabanaError(f"needs {key} as one line of text.")
+        return value
+
+    def flag(self, key: str, default: bool) -> bool:
+        value = self.values.pop(key, str(default).lower())
+        if value not in ("true", "false"):
+            raise CabanaError(f"{key} must be true or false.")
+        return value == "true"
+
+    def model(self, default: str, known: tuple[str, ...]) -> str:
+        value = self.values.pop("model", default)
+        if value not in known:
+            raise CabanaError(
+                f"model must be one of {', '.join(known)}. Settings say which that is."
+            )
+        return value
+
+    def items(self, key: str) -> list[str]:
+        value = self.values.pop(key, [])
+        if not isinstance(value, list):
+            raise CabanaError(f"{key} must be a list, one `- item` per line.")
+        return value
+
+    def end(self) -> None:
+        if self.values:
+            raise CabanaError(f"has unknown keys: {', '.join(self.values)}.")
+
+
+def step_of(text: str) -> Step:
+    m = STEP.fullmatch(text)
+    if not m:
+        raise CabanaError(f"has a step that is not `Name (role, ask, optional)`: {text}")
+    marks = [x.strip() for x in (m[2] or "").split(",") if x.strip()]
+    roles = [x for x in marks if x not in ("ask", "optional")]
+    if len(roles) > 1:
+        raise CabanaError(f"has a step with several roles: {text}")
+    return Step(m[1].strip(), roles[0] if roles else None, "ask" in marks, "optional" in marks)
+
+
+def role_of(path: Path) -> Role:
+    header, text = read(path)
+    h = Header(header)
+    name = path.stem
+    role = Role(
+        name=name,
+        description=h.text("description"),
+        model=h.model("strong", ROLES),  # not quick, which belongs to one agent
+        step=h.text("step", name.replace("-", " ").capitalize()),
+        edits=h.flag("edits", False),
+        text=text,
+    )
+    h.end()
+    if name == "lead":
+        raise CabanaError("cannot be called lead.")
+    return role
+
+
+def workflow_of(path: Path, roles: dict[str, Role]) -> Workflow:
+    header, text = read(path)
+    h = Header(header)
+    description = h.text("description")
+    steps = tuple(step_of(x) for x in h.items("steps")) or (Step("Work"),)
+    flow = Workflow(
+        name=path.stem,
+        description=description,
+        when=h.text("when", description),
+        auto=h.flag("auto", True),
+        model=h.model("lead", (*ROLES, "quick")),
+        skills=h.flag("skills", True),
+        steps=steps,
+        text=text,
+    )
+    h.end()
+    if path.stem in TAKEN:
+        raise CabanaError(f"cannot be called {path.stem}, which is another command.")
+    if unknown := [s.role for s in steps if s.role and s.role not in roles]:
+        raise CabanaError(f"names a role without a working file in agents/: {', '.join(unknown)}.")
+    names = [s.name for s in steps]
+    used = [s.role for s in steps if s.role]
+    if len({*names}) < len(names) or len({*used}) < len(used):
+        raise CabanaError("has two steps with the same name or role.")
+    return flow
+
+
+class Catalog:
+    """The workflows and roles in a folder. Those that cabana ships fill in for missing files."""
+
+    def __init__(self, folder: Path, shipped: Path | None = REPO):
+        self.folder = folder
+        self.problems: list[str] = []  # of the files that cannot be used
+        self.broken: dict[str, str] = {}  # the same by workflow
+        self.files: dict[str, dict[str, Path]] = {}
+        for kind in KINDS:
+            found = {p.stem: p for p in sorted((shipped / kind).glob("*.md"))} if shipped else {}
+            self.files[kind] = found | {p.stem: p for p in sorted((folder / kind).glob("*.md"))}
+        self.roles: dict[str, Role] = {}
+        self.workflows: dict[str, Workflow] = {}
+        for name, path in self.files["agents"].items():
+            self._add(name, path, lambda path=path: self.roles.update({path.stem: role_of(path)}))
+        first = {n: i for i, n in enumerate(ORDER)}
+        ordered = sorted(self.files["workflows"], key=lambda n: (first.get(n, len(ORDER)), n))
+        for name in ordered:
+            path = self.files["workflows"][name]
+            if problem := self._add(
+                *(name, path),
+                lambda p=path: self.workflows.update({p.stem: workflow_of(p, self.roles)}),
+            ):
+                self.broken[name] = problem
+
+    def _add(self, name: str, path: Path, load) -> str | None:
+        try:
+            if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", name):
+                raise CabanaError("needs a name of lowercase letters, digits and single hyphens.")
+            load()
+        except CabanaError as e:
+            problem = f"{path.parent.name}/{path.name} {e}"
+            self.problems.append(problem)
+            return problem
+        return None
+
+    def workflow(self, name: str) -> Workflow:
+        if name in self.workflows:
+            return self.workflows[name]
+        if name in self.broken:
+            raise CabanaError(self.broken[name])
+        known = ", ".join(self.workflows) or "none"
+        raise CabanaError(f"Unknown workflow '{name}'. There are: {known}.")
+
+    def role(self, name: str) -> Role:
+        if name not in self.roles:
+            raise CabanaError(f"Unknown role '{name}'. There are: {', '.join(self.roles)}.")
+        return self.roles[name]
+
+    def setting(self, name: str | None) -> str:
+        """The model setting of a task's lead. One whose workflow is gone uses the usual one."""
+        return self.workflows[name].model if name in self.workflows else "lead"
+
+    def for_lead(self) -> list[Workflow]:
+        return [w for w in self.workflows.values() if w.auto]
+
+    def copy_to(self, folder: Path) -> "Catalog":
+        """Keep all files as they are now. The lead may choose its workflow later."""
+        shutil.rmtree(folder, ignore_errors=True)
+        for kind, files in self.files.items():
+            (folder / kind).mkdir(parents=True)
+            for path in files.values():
+                shutil.copyfile(path, folder / kind / path.name)
+        return Catalog(folder, shipped=None)
+
+
+# Your copies of the files that cabana ships
+
+RECORD = "shipped.json"  # the shipped version that each of your copies comes from
+
+
+def digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def shipped() -> dict[str, Path]:
+    return {f"{k}/{p.name}": p for k in KINDS for p in sorted((REPO / k).glob("*.md"))}
+
+
+def record(home: Path) -> dict[str, str]:
+    try:
+        known = json.loads((home / RECORD).read_text())
+    except (OSError, ValueError):
+        return {}
+    return known if isinstance(known, dict) else {}
+
+
+def _save(home: Path, known: dict[str, str]) -> None:
+    (home / RECORD).write_text(json.dumps(known, indent=2) + "\n")
+
+
+def install(home: Path) -> list[str]:
+    """Copy the shipped files, or their new versions, over copies that you did not change."""
+    known, done = record(home), []
+    for name, source in shipped().items():
+        mine, new = home / name, digest(source)
+        mine.parent.mkdir(parents=True, exist_ok=True)
+        if mine.exists() and digest(mine) not in (new, known.get(name)):
+            known.setdefault(name, "")  # yours, from before cabana shipped one with this name
+            continue
+        if not mine.exists() or digest(mine) != new:
+            shutil.copyfile(source, mine)
+            done.append(name)
+        known[name] = new
+    _save(home, known)
+    return done
+
+
+def outdated(home: Path) -> list[str]:
+    """The files you changed whose shipped version has changed since."""
+    known = record(home)
+    return [
+        name
+        for name, source in shipped().items()
+        if name in known
+        and (home / name).exists()
+        and known[name] != digest(source)
+        and digest(home / name) != digest(source)
+    ]
+
+
+def keep(home: Path, name: str) -> None:
+    """You have seen the new shipped version and stay with yours."""
+    files = shipped()
+    if name not in files:
+        raise CabanaError(f"cabana ships no '{name}'. It ships: {', '.join(files)}.")
+    _save(home, record(home) | {name: digest(files[name])})
+
+
+def newer(name: str) -> str:
+    return (
+        f"{name} was changed by you, and cabana has a newer version: {REPO / name}. Merge what you "
+        f"want, then run `cabana workflows --keep {name}`. To take the new one, delete yours and run "
+        "`cabana sync`."
+    )

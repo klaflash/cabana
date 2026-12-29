@@ -1,0 +1,2 @@
+@import "../src/theme.css";
+@source "../src/components"; /* Tailwind looks only in this folder by itself */

@@ -1,0 +1,16 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# UI packages. The built UI in src/cabana/web/static is committed.
+node_modules/
+
+# The maintainer's private plan and backlog
+/PLAN.md

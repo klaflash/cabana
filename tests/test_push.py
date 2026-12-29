@@ -1,0 +1,534 @@
+"""Request, approve and push, against a real local remote and a fake gh or glab."""
+
+import json
+import os
+import shutil
+import subprocess
+from dataclasses import replace
+
+import pytest
+from conftest import sh
+from fastapi.testclient import TestClient
+from test_cabana import question
+
+from cabana import cli
+from cabana.config import CabanaError
+from cabana.runner.base import RunnerError, SessionStatus
+from cabana.web.app import create_app, view
+from cabana.worktree import CODEX, CODEX_RULES, DENY, NO_PUSH, block_push
+
+HOST = "http://127.0.0.1:4317"
+PR = "https://example.com/pull/7"
+
+
+def out(*args, cwd):
+    return subprocess.run(args, cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def request(**changes):
+    q = {"title": "feat: add login", "brief": "Adds a login page.", "summary": "Built."}
+    q |= {"risks": [], "decided": [], "try_it": "Open `/login`."}
+    return json.dumps(q | changes)
+
+
+def configure(ops, **changes):
+    ops.cfg.projects["app"] = replace(ops.cfg.projects["app"], **changes)
+
+
+@pytest.fixture
+def remote(repo, tmp_path):
+    path = tmp_path / "remote.git"
+    sh("git", "init", "--bare", "-b", "main", str(path), cwd=tmp_path)
+    sh("git", "remote", "add", "origin", str(path), cwd=repo)
+    sh("git", "push", "origin", "main", cwd=repo)
+    return path
+
+
+@pytest.fixture
+def tree(ops, task, repo, remote, tmp_path):
+    """The started task's worktree, with one commit."""
+    configure(ops, test=["true"], lint=["true"])
+    ops.start(task)
+    path = tmp_path / "tree"
+    sh("git", "worktree", "add", "-b", ops.store.task(task)["branch"], str(path), cwd=repo)
+    (path / "login.txt").write_text("a\nb\n")
+    sh("git", "add", ".", cwd=path)
+    sh("git", "commit", "-m", "login", cwd=path)
+    return path
+
+
+@pytest.fixture
+def host(tmp_path, monkeypatch):
+    """Fake gh and glab. Returns a function that sets what `create` does, and has `.calls()`."""
+    folder = tmp_path / "forge"
+    folder.mkdir()
+    for name in ("gh", "glab"):
+        exe = folder / name
+        exe.write_text(
+            f'#!/bin/sh\necho "{name} $*" >> "{folder}/calls"\n'
+            f'case "$2" in list) cat "{folder}/found";; create) . "{folder}/create";; esac\n'
+        )
+        exe.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{folder}:/usr/bin:/bin")
+
+    def create(script):
+        (folder / "create").write_text(script)
+
+    create(f"echo Creating; echo {PR}")
+    (folder / "found").write_text("[]")
+    create.found = lambda found: (folder / "found").write_text(json.dumps(found))
+    create.calls = lambda: (folder / "calls").read_text().splitlines()
+    return create
+
+
+def pushed(remote, ops, task):
+    return out("git", "branch", "--list", ops.store.task(task)["branch"], cwd=remote) != ""
+
+
+@pytest.mark.parametrize(
+    ("forge", "expected"),
+    [
+        ("github", "gh pr create --head={b} --base=main --title=feat: add login --body=Adds"),
+        ("gitlab", "glab mr create --source-branch={b} --target-branch=main --title=feat: add"),
+    ],
+)
+def test_approval_pushes_that_commit_and_opens_a_pr(ops, task, tree, remote, host, forge, expected):
+    configure(ops, forge=forge)
+    q = ops.request_push(task, request())
+    assert ops.store.session(task)["turn_open"] == 0
+    assert not pushed(remote, ops, task)
+    assert ops.approve(q) == PR
+    branch = ops.store.task(task)["branch"]
+    assert out("git", "rev-parse", branch, cwd=remote) == out("git", "rev-parse", "HEAD", cwd=tree)
+    assert any(c.startswith(expected.format(b=branch)) for c in host.calls())
+    t = ops.store.task(task)
+    assert (t["pr_url"], t["state"]) == (PR, "active")
+    assert ops.store.links(task)[0]["url"] == PR
+    assert ops.runner.sessions["s1"] is SessionStatus.STOPPED
+    assert ops.runner.sent == []
+    with pytest.raises(CabanaError, match="already"):
+        ops.approve(q)
+
+
+def test_a_quick_test_run_still_counts_as_a_step(ops, task, tree):
+    ops.request_push(task, request())  # over before `cabana serve` looks
+    assert [e["body"] for e in ops.store.events(task, "stage")] == ["Run tests"]
+
+
+def test_commit_after_the_request_voids_the_approval(ops, task, tree, remote, host, sup):
+    q = ops.request_push(task, request())
+    sh("git", "commit", "--allow-empty", "-m", "sneaky", cwd=tree)
+    with pytest.raises(CabanaError, match="Not pushed"):
+        ops.approve(q)
+    assert not pushed(remote, ops, task)
+    sup.tick()
+    assert "request-push" in ops.runner.sent[0][1] and "moved from" in ops.runner.sent[0][1]
+    assert ops.store.open_items() == []
+
+
+@pytest.mark.parametrize(
+    ("changes", "error"),
+    [
+        ({"title": "x" * 81}, "title"),
+        ({"title": "a\nb"}, "title"),
+        ({"brief": "word " * 41}, "brief"),
+        ({"risks": ["word " * 21]}, "risks 1 is 21 words"),
+        ({"try_it": "word " * 21}, "try_it is 21 words"),
+        ({"try_it": "a\nb"}, "try_it must be one line"),
+        ({"try_it": None}, "Every value must be text"),
+        ({"decided": None}, "decided must be"),
+        ({"summary": " "}, "summary"),
+        ({"brief": 5}, "text"),
+    ],
+)
+def test_bad_request_is_rejected(ops, task, tree, changes, error):
+    with pytest.raises(CabanaError, match=error):
+        ops.request_push(task, request(**changes))
+    assert ops.store.open_items() == [] and ops.store.task(task)["summary"] == ""
+
+
+def test_try_it_is_required_and_kept(ops, task, tree):
+    old = {k: v for k, v in json.loads(request()).items() if k != "try_it"}
+    with pytest.raises(CabanaError, match=r"KeyError: 'try_it'(.|\n)*if nothing to try"):
+        ops.request_push(task, json.dumps(old))
+    for said, kept in ((" Open `/login`.\n", "Open `/login`."), ("", "")):
+        q = ops.request_push(task, request(try_it=said))
+        assert json.loads(ops.store.item(q)["payload"])["try_it"] == kept
+
+
+def test_request_needs_clean_passing_work(ops, task, tree):
+    (tree / "wip.txt").write_text("x")
+    with pytest.raises(CabanaError, match=r"uncommitted(.|\n)*wip.txt"):
+        ops.request_push(task, request())
+    (tree / "wip.txt").unlink()
+    configure(ops, test=["echo 3 broken; exit 1"])
+    with pytest.raises(CabanaError, match="3 broken"):
+        ops.request_push(task, request())
+    configure(ops, test=["touch report.txt"])
+    with pytest.raises(CabanaError, match="commands left it"):
+        ops.request_push(task, request())
+    (tree / "report.txt").unlink()
+    configure(ops, test=["git commit -q --allow-empty -m x"])
+    with pytest.raises(CabanaError, match="moved during"):
+        ops.request_push(task, request())
+    configure(ops, test=[])
+    sh("git", "reset", "--hard", "origin/main", cwd=tree)
+    with pytest.raises(CabanaError, match="changes nothing"):
+        ops.request_push(task, request())
+    assert ops.store.open_items() == []
+
+
+@pytest.mark.parametrize("passes", [True, False])
+def test_the_test_run_is_recorded_while_it_lasts(ops, task, tree, monkeypatch, passes):
+    during = []
+
+    def check(tree, command):
+        during.append(ops.store.session(task)["checks_pid"])
+        if not passes:
+            raise CabanaError("failed")
+
+    monkeypatch.setattr("cabana.ops.run_check", check)
+    if passes:
+        ops.request_push(task, request())
+    else:
+        with pytest.raises(CabanaError, match="failed"):
+            ops.request_push(task, request())
+    assert during and set(during) == {os.getpid()}
+    assert ops.store.session(task)["checks_pid"] is None
+
+
+def test_failed_pr_retries_only_the_pr(ops, task, tree, remote, host, sup):
+    host("echo HTTP 502 >&2; exit 1")
+    q = ops.request_push(task, request())
+    with pytest.raises(CabanaError, match="502"):
+        ops.approve(q)
+    state = view(ops, sup)
+    push = state["items"][0]["push"]
+    assert (state["items"][0]["failed"], push["pushed"]) == ("PR failed", True) and "502" in push[
+        "error"
+    ]
+    assert (state["tasks"][0]["status"], state["tasks"][0]["line"]) == ("stopped", "PR failed")
+    sh("git", "remote", "set-url", "origin", "/nowhere", cwd=ops.cfg.projects["app"].path)
+    host(f"echo {PR}")
+    assert ops.approve(q) == PR  # a second push would fail
+
+
+def test_failed_push_can_be_retried(ops, task, tree, remote, host, sup):
+    path = ops.cfg.projects["app"].path
+    sh("git", "remote", "set-url", "origin", "/nowhere", cwd=path)
+    q = ops.request_push(task, request())
+    with pytest.raises(CabanaError, match="git push"):
+        ops.approve(q)
+    assert view(ops, sup)["items"][0]["failed"] == "Push failed"
+    sh("git", "remote", "set-url", "origin", str(remote), cwd=path)
+    assert ops.approve(q) == PR
+
+
+@pytest.mark.parametrize(("forge", "key"), [("github", "url"), ("gitlab", "web_url")])
+def test_open_pr_is_reused(ops, task, tree, remote, host, forge, key):
+    configure(ops, forge=forge)
+    host("exit 1")
+    host.found([{key: PR}])
+    assert ops.approve(ops.request_push(task, request())) == PR
+
+
+def test_runner_outage_does_not_undo_an_approval(ops, task, tree, remote, host):
+    q = ops.request_push(task, request())
+    ops.runner.down = True
+    assert ops.approve(q) == PR
+    assert ops.store.item(q)["state"] == "answered" and ops.store.task(task)["pr_url"] == PR
+
+
+def test_task_stays_open_for_fixes_after_the_pr(ops, task, tree, remote, host, sup):
+    q = ops.request_push(task, request())
+    ops.followup(q, "What could break?")  # never answered, and must not reopen the chat
+    ops.approve(q)
+    sup.tick()
+
+    def line():
+        return view(ops, sup)["tasks"][0]["line"]
+
+    assert ops.runner.sent == [] and ops.runner.sessions["s1"] is SessionStatus.STOPPED
+    assert line() == "PR open"
+    ops.resume(task)
+    assert ops.runner.sent == [] and line() == "PR open"
+    ops.runner.sessions["s1"] = SessionStatus.WORKING
+    sup.tick()
+    assert line() == "Working"
+    sh("git", "commit", "--allow-empty", "-m", "review fix", cwd=tree)
+    host.found([{"url": PR}])
+    ops.approve(ops.request_push(task, request()))
+    branch = ops.store.task(task)["branch"]
+    assert out("git", "rev-parse", branch, cwd=remote) == out("git", "rev-parse", "HEAD", cwd=tree)
+    ops.done(task)
+    assert line() == "Done"
+
+
+def test_browser_shows_the_facts_and_approves(ops, task, tree, remote, host, sup):
+    web = TestClient(create_app(sup), base_url=HOST, headers={"Origin": HOST})
+    ops.store.event(task, "decided", "Kept it simple")
+    ops.ask(task, question())
+    q = ops.request_push(task, request(risks=["Not tried on a `phone`"]))
+    [item] = view(ops, sup)["items"]  # the older question is withdrawn
+    assert item["title"] == "feat: add login"
+    commit = out("git", "rev-parse", "HEAD", cwd=tree)[:7]
+    assert item["push"] == {
+        "checks": ["Tests", "Lint"],
+        "files": 1,
+        "added": 2,
+        "removed": 0,
+        "commit": commit,
+        "pushed": False,
+        "local": None,
+        "before_merge": None,
+        "error": None,
+    }
+    assert item["decided"] == [{"code": "D1", "html": "Kept it simple"}]
+    assert item["risks"] == [{"code": "R1", "html": "Not tried on a <code>phone</code>"}]
+    state = web.post(f"/api/items/{q}/approve?task={task}").json()
+    assert state["items"] == [] and state["detail"]["pr_url"] == PR
+
+
+def test_the_pull_request_lists_the_risks(ops, task, tree, remote, host):
+    ops.approve(
+        ops.request_push(task, request(risks=["Slow on old phones"], major_risks=["Opens all"]))
+    )
+    calls = "\n".join(host.calls())
+    assert "--body=Adds a login page.\n\nRisks:\n- Opens all\n- Slow on old phones" in calls
+    assert "major" not in calls.lower()
+
+
+def test_requested_changes_reach_the_agent(ops, task, tree, sup):
+    q = ops.request_push(task, request())
+    ops.answer(q, "Rename the button")
+    sup.tick()
+    assert (
+        "was not pushed" in ops.runner.sent[0][1] and "Rename the button" in ops.runner.sent[0][1]
+    )
+
+
+def test_agent_cannot_approve(ops, task, tree, monkeypatch):
+    q = ops.request_push(task, request())
+    monkeypatch.setenv("CABANA_HOME", str(ops.cfg.home))
+    monkeypatch.setenv("AO_SESSION_ID", "s1")
+    with pytest.raises(CabanaError, match="for the user"):
+        cli.run(cli.parser().parse_args(["approve", f"Q{q}"]))
+
+
+# the push block
+
+
+def test_push_block_is_invisible_to_git_and_keeps_other_settings(tree):
+    path = tree / ".cursor/cli.json"
+    path.parent.mkdir()
+    path.write_text('{"permissions": {"allow": ["Shell(ls)"], "deny": ["Shell(rm)"]}}')
+    assert block_push(tree)
+    permissions = json.loads(path.read_text())["permissions"]
+    assert permissions == {"allow": ["Shell(ls)"], "deny": ["Shell(rm)", *DENY[".cursor/cli.json"]]}
+    claude = json.loads((tree / ".claude/settings.local.json").read_text())
+    assert "Bash(git push *)" in claude["permissions"]["deny"]
+    assert (tree / CODEX_RULES).read_text() == CODEX
+    assert out("git", "status", "--porcelain", cwd=tree) == ""
+    assert not block_push(tree)
+
+
+def test_push_block_refuses_your_checkout_and_tracked_files(repo, tree):
+    with pytest.raises(CabanaError, match="your own checkout"):
+        block_push(repo)
+    (tree / ".cursor").mkdir()
+    (tree / ".cursor/cli.json").write_text("{}")
+    sh("git", "add", "-f", ".", cwd=tree)
+    with pytest.raises(CabanaError, match="tracks"):
+        block_push(tree)
+
+
+def test_an_agents_environment_stops_every_push(tree, remote, monkeypatch):
+    for k, v in NO_PUSH.items():
+        monkeypatch.setenv(k, v)
+    url = out("git", "remote", "get-url", "origin", cwd=tree).strip()
+    for to in ("origin", url):
+        with pytest.raises(subprocess.CalledProcessError) as e:
+            sh("git", "push", to, "HEAD:refs/heads/sneaky", cwd=tree)
+        assert b"/cabana-pushes-after-approval/" in e.value.stderr
+    sh("git", "fetch", "origin", cwd=tree)
+    assert "sneaky" not in out("git", "ls-remote", "origin", cwd=tree)
+
+
+def test_older_chat_restarts_once_to_pick_up_the_block(ops, task, tree):
+    stopped = []
+    stop = ops.runner.stop
+    ops.runner.stop = lambda rid: (stopped.append(rid), stop(rid))
+    ops.done_step(task, "Done.")
+    for text in ("one", "two"):
+        ops._reopen(task, text)
+    assert stopped == ["s1"] and [t for _, t in ops.runner.sent] == ["one", "two"]
+    assert (tree / ".cursor/cli.json").exists()
+
+
+def test_outage_while_restarting_keeps_the_message(ops, task, tree, sup):
+    q = ops.request_push(task, request())
+    ops.answer(q, "Rename it")
+    ops.runner.resume = lambda rid: (_ for _ in ()).throw(RunnerError("ao is down"))
+    sup.tick()
+    assert ops.store.pending()[0]["error"] == "ao is down"
+
+
+@pytest.mark.parametrize(("steps", "auto"), [(None, True), ("Apply the migration.", False)])
+def test_approval_decides_who_merges(ops, task, tree, remote, host, sup, steps, auto):
+    q = ops.request_push(task, request(before_merge=steps))
+    shown = view(ops, sup)["items"][0]["push"]["before_merge"]
+    assert (steps or "") in (shown or "") and bool(shown) is bool(steps)
+    ops.approve(q)
+    assert json.loads(ops.store.item(q)["payload"])["auto"] is auto
+
+
+def test_push_request_can_show_a_picture(ops, task, tree, sup, tmp_path):
+    shot = tmp_path / "shot.png"
+    shot.write_bytes(b"png")
+    with pytest.raises(CabanaError, match="visual"):
+        ops.request_push(task, request(visual="/nope.png"))
+    q = ops.request_push(task, request(visual=str(shot)))
+    assert view(ops, sup)["items"][0]["visual"] == f"/files/T{task}/Q{q}.png"
+
+
+def test_reply_can_add_a_new_picture_each_time(ops, task, tree, sup, tmp_path):
+    q = ops.request_push(task, request())
+    web = TestClient(create_app(sup), base_url=HOST)
+    seen = set()
+    for text in ("one", "two"):
+        ops.followup(q, "Show me how it looks")
+        shot = tmp_path / "shot.svg"
+        shot.write_text(text)
+        ops.reply(q, "Here.", str(shot))
+        url = view(ops, sup)["items"][0]["visual"]
+        assert web.get(url).text == text
+        seen.add(url)
+    assert len(seen) == 2
+
+
+@pytest.fixture
+def merged(ops, task, tree, remote, host, repo):
+    """The task's pull request was merged, and `ao` removed its worktree."""
+    ops.approve(ops.request_push(task, request()))
+    ops.store.set("task", task, pr=json.dumps({"state": "merged", "checks": "passed"}))
+    sh("git", "worktree", "remove", "--force", str(tree), cwd=repo)
+    return ops.store.task(task)["branch"]
+
+
+def has(branch, cwd):
+    return out("git", "branch", "--list", branch, cwd=cwd) != ""
+
+
+def test_a_merged_branch_is_deleted(ops, task, merged, remote, repo):
+    assert has(merged, repo) and has(merged, remote)
+    ops.done(task)
+    assert not has(merged, repo) and not has(merged, remote)
+    ops.done(task)  # already gone, for example deleted by the server
+    assert ops.store.events(task, "branch") == []
+
+
+def test_a_branch_that_is_not_merged_stays(ops, task, merged, remote, repo):
+    ops.store.set("task", task, pr=json.dumps({"state": "closed", "checks": "passed"}))
+    ops.done(task)
+    assert has(merged, repo) and has(merged, remote)
+
+
+@pytest.mark.parametrize("server", [True, False])
+def test_a_branch_with_other_commits_stays(ops, task, merged, remote, repo, server):
+    sh("git", "checkout", merged, cwd=repo)
+    sh("git", "commit", "--allow-empty", "-m", "more", cwd=repo)
+    sh("git", "checkout", "main", cwd=repo)
+    if server:
+        sh("git", "push", "origin", merged, cwd=repo)
+        sh("git", "branch", "-f", merged, f"{merged}~1", cwd=repo)
+    ops.done(task)
+    assert (has(merged, remote), has(merged, repo)) == (server, not server)
+    [e] = ops.store.events(task, "branch")
+    assert "other commits" in e["body"]
+
+
+def test_cancel_deletes_work_that_is_on_the_server(ops, task, tree, remote, host, repo, sup):
+    branch = ops.store.task(task)["branch"]
+    ops.approve(ops.request_push(task, request()))
+    ops.runner.sessions["s1"] = SessionStatus.WORKING
+    ops.cancel(task)
+    assert not tree.exists() and not has(branch, repo) and has(branch, remote)
+    assert ops.runner.sessions["s1"] is SessionStatus.GONE
+    assert not ops.watched(ops.store.task(task)) and ops.store.completed() == []
+    state = view(ops, sup, task)
+    assert state["tasks"][0]["status"] == "cancelled" and state["items"] == []
+    assert state["detail"]["kept"] is None and state["detail"]["chat_url"] is None
+    with pytest.raises(CabanaError, match="is done"):
+        ops.cancel(task)
+
+
+def test_cancel_deletes_a_branch_without_commits(ops, task, tree, repo):
+    sh("git", "reset", "--hard", "main", cwd=tree)
+    (tree / ".gitignore").write_text("built\n.gitignore\n")
+    (tree / "built").write_text("x")
+    ops.cancel(task)
+    assert not tree.exists() and not has(ops.store.task(task)["branch"], repo)
+
+
+@pytest.mark.parametrize("why", ["uncommitted", "commits", "offline", "deleted there", "elsewhere"])
+def test_cancel_keeps_what_is_saved_nowhere_else(ops, task, tree, remote, repo, why, tmp_path, sup):
+    branch = ops.store.task(task)["branch"]
+    if why != "commits":
+        sh("git", "push", "origin", branch, cwd=tree)
+    if why == "uncommitted":
+        (tree / "new.txt").write_text("x")
+    if why == "offline":
+        remote.rename(tmp_path / "offline.git")
+    if why == "deleted there":  # the copy here of what the server had is out of date
+        sh("git", "branch", "-D", branch, cwd=remote)
+    if why == "elsewhere":
+        sh("git", "checkout", "-b", "other", cwd=tree)
+    ops.cancel(task)
+    assert tree.exists() and has(branch, repo)
+    assert ops.runner.sessions["s1"] is SessionStatus.STOPPED
+    detail = view(ops, sup, task)["detail"]
+    assert branch in detail["kept"] and detail["chat_url"]
+    assert why == "elsewhere" or str(tree) in detail["kept"]
+    assert ops.store.task(task)["cancelled"]
+
+
+def test_cancel_never_touches_your_own_folder(ops, task, tree, repo):
+    branch = ops.store.task(task)["branch"]
+    sh("git", "worktree", "remove", str(tree), cwd=repo)
+    sh("git", "checkout", branch, cwd=repo)
+    ops.cancel(task)
+    assert has(branch, repo) and (repo / "login.txt").exists()
+    assert "your own folder" in ops.store.events(task, "kept")[0]["body"]
+
+
+def test_cancel_after_the_folder_was_removed_by_hand(ops, task, tree, remote, repo):
+    branch = ops.store.task(task)["branch"]
+    sh("git", "push", "origin", branch, cwd=tree)
+    shutil.rmtree(tree)
+    ops.cancel(task)
+    assert not has(branch, repo) and ops.store.events(task, "kept") == []
+
+
+def test_cancel_refuses_what_has_not_started_or_is_merged(ops, task):
+    with pytest.raises(CabanaError, match="not started"):
+        ops.cancel(task)
+    ops.start(task)
+    ops.store.set("task", task, pr=json.dumps({"state": "merged"}))
+    with pytest.raises(CabanaError, match="already merged"):
+        ops.cancel(task)
+    ops.store.set("task", task, pr=None)
+    ops.runner.down = True
+    with pytest.raises(CabanaError, match="down"):
+        ops.cancel(task)
+    assert ops.store.task(task)["state"] == "active"
+
+
+def test_a_branch_that_cannot_be_deleted_does_not_reopen_the_task(
+    ops, task, merged, remote, repo, tmp_path
+):
+    sh("git", "worktree", "add", str(tmp_path / "still-here"), merged, cwd=repo)
+    remote.rename(tmp_path / "offline.git")
+    ops.done(task)
+    assert ops.store.task(task)["state"] == "done" and has(merged, repo)
+    server, here = [e["body"] for e in ops.store.events(task, "branch")]
+    assert "on the server" in server and "here" in here

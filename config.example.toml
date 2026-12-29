@@ -1,0 +1,37 @@
+# Copy to ~/.cabana/config.toml. One file per computer, never committed.
+[server]
+port = 4317         # the UI, at http://127.0.0.1:4317
+
+[runner]
+harness = "cursor"
+mode = "chat"
+permission = "auto"
+
+[models]            # exact IDs from `cursor-agent --list-models` on this computer
+lead   = "claude-opus-5-6-low"
+cheap  = "grok-4.7-high"
+strong = "claude-opus-5-6-medium"
+review = "claude-opus-5-6-medium"
+
+# What /quick tasks run on: Cursor, also in projects on another agent. Without Cursor or its login, or if you pick Codex
+# for the task, Codex uses its own model here, in fast mode. Claude Code has none and uses its lead model.
+[quick]
+model = "claude-opus-5-5-low-fast"
+codex = "gpt-6.3-astra@low"
+
+# What /cloud tasks run on: models of Cursor's Cloud Agents, with their effort after an @.
+[cloud]
+lead   = "grok-4.7@medium"
+cheap  = "grok-4.7@low"
+strong = "grok-4.7@high"
+review = "grok-4.7@high"
+quick  = "grok-4.7@low"
+
+# Projects are added by "Add project" on the page or `cabana project add NAME PATH`.
+# Change agents and models under "Models" in the app, or here. Both take effect within seconds.
+# To run a project on another agent by hand, add these to it. Claude Code and Codex take the effort after an @.
+# For tasks that you switch to another agent, set its models once in [agents.claude-code] or [agents.codex].
+# A project on the same agent can replace just some models.
+#
+# harness = "claude-code"
+# models = {lead = "claude-opus-5-6@low", cheap = "claude-sonnet-5-6@high", strong = "claude-opus-5-6@medium", review = "claude-opus-5-6@medium"}

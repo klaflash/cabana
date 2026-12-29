@@ -1,0 +1,74 @@
+# Cabana
+
+Hand it a todo. Agents research, plan and build it, and it asks you before anything is pushed. macOS only.
+
+## Set up a new computer
+
+You need a Mac with [Homebrew](https://brew.sh) and a subscription to Cursor, Claude Code or Codex. The easy way is [cabana.work](https://cabana.work): it gives you a prompt that lets your agent do the rest. By hand, run this in Terminal:
+
+```sh
+cd ~
+git clone -b release https://github.com/klaflash/cabana.git
+cabana/scripts/init.sh
+```
+
+It installs what is missing and opens the setup page. There you connect an agent, choose a repository, which `cabana` clones, and type a first task. `init.sh` is safe to run again. If it stops, it says what to fix.
+
+Do not clone into Desktop, Documents or Downloads: macOS keeps login services out of them.
+
+Left to you:
+
+- To get `cabana` as an app in the Dock, open its page in Safari and pick File > Add to Dock.
+- In the Orchestrator app's settings, turn off "Share usage analytics" (General) and "Automatic updates" (Updates). The setup page has a button that opens the app.
+- Once `cabana` is running, press ⌘K, type `/guide` and press Enter to see how it works. `/setup` opens the setup page again.
+- Homebrew installs the newest versions. If the check reports another version of `ao` or `cursor-agent` than the one in `versions.toml`, that version is untested.
+
+## Tasks in the cloud
+
+Type `/cloud` on a new task to run it on Cursor's servers. It keeps working while this computer sleeps or is offline, and its cards wait in `cabana` when you are back. Your projects must be on github.com or gitlab.com, with their base branch pushed, and you need a paid Cursor plan.
+
+- Add a Cursor API key once, under Settings > Models > Cloud or `/setup`. [Create it](https://grok.com/dashboard/api-keys) in Cursor's dashboard and set a spend limit there. `cabana` keeps it in the macOS Keychain and never shows it again.
+- Link your Git service to Cursor, or its agents cannot reach your code: in Cursor's dashboard, open [Integrations](https://grok.com/dashboard/integrations), log in to GitHub or GitLab and allow your repositories. Your `gh` or `glab` login on this computer does not count for this. After you create a repository on GitLab, choose Manage > Sync Repos there. Cursor asks for a paid GitLab plan, though a repository in a free account with a trial worked.
+- Questions and approvals work as usual. Before it asks you to approve a push, `cabana` runs the project's tests on this computer, so that card comes a few minutes after you reconnect.
+- The branch is on GitHub or GitLab before you approve. Nothing is merged until you do.
+- Answer in `cabana`. What you type on Cursor's page never reaches it.
+- Pick its models in the same place. Unpushed commits on your base branch are not included.
+
+## Your own workflows
+
+A workflow says how the lead works on a task. Each is a Markdown file in `~/.cabana/workflows/`, and its file name is its command: `lock-audit.md` becomes `/lock-audit`. Changes count from the next task you start. A started task keeps the version it began with.
+
+```md
+---
+description: Check the lock files
+when: The user wants the dependencies checked
+model: strong
+steps:
+  - Look (auditor, ask)
+  - Write the report
+---
+Start an auditor, then ask the user which findings to fix. Report with `cabana done-step TASK`.
+```
+
+- `description`: shown in the bar. The only key you need.
+- `when`: what the lead goes by when it chooses. Without it, the description. `auto: false` means that only you can choose it.
+- `model`: which model under "Models" the lead runs on: `lead` (the default), `cheap`, `strong`, `review` or `quick`. A workflow on `quick` runs on Cursor, or if Cursor is missing or logged out, on the project's agent. You can also pick Codex for it, which then runs in fast mode. It ends if you pick another model, or Claude Code while you have Cursor.
+- `steps`: what the task page shows, before the tests and your approval. In brackets: the sub-agent that does it, `ask` if it lasts until you answer the lead's question about it, and `optional` if it is hidden when skipped.
+- `skills: false`: the lead loads no `cabana` skill first. Only for a file that explains everything itself, like `quick.md`.
+- `TASK` in the text becomes the task's ID.
+
+Sub-agent roles are files in `~/.cabana/agents/`, with the keys `description`, `model`, `step` (what its work is called) and `edits: true` if it changes the repository. Only one of those runs at a time.
+
+`cabana workflows` lists them and says what is wrong with a file. An update never replaces a file you changed: it tells you there is a newer version. Delete your copy and run `cabana sync` to get the original back.
+
+## Later
+
+- Updates: `cabana` looks for a new release every hour and installs it once no agent is working. If you work on `cabana` itself, with a project for it, it updates after each merge instead. By hand: `git pull`, which runs `scripts/setup.sh` by itself.
+- Publish a version: `cabana release` moves the `release` branch up to `main`. Never commit to `release` itself.
+- To get every merge right away on a computer, run `git switch main && git pull && scripts/setup.sh` in its `cabana` folder. To go back, run `cabana release` first, then `git switch release && git pull && scripts/setup.sh`. Otherwise older code can meet a newer database.
+- Check this computer: `cabana doctor`.
+- Settings and tasks are in `~/.cabana`. They are never copied between computers.
+
+## License
+
+[MIT](LICENSE). Use it at your own risk.

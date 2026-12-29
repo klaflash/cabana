@@ -1,0 +1,48 @@
+{
+    "data": {
+        "resource": {
+            "state": "MERGED",
+            "headRefOid": "b1ad4f879cf00240a767787a24eaaa386c5c7d41",
+            "mergedAt": "2026-12-23T20:40:02Z",
+            "mergeCommit": {
+                "statusCheckRollup": {
+                    "state": "SUCCESS",
+                    "contexts": {
+                        "nodes": [
+                            {
+                                "context": "Vercel",
+                                "state": "SUCCESS",
+                                "targetUrl": "https://vercel.com/me/app/4KfmZFqztj4xUeGTPWjgeq11QMSx"
+                            }
+                        ]
+                    }
+                }
+            },
+            "commits": {
+                "nodes": [
+                    {
+                        "commit": {
+                            "statusCheckRollup": {
+                                "state": "SUCCESS",
+                                "contexts": {
+                                    "nodes": [
+                                        {
+                                            "context": "Vercel",
+                                            "state": "SUCCESS",
+                                            "targetUrl": "https://vercel.com/me/app/GdDVJ2wPBn4K1J9q64Rq8Ur8GKFK"
+                                        },
+                                        {
+                                            "name": "Vercel Preview Comments",
+                                            "conclusion": "SUCCESS",
+                                            "detailsUrl": "https://vercel.com/github"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                ]
+            }
+        }
+    }
+}

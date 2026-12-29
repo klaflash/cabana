@@ -1,0 +1,1026 @@
+"""The UI's server: one live stream of what needs you, and the actions you can take on it."""
+
+import asyncio
+import hashlib
+import json
+import re
+import socket
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
+from datetime import timedelta
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+import uvicorn
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from markdown_it import MarkdownIt
+from pydantic import BaseModel
+
+from cabana import cloud, config, onboard, projects, prompts, update, workflows
+from cabana.config import (
+    QUICK_AGENT,
+    ROLES,
+    CabanaError,
+    Settings,
+    agents_known,
+    locked,
+    save_all,
+    save_models,
+)
+from cabana.ops import Ops
+from cabana.runner.base import SessionStatus
+from cabana.store import Store, older_than
+from cabana.supervisor import Supervisor
+from cabana.visuals import framed
+from cabana.web.steps import stage_of, steps_of
+
+STATIC = Path(__file__).parent / "static"
+STREAM_SECONDS = 1
+KEEPALIVE_TICKS = 15
+RANK = {"decision": 0, "push": 0, "stopped": 1, "reminder": 1, "finished": 2}
+LAST_WORDS = timedelta(minutes=1)  # an agent still writes a little after its report
+EXITED = (SessionStatus.STOPPED, SessionStatus.GONE)
+# The status a task shows while it has an open item.
+ITEM_STATUS = {
+    "decision": ("need", "Question"),
+    "push": ("need", "Approve push"),
+    "stopped": ("stopped", "Stopped early"),
+    "reminder": ("waiting", "Reminder"),
+    "finished": ("finished", "Finished"),
+}
+TYPES = {".html": "text/html; charset=utf-8", ".png": "image/png", ".svg": "image/svg+xml"}
+
+# Images may come from any site, for the icons of saved links.
+PAGE_CSP = (
+    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' https: http:; font-src 'self'; connect-src 'self'; manifest-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
+    "form-action 'none'"
+)
+# An agent wrote this file. The sandbox gives it no origin, so it cannot call our API even when
+# opened in its own tab, and nothing in it can reach the network.
+VISUAL_CSP = (
+    "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; "
+    "style-src 'unsafe-inline'; img-src data:; font-src data:; frame-ancestors 'self'"
+)
+
+# html=False escapes raw HTML. Images are off because they would load from the network.
+markdown = MarkdownIt("commonmark", {"html": False}).enable("table").disable("image")
+# What you typed keeps its line breaks.
+typed = MarkdownIt("commonmark", {"html": False, "breaks": True}).enable("table").disable("image")
+
+
+@lru_cache(maxsize=512)
+def render(text: str) -> str:
+    return markdown.render(text)
+
+
+def visual_url(task_id: int, name: str | None) -> str | None:
+    return f"/files/T{task_id}/{name}" if name else None
+
+
+def is_reply(i) -> bool:
+    return "reply" in json.loads(i["payload"] or "{}")
+
+
+def failure(i) -> str | None:
+    """What went wrong with a push or its pipeline, if anything."""
+    p = json.loads(i["payload"] or "{}")
+    if "label" in p:
+        return p["label"] if "failed" in p or i["kind"] != "reminder" else None
+    if not p.get("error"):
+        return None
+    if p.get("pushed"):
+        return "PR failed"
+    return "Merge failed" if p.get("local") else "Push failed"
+
+
+def view_push(store: Store, i) -> dict | None:
+    if i["kind"] != "push":
+        return None
+    p = json.loads(i["payload"])
+    return {k: p[k] for k in ("checks", "files", "added", "removed")} | {
+        "commit": p["commit"][:7],
+        "pushed": p.get("pushed", False),
+        "local": p.get("local"),
+        "error": p.get("error"),
+        "before_merge": render(p["before_merge"]) if p.get("before_merge") else None,
+    }
+
+
+def view_points(points: list[dict] | None) -> list[dict] | None:
+    if points is None:
+        return None
+    return [
+        {"code": p["code"], "html": markdown.renderInline(p["text"])}
+        | ({"major": True} if p.get("major") else {})
+        for p in points
+    ]
+
+
+def view_item(ops: Ops, i) -> dict:
+    store = ops.store
+    payload = json.loads(i["payload"] or "{}")
+    t = store.task(i["task_id"])
+    s = store.session(t["id"])
+    thread = store.thread(i["id"])
+    waiting = None
+    if thread and thread[-1]["kind"] == "followup":
+        if not thread[-1]["delivered_at"]:
+            waiting = "failed" if thread[-1]["error"] else "sending"
+        elif s and s["turn_open"]:
+            waiting = "replying"
+    return {
+        "id": i["id"],
+        "task": t["id"],
+        "project": t["project"],
+        "name": t["name"] or t["title"],
+        "kind": i["kind"],
+        "title": i["title"],
+        "brief": render(i["brief"]),
+        "visual": visual_url(t["id"], i["visual"]),
+        "options": [
+            {**o, "visual": visual_url(t["id"], o.get("visual"))} for o in json.loads(i["options"])
+        ],
+        "push": view_push(store, i),
+        "undo": markdown.renderInline(json.loads(i["payload"] or "{}").get("undo") or "") or None,
+        **{name: view_points(points) for name, points in store.card_points(i).items()},
+        "failed": failure(i),
+        "reply": is_reply(i),
+        "ready": payload.get("ready"),
+        "manual": payload.get("manual"),
+        "pipeline": None if "conflict" in payload else payload.get("url"),
+        "conflict": payload.get("url") if "conflict" in payload else None,
+        "created_at": i["created_at"],
+        "model": i["model"],
+        "agent": store.agent_of(i),
+        "thread": [
+            {"by": "agent", "html": render(m["body"])}
+            if m["kind"] == "reply"
+            else {"by": "you", "text": m["body"]}
+            for m in thread
+        ],
+        "waiting": waiting,
+        "error": thread[-1]["error"] if waiting == "failed" else None,
+        "has_chat": s is not None,
+        "cloud": bool(t["cloud"]),
+        "chat_url": ops.chat_url(t, s) if s else None,
+    }
+
+
+def view_answered(ops: Ops, i) -> dict:
+    """A card you answered, to read again."""
+    keys = [o["key"] for o in json.loads(i["options"])]
+    return view_item(ops, i) | {
+        "answer": i["answer"],
+        "answered_at": i["answered_at"],
+        "picked": next((k for k in keys if prompts.option_text(i, k) == i["answer"]), None),
+    }
+
+
+def subagents_of(store: Store, supervisor: Supervisor, task_id: int) -> list[dict]:
+    chats = {s["runner_id"] for s in store.sessions(task_id)}
+    done = store.subagents_done()
+    out = []
+    for a in supervisor.subagents:
+        if a.parent in chats:
+            # The lead names them "Researcher: what it is doing".
+            role, _, doing = a.name.partition(": ")
+            out.append(
+                {
+                    "role": role,
+                    "doing": doing,
+                    "model": a.model,
+                    "state": a.state,
+                    "started_at": a.started_at or None,
+                    "done_at": done.get(a.id),
+                }
+            )
+    return out + cloud.subagents(store, task_id)
+
+
+def view_cost(store: Store, supervisor: Supervisor, task_id: int) -> dict | None:
+    """What the task's chats cost: the lead first, then each sub-agent. None if none is known."""
+    leads = store.sessions(task_id)
+    if store.task(task_id)["cloud"]:  # Cursor counts the sub-agents with the lead
+        known = [s["cost"] for s in leads if s["cost"] is not None]
+        rows = [("Lead", "", s["model"], s["cost"]) for s in leads]
+        chats = [dict(zip(("role", "doing", "model", "usd"), r, strict=True)) for r in rows]
+        complete = len(known) == len(leads)
+        return {"usd": sum(known), "complete": complete, "chats": chats} if known else None
+    chats = {s["runner_id"] for s in leads}
+    rows = [("Lead", "", s["model"], s["runner_id"]) for s in leads]
+    for a in supervisor.subagents:
+        if a.parent in chats:
+            role, _, doing = a.name.partition(": ")
+            rows.append((role, doing, a.model, a.id))
+    known = [c for *_, rid in rows if (c := supervisor.costs.get(rid))]
+    if not known:
+        return None
+    return {
+        "usd": sum(c.usd for c in known),
+        "complete": len(known) == len(rows) and all(c.complete for c in known),
+        "chats": [
+            {
+                "role": role,
+                "doing": doing,
+                "model": model,
+                "usd": c.usd if (c := supervisor.costs.get(rid)) else None,
+            }
+            for role, doing, model, rid in rows
+        ],
+    }
+
+
+def pr_status(t) -> tuple[str, str]:
+    """The line for a task whose pull request is what is left."""
+    pr = json.loads(t["pr"] or "{}")
+    if pr.get("waiting"):  # none is running, but more may still appear
+        return "working", "Waiting for checks"
+    if "manual" in pr:
+        return "waiting", "Pipeline needs a click"
+    if pr.get("state") == "merged":
+        return "working", "Pipeline running"
+    if pr.get("state") == "closed":
+        return "stopped", "PR closed"
+    if pr.get("conflict"):
+        return "stopped", "PR conflicts"
+    return {
+        "running": ("working", "PR checks running"),
+        "failed": ("stopped", "PR checks failed"),
+        "passed": ("waiting", "Ready to merge"),
+        "none": ("waiting", "Ready to merge"),
+    }.get(pr.get("checks"), ("working", "PR open"))  # cabana looks at it within half a minute
+
+
+def agent_status(store: Store, t, items: list) -> tuple[str, str] | None:
+    """What the agent does while the task's own line is about an open card."""
+    pending = store.pending(t["id"])
+    if any(m["error"] for m in pending):
+        return "undelivered", "Not delivered, retrying"
+    if pending:
+        return "working", "Sending"
+    if not store.busy(t["id"]):
+        return None
+    # cabana did not start this turn: you wrote in the chat, or the agent is writing its last words.
+    if not store.session(t["id"])["turn_open"]:
+        said = [m["created_at"] for i in items for m in store.thread(i["id"])]
+        said += [i["created_at"] for i in items if i["kind"] != "reminder" or is_reply(i)]
+        if said and not older_than(max(said), LAST_WORDS):
+            return None
+    return "working", "Working"
+
+
+def working_since(store: Store, t, line: str) -> str | None:
+    """When the agent's turn began. None if you started it in the chat itself."""
+    s = store.session(t["id"]) if line == "Working" else None
+    return s["turn_at"] if s and s["turn_open"] else None
+
+
+def task_status(store: Store, t, items: list, starting: bool) -> tuple[str, str]:
+    """What to show for a task: a status code the page has an icon for, and one line."""
+    if t["cancelled"]:
+        return "cancelled", "Cancelled"
+    if t["state"] == "done":
+        return "done", "Done"
+    if items:
+        if failed := failure(items[0]):
+            return "stopped", failed
+        if items[0]["kind"] == "push" and json.loads(items[0]["payload"]).get("local"):
+            return "need", "Approve merge"
+        if items[0]["kind"] == "reminder" and items[0]["payload"]:
+            return "need", json.loads(items[0]["payload"])["label"]
+        return ITEM_STATUS[items[0]["kind"]]
+    pending = store.pending(t["id"])
+    if any(m["error"] for m in pending):
+        return "undelivered", "Not delivered, retrying"
+    if t["state"] in ("waiting", "blocked"):
+        reason = f": {t['waiting_on']}" if t["waiting_on"] else ""
+        return t["state"], t["state"].capitalize() + reason
+    if starting:
+        return "working", "Starting"
+    s = store.session(t["id"])
+    if s is None:
+        return "idle", "Not started"
+    if pending:
+        return "working", "Sending"
+    working = s["turn_open"] or s["status"] == SessionStatus.WORKING
+    if store.pr_open(t["id"]) and (s["closed_at"] or not working):
+        return pr_status(t)
+    if s["closed_at"]:
+        return "idle", "Chat closed"
+    if working:
+        return "working", "Working"
+    if s["status"] == SessionStatus.UNKNOWN:
+        return "idle", "Status unknown"
+    return "idle", "Idle"
+
+
+def save_stages(ops: Ops, supervisor: Supervisor) -> None:
+    """Note the step each task is at. It is worked out as for the page, so they always agree."""
+    store = ops.store
+    for t in store.tasks():
+        if not store.session(t["id"]):
+            continue
+        items = sorted(store.open_items(t["id"]), key=lambda i: (RANK[i["kind"]], i["id"]))
+        agent = agent_status(store, t, items) if items else None
+        line = (agent or task_status(store, t, items, starting=False))[1]
+        steps = steps_of(ops, t, subagents_of(store, supervisor, t["id"]), line)
+        store.stage(t["id"], stage_of(steps, line))
+
+
+def view_task(ops: Ops, supervisor: Supervisor, t, line: str) -> dict:
+    """Everything on the task's own page."""
+    store = ops.store
+    s = store.session(t["id"])
+    loaded = s is not None and not s["closed_at"] and s["status"] not in EXITED
+    kept = store.events(t["id"], "kept")
+    gone = t["cancelled"] and not kept  # its chat was deleted too
+    answered = store.answered(t["id"])
+    on_cards = {
+        p["code"]
+        for i in [*answered, *store.open_items(t["id"])]
+        for p in store.card_points(i)["decided"] or []
+    }
+    decisions = [
+        (p["at"], {"point": view_points([p])[0], "card": None})
+        for p in store.points(t["id"], "decided")
+        if p["code"] not in on_cards
+    ]
+    decisions += [
+        (i["answered_at"], {"point": None, "card": view_answered(ops, i)}) for i in answered
+    ]
+    decisions.sort(key=lambda d: d[0])
+    return {
+        "id": t["id"],
+        "body": typed.render(t["body"]),
+        "workflow": t["workflow"],
+        "workflow_by": t["workflow_by"],
+        "summary": render(t["summary"]) if t["summary"] else "",
+        "links": [{"url": x["url"], "note": x["note"]} for x in store.links(t["id"])],
+        "unsent": [m["body"] for m in store.notes(t["id"]) if not m["delivered_at"]],
+        "decisions": [d for _, d in reversed(decisions)],  # newest first
+        "branch": t["branch"],
+        "pr_url": t["pr_url"],
+        "merged": json.loads(t["pr"] or "{}").get("state") == "merged",
+        "kept": kept[-1]["body"] if kept else None,
+        "wake_at": t["wake_at"],
+        "waiting": f"{t['state'].capitalize()}: {t['waiting_on'] or 'no reason given'}"
+        if t["state"] in ("waiting", "blocked")
+        else None,
+        "chat": None if s is None else "open" if loaded else "closed",
+        "chat_url": ops.chat_url(t, s) if s and not gone else None,
+        "working": loaded and s["status"] in (SessionStatus.WORKING, SessionStatus.STARTING),
+        "model": s and s["model"],
+        "agent": s and s["agent"],
+        "lead": None if s or t["state"] == "done" else ops.lead(t),
+        "steps": steps_of(ops, t, subagents_of(store, supervisor, t["id"]), line),
+        "cost": view_cost(store, supervisor, t["id"]),
+    }
+
+
+def all_links(store: Store) -> dict:
+    keys = ("id", "url", "note", "title", "project", "created_at")
+    return {
+        "links": [
+            {k: x[k] for k in keys} | {"task": x["task_id"], "name": x["name"] or x["title"]}
+            for x in store.find_links()
+        ]
+    }
+
+
+def view_completed(t) -> dict:
+    """What a done task shipped. The task's own summary is a note for agents, so it is not here."""
+    payload = json.loads(t["payload"] or "{}")
+    return {
+        "id": t["id"],
+        "title": t["title"] or t["task_title"],
+        "brief": None if t["brief"] is None else render(t["brief"]),
+        "text": t["brief"] or "",  # for search
+        "try_it": markdown.renderInline(payload.get("try_it") or "") or None,
+        "visual": visual_url(t["id"], t["visual"]),
+        "pr_url": url
+        if (url := (t["answer"] or "").removeprefix("Approved. ")).startswith("http")
+        else None,
+    }
+
+
+def view_settings(now: Settings) -> dict:
+    """The agent and models of all projects, and of each one."""
+    names = agents_known(now)
+    return {
+        "agents": [{"id": k, "label": label} for k, label in names.items()],
+        "quick": now.quick,  # of every project, by agent
+        "cloud": now.cloud,  # by role, and "quick"
+        "all": {"agent": now.harness, "models": {r: now.models[r] for r in ROLES}},
+        # The other agents, for tasks that you switch to one. null: not set yet.
+        "others": {a: now.models_on(a) for a in names if a != now.harness},
+        "projects": {
+            name: {
+                "agent": now.harness_for(name),
+                "models": now.models_for(name),
+                "own": bool(p.harness or p.models),
+            }
+            for name, p in sorted(now.projects.items())
+        },
+    }
+
+
+def view(
+    ops: Ops,
+    supervisor: Supervisor,
+    task_id: int | None = None,
+    starting: frozenset[int] = frozenset(),
+) -> dict:
+    """The queue and the sidebar, plus one task's page when it is open."""
+    store, now = ops.store, ops.cfg.now
+    files = workflows.Catalog(ops.cfg.home)
+    items = sorted(store.open_items(), key=lambda i: (RANK[i["kind"]], i["id"]))
+    undelivered = []
+    for m in store.pending():
+        if m["error"] and m["kind"] != "followup":  # a follow-up shows its error in its own card
+            t = store.task(m["task_id"])
+            undelivered.append(
+                {"task": t["id"], "name": t["name"] or t["title"], "error": m["error"]}
+            )
+    tasks, detail = [], None
+    for t in store.tasks(include_done=True):
+        done = t["state"] == "done"
+        own = [] if done else [i for i in items if i["task_id"] == t["id"]]
+        status, line = task_status(store, t, own, t["id"] in starting)
+        agent = agent_status(store, t, own) if own else None
+        doing = agent[1] if agent else line
+        # Only once it is over, because a running one would send everything again all the time.
+        cost = view_cost(store, supervisor, t["id"]) if done else None
+        tasks.append(
+            {
+                "id": t["id"],
+                "project": t["project"],
+                "name": t["name"] or t["title"],
+                "title": t["title"],
+                "status": status,
+                "line": line,
+                "card": bool(own),
+                "agent": agent and {"status": agent[0], "line": agent[1]},
+                "working_since": working_since(store, t, doing),
+                "cloud": bool(t["cloud"]),
+                # Why cabana cannot check on it right now. It tries again by itself.
+                "away": supervisor.cloud_errors.get(t["id"]) if t["cloud"] else None,
+                # For a moment, a done task has no time yet.
+                "done_at": t["done_at"] or (t["updated_at"] if done else None),
+                "steps": []
+                if done
+                else steps_of(ops, t, subagents_of(store, supervisor, t["id"]), doing),
+                "cost": cost and {"usd": cost["usd"], "complete": cost["complete"]},
+            }
+        )
+        if t["id"] == task_id:
+            detail = view_task(ops, supervisor, t, doing)
+    return {
+        "runner": {"error": supervisor.error, "checked_at": supervisor.checked_at},
+        "projects": sorted(now.projects),
+        "agents": agents_known(now),
+        # Each agent's standard model for each setting. "" is for a task without a project.
+        "standards": {
+            r: {
+                p: {a: (now.models_on(a, p) or {r: ""})[r] for a in agents_known(now)}
+                for p in ["", *now.projects]
+            }
+            for r in ROLES
+        },
+        "workflows": [
+            {
+                "name": w.name,
+                "label": w.label,
+                "description": w.description,
+                "auto": w.auto,
+                "model": w.model,
+            }
+            for w in files.workflows.values()
+        ],
+        "workflow_problems": [
+            *files.problems,
+            *(workflows.newer(name) for name in workflows.outdated(ops.cfg.home)),
+        ],
+        "lead": {"agent": now.harness, "model": now.models["lead"]},
+        "quick": {"agent": QUICK_AGENT if config.has_cursor() else None, "models": now.quick},
+        "cloud_models": now.cloud,  # by role, and "quick"
+        "leads": {
+            p: {"agent": now.harness_for(p), "model": now.model(p, "lead")} for p in now.projects
+        },
+        "repos": {
+            name: {"url": url, "forge": p.forge}
+            for name, p in now.projects.items()
+            if (url := supervisor.repo_urls.get(name))
+        },
+        "undelivered": undelivered,
+        "cloud": ops.cloud.connected(),
+        "cloud_checks": supervisor.cloud_checks,
+        "items": [view_item(ops, i) for i in items],
+        "tasks": tasks,
+        "detail": detail,
+    }
+
+
+class Answer(BaseModel):
+    option: str | None = None
+    text: str = ""
+
+
+class Text(BaseModel):
+    text: str
+
+
+class Lead(BaseModel):
+    agent: str
+    model: str
+
+
+class NewTask(BaseModel):
+    title: str
+    project: str  # empty: saved without one
+    name: str = ""
+    links: list[str] = []
+    mockup: bool = False
+    cloud: bool = False  # on Cursor's servers
+    workflow: str | None = None  # None: the lead chooses
+    lead: Lead | None = None  # None: the standard model
+
+
+class Assign(BaseModel):
+    project: str
+
+
+class Close(BaseModel):
+    state: Literal["waiting", "blocked"] | None = None
+    reason: str = ""
+    wake: str = ""
+    force: bool = False
+
+
+class Done(BaseModel):
+    force: bool = False
+
+
+class Link(BaseModel):
+    url: str
+    note: str = ""
+
+
+class ProjectModels(BaseModel):
+    project: str
+    agent: str | None = None  # without an agent and models, it uses the ones of all projects
+    models: dict[str, str] | None = None
+
+
+class AllModels(BaseModel):
+    agent: str  # the default one
+    models: dict[str, dict[str, str]] = {}  # by agent, only those that change
+    quick: dict[str, str] = {}  # the same
+    cloud: dict[str, str] | None = None
+
+
+class Repository(BaseModel):
+    path: str
+
+
+class Remote(BaseModel):
+    forge: Literal["github", "gitlab"]
+    host: str
+    name: str
+
+
+class Identity(BaseModel):
+    name: str
+    email: str
+
+
+class GitLab(BaseModel):
+    host: str
+    token: str = ""
+
+
+class Key(BaseModel):
+    key: str
+
+
+class NewProject(BaseModel):
+    path: str
+    name: str
+    base: str
+    forge: Literal["github", "gitlab"] | None = None  # without these, `origin` decides
+    host: str | None = None
+    test: list[str] = []
+    lint: list[str] = []
+    setup: list[str] = []
+
+
+def version() -> str:
+    """Changes with the built page, so an open one can tell that it is old."""
+    built = b"".join((STATIC / name).read_bytes() for name in ("app.js", "style.css"))
+    return hashlib.sha256(built).hexdigest()[:12]
+
+
+def create_app(supervisor: Supervisor) -> FastAPI:
+    cfg, runner = supervisor.ops.cfg, supervisor.ops.runner
+    hosts = {f"127.0.0.1:{cfg.port}", f"localhost:{cfg.port}"}
+    starting: set[int] = set()  # a first start can take minutes, and must not run twice
+    starting_lock = threading.Lock()
+    page = version()
+    jobs = onboard.Jobs(cfg, runner)
+    apps: list[list[int]] = []  # one per open Dock app page: the items it still has to show
+
+    def working(request: Request) -> Iterator[None]:
+        """An update restarts cabana only when no action is under way. Reading may be cut off."""
+        if request.method in ("GET", "HEAD"):
+            yield
+            return
+        with locked(cfg.home, "work", shared=True):
+            yield
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, dependencies=[Depends(working)])
+
+    @contextmanager
+    def opened() -> Iterator[Ops]:
+        """Each request gets its own database connection. The supervisor's stays its own."""
+        store = Store(cfg.home / "cabana.db")
+        try:
+            yield Ops(cfg, store, runner, supervisor.ops.cloud)
+        finally:
+            store.db.close()
+
+    @contextmanager
+    def listed(shows: list[int]) -> Iterator[None]:
+        apps.append(shows)
+        try:
+            yield
+        finally:
+            apps[:] = [s for s in apps if s is not shows]
+
+    # `task` is the task page the browser has open, if any.
+    def shown(ops: Ops, task: int | None) -> dict:
+        state = view(ops, supervisor, task, frozenset(starting)) | all_links(ops.store)
+        return state | {"update": update.state(cfg.home), "version": page}
+
+    @app.middleware("http")
+    async def only_this_page(request: Request, call_next):
+        # A site you visit can send requests here, and with DNS rebinding can read replies.
+        host = request.headers.get("host")
+        if host not in hosts:
+            return JSONResponse({"detail": "Unknown host."}, 403)
+        if request.method not in ("GET", "HEAD") and (
+            request.headers.get("origin") != f"http://{host}"
+        ):
+            return JSONResponse({"detail": "Unknown origin."}, 403)
+        response = await call_next(request)
+        response.headers.setdefault("Content-Security-Policy", PAGE_CSP)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+    @app.exception_handler(CabanaError)
+    async def refused(_: Request, e: CabanaError):
+        return JSONResponse({"detail": str(e)}, 409)
+
+    @app.get("/")
+    def index():
+        return FileResponse(STATIC / "index.html")
+
+    @app.get("/files/{folder}/{name}")
+    def visual(folder: str, name: str):
+        if not re.fullmatch(r"T\d+", folder) or not re.fullmatch(
+            r"Q\d+(-([a-d]|\d+))?\.(html|png|svg)", name
+        ):
+            raise HTTPException(404)
+        path = cfg.home / "files" / folder / name
+        if not path.is_file():
+            raise HTTPException(404)
+        if path.suffix == ".html":
+            body = framed(path.read_text(errors="replace")).encode()
+        else:
+            body = path.read_bytes()
+        return Response(
+            body, media_type=TYPES[path.suffix], headers={"Content-Security-Policy": VISUAL_CSP}
+        )
+
+    @app.get("/api/stream")
+    async def stream(task: int | None = None, app: bool = False):
+        async def states():
+            last, quiet = None, 0
+            shows: list[int] = []
+            with opened() as ops, listed(shows) if app else nullcontext():
+                while True:
+                    while shows:
+                        yield f"event: show\ndata: {shows.pop(0)}\n\n"
+                    state = json.dumps(shown(ops, task))
+                    if state != last:
+                        last, quiet = state, 0
+                        yield f"data: {state}\n\n"
+                    elif quiet >= KEEPALIVE_TICKS:
+                        quiet = 0
+                        yield ": still here\n\n"
+                    quiet += 1
+                    await asyncio.sleep(STREAM_SECONDS)
+
+        return StreamingResponse(states(), media_type="text/event-stream")
+
+    @app.post("/api/items/{item_id}/show")
+    async def show(item_id: int):
+        """A notification was clicked. Opening its address would reload the Dock app's page."""
+        for shows in apps:
+            shows.append(item_id)
+        return {"shown": bool(apps)}
+
+    # Not in the stream, which sends everything again on each change.
+    @app.get("/api/completed")
+    def completed():
+        with opened() as ops:
+            return [view_completed(t) for t in ops.store.completed()]
+
+    # Every action returns the new state, so the page does not wait for the stream.
+    @app.post("/api/items/{item_id}/answer")
+    def answer(item_id: int, body: Answer, task: int | None = None):
+        with opened() as ops:
+            text = body.text.strip()
+            if body.option:
+                item = ops.store.item(item_id)
+                if body.option not in [o["key"] for o in json.loads(item["options"])]:
+                    raise CabanaError(f"Q{item_id} has no option {body.option}.")
+                text = f"{prompts.option_text(item, body.option)}\n\n{text}".strip()
+            ops.answer(item_id, text)
+            return shown(ops, task)
+
+    @app.post("/api/items/{item_id}/followup")
+    def followup(item_id: int, body: Text, task: int | None = None):
+        with opened() as ops:
+            ops.followup(item_id, body.text.strip())
+            return shown(ops, task)
+
+    @app.post("/api/items/{item_id}/dismiss")
+    def dismiss(item_id: int, task: int | None = None):
+        with opened() as ops:
+            ops.dismiss(item_id)
+            return shown(ops, task)
+
+    @app.post("/api/tasks/{task_id}/resume")
+    def resume(task_id: int, task: int | None = None):
+        with opened() as ops:
+            ops.resume(task_id)
+            return shown(ops, task)
+
+    @app.post("/api/items/{item_id}/approve")
+    def approve(item_id: int, task: int | None = None):
+        with opened() as ops:
+            ops.approve(item_id)
+            return shown(ops, task)
+
+    @app.post("/api/items/{item_id}/finish")
+    def finish(item_id: int, task: int | None = None):
+        with opened() as ops:
+            item = ops.store.item(item_id)
+            if item["state"] != "open" or item["kind"] != "finished":
+                raise CabanaError(f"Q{item_id} is not open finished work.")
+            # The agent has reported, so at most this cuts off its closing message.
+            ops.done(item["task_id"], force=True)
+            return shown(ops, task)
+
+    @app.post("/api/tasks")
+    def new(body: NewTask, task: int | None = None):
+        with opened() as ops:
+            if body.project:
+                cfg.project(body.project)
+            if body.workflow:
+                workflows.Catalog(cfg.home).workflow(body.workflow)  # refuses an unknown one
+            if body.cloud:
+                cloud.ready(ops, body.project)
+            with ops.store.tx():
+                # The first line names the task until it has a short name.
+                title, _, rest = body.title.strip().partition("\n")
+                extra = "Show me a mockup before you build." if body.mockup else ""
+                text = "\n\n".join(x for x in (rest.strip(), extra) if x)
+                task_id = ops.store.new_task(
+                    *(title, body.project, text),
+                    name=body.name,
+                    workflow=body.workflow,
+                    cloud=body.cloud,
+                )
+                for url in body.links:
+                    ops.store.add_link(task_id, url)
+                if body.lead:
+                    ops.pick_lead(task_id, body.lead.agent, body.lead.model)
+            return shown(ops, task) | {"created": task_id}
+
+    @app.post("/api/tasks/{task_id}/lead")
+    def lead(task_id: int, body: Lead, task: int | None = None):
+        with opened() as ops, starting_lock:
+            if task_id in starting:
+                raise CabanaError(f"T{task_id} is already starting.")
+            with ops.store.tx():
+                ops.pick_lead(task_id, body.agent, body.model)
+            return shown(ops, task)
+
+    @app.post("/api/tasks/{task_id}/project")
+    def assign(task_id: int, body: Assign, task: int | None = None):
+        with opened() as ops:
+            ops.assign(task_id, body.project)
+            return shown(ops, task)
+
+    @app.post("/api/tasks/{task_id}/start")
+    def start(task_id: int, task: int | None = None):
+        with starting_lock:
+            if task_id in starting:
+                raise CabanaError(f"T{task_id} is already starting.")
+            starting.add(task_id)
+        try:
+            with opened() as ops:
+                ops.start(task_id)
+        finally:
+            starting.discard(task_id)
+        with opened() as ops:
+            return shown(ops, task)
+
+    @app.post("/api/tasks/{task_id}/close")
+    def close(task_id: int, body: Close, task: int | None = None):
+        with opened() as ops:
+            if body.wake and not body.state:
+                raise CabanaError("A reminder needs a waiting or blocked task.")
+            if task_id in starting:
+                raise CabanaError(f"T{task_id} is still starting.")
+            reason = body.reason.strip() or None
+            ops.close(task_id, body.state, reason, body.wake or None, body.force)
+            return shown(ops, task)
+
+    @app.post("/api/tasks/{task_id}/done")
+    def done(task_id: int, body: Done, task: int | None = None):
+        with opened() as ops:
+            if task_id in starting:
+                raise CabanaError(f"T{task_id} is still starting.")
+            ops.done(task_id, force=body.force)
+            return shown(ops, task)
+
+    @app.post("/api/tasks/{task_id}/delete")
+    def delete(task_id: int, task: int | None = None):
+        with opened() as ops, starting_lock:
+            if task_id in starting:
+                raise CabanaError(f"T{task_id} is already starting.")
+            ops.delete(task_id)
+            return shown(ops, task)
+
+    @app.post("/api/tasks/{task_id}/cancel")
+    def cancel(task_id: int, task: int | None = None):
+        with opened() as ops:
+            if task_id in starting:
+                raise CabanaError(f"T{task_id} is still starting.")
+            ops.cancel(task_id)
+            return shown(ops, task)
+
+    @app.post("/api/tasks/{task_id}/message")
+    def message(task_id: int, body: Text, task: int | None = None):
+        with opened() as ops:
+            ops.note(task_id, body.text)
+            return shown(ops, task)
+
+    @app.post("/api/tasks/{task_id}/merge")
+    def merge(task_id: int, task: int | None = None):
+        with opened() as ops:
+            ops.merge(task_id)
+            return shown(ops, task)
+
+    @app.post("/api/tasks/{task_id}/retry")
+    def retry(task_id: int, task: int | None = None):
+        with opened() as ops:
+            ops.store.retry_now(task_id)
+            return shown(ops, task)
+
+    @app.post("/api/tasks/{task_id}/links")
+    def link(task_id: int, body: Link, task: int | None = None):
+        with opened() as ops:
+            ops.store.add_link(task_id, body.url.strip(), body.note.strip())
+            return shown(ops, task)
+
+    @app.get("/api/settings")
+    def settings():
+        cfg.reload()
+        return view_settings(cfg.now)
+
+    # Before the next one, which would take "cloud" for an agent.
+    @app.get("/api/models/cloud")
+    def cloud_models():
+        return supervisor.ops.cloud.models()
+
+    @app.get("/api/models/{agent}")
+    def models(agent: str):
+        return runner.models(agent)
+
+    # The supervisor's next round tells the runner about a new agent.
+    @app.post("/api/settings")
+    def save(body: AllModels, task: int | None = None):
+        save_all(cfg.home, body.agent, body.models, body.quick, body.cloud)
+        cfg.reload()
+        with opened() as ops:
+            return shown(ops, task) | {"settings": view_settings(cfg.now)}
+
+    @app.post("/api/settings/project")
+    def save_project(body: ProjectModels, task: int | None = None):
+        save_models(cfg.home, body.project, body.agent, body.models)
+        cfg.reload()
+        with opened() as ops:
+            return shown(ops, task) | {"settings": view_settings(cfg.now)}
+
+    @app.get("/api/repositories")
+    def repositories():
+        cfg.reload()
+        return projects.nearby(cfg)
+
+    @app.get("/api/repositories/remote")
+    def remote_repositories():
+        return onboard.repositories(cfg)
+
+    @app.post("/api/repositories/clone")
+    def clone(body: Remote):
+        return projects.clone(cfg, body.forge, body.host, body.name.strip())
+
+    # The setup page. The first asks every tool, the second is quick enough to repeat.
+    @app.get("/api/setup")
+    def setup():
+        cfg.reload()
+        at_cursor = {"cloud": supervisor.ops.cloud.connected()}
+        return onboard.state(cfg, runner) | at_cursor | {"jobs": jobs.view()}
+
+    @app.get("/api/setup/jobs")
+    def setup_jobs():
+        return jobs.view()
+
+    @app.post("/api/setup/agent/{agent}")
+    def setup_agent(agent: str):
+        jobs.agent(agent)
+        return jobs.view()
+
+    @app.post("/api/setup/github")
+    def setup_github():
+        jobs.github()
+        return jobs.view()
+
+    @app.post("/api/setup/gitlab")
+    def setup_gitlab(body: GitLab):
+        jobs.gitlab(body.host, body.token)
+        return jobs.view()
+
+    # Checked and saved at once. The page never gets it back.
+    @app.post("/api/setup/cloud")
+    def setup_cloud(body: Key):
+        supervisor.ops.cloud.connect(body.key)
+        return jobs.view()
+
+    @app.post("/api/setup/cloud/remove")
+    def setup_cloud_remove():
+        supervisor.ops.cloud.disconnect()
+        return jobs.view()
+
+    @app.post("/api/setup/cancel/{step}")
+    def setup_cancel(step: str):
+        jobs.cancel(step)
+        return jobs.view()
+
+    @app.post("/api/setup/git")
+    def setup_git(body: Identity):
+        onboard.save_identity(body.name, body.email)
+        return jobs.view()
+
+    @app.post("/api/setup/notifications")
+    def setup_notifications():
+        onboard.allow_notifications()
+        return jobs.view()
+
+    @app.post("/api/setup/orchestrator")
+    def setup_orchestrator():
+        onboard.open_orchestrator()
+        return jobs.view()
+
+    # Changes nothing, but runs Git in the given folder, so other sites must not reach it.
+    @app.post("/api/projects/check")
+    def check_repository(body: Repository):
+        return projects.check(cfg, body.path.strip())
+
+    @app.post("/api/projects")
+    def add_project(body: NewProject, task: int | None = None):
+        projects.add(
+            *(cfg, runner, body.path, body.name.strip(), body.base.strip(), body.forge),
+            (body.host or "").strip(),
+            test=body.test,
+            lint=body.lint,
+            setup=body.setup,
+        )
+        with opened() as ops:
+            return shown(ops, task)
+
+    app.mount("/static", StaticFiles(directory=STATIC))
+    return app
+
+
+def run(supervisor: Supervisor, sock: socket.socket) -> None:
+    config = uvicorn.Config(create_app(supervisor), log_level="warning")
+    uvicorn.Server(config).run(sockets=[sock])

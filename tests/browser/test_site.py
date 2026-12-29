@@ -1,0 +1,70 @@
+"""The public install page, built and served as plain files."""
+
+import fcntl
+import functools
+import re
+import subprocess
+import threading
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+from playwright.sync_api import expect
+
+from cabana.config import REPO
+
+UI = REPO / "ui"
+PROMPT = (UI / "site/prompt.md").read_text().strip()
+
+
+@pytest.fixture
+def site(tmp_path, tmp_path_factory):
+    if not (UI / "node_modules").exists():
+        pytest.skip("UI packages are not installed")
+    out = tmp_path / "out"
+    # Tests run in parallel, and Vite refuses a second build of the same project.
+    with (tmp_path_factory.getbasetemp().parent / "site-build.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        p = subprocess.run(
+            ["npm", "run", "build:site", "--", "--outDir", str(out)],
+            cwd=UI,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    assert p.returncode == 0, p.stdout + p.stderr
+    handler = functools.partial(SimpleHTTPRequestHandler, directory=str(out))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}"
+    server.shutdown()
+    server.server_close()
+
+
+def test_the_heading_is_the_full_logo(site, page):
+    page.goto(site)
+    heading = page.get_by_role("heading", name="Cabana Work", level=1)
+    expect(heading.get_by_role("img", name="Cabana Work")).to_be_visible()
+
+
+def test_install_shows_a_prompt_to_copy(site, page):
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    page.goto(site)
+    page.get_by_role("button", name="Install").click()
+    expect(page.get_by_label("Prompt", exact=True)).to_have_text(PROMPT)
+    page.get_by_role("button", name="Copy prompt").click()
+    expect(page.get_by_role("button", name="Copied")).to_be_visible()
+    assert page.evaluate("navigator.clipboard.readText()") == PROMPT
+
+
+def test_a_blocked_copy_selects_the_prompt(site, page):
+    page.add_init_script("navigator.clipboard.writeText = () => Promise.reject(new Error('no'))")
+    page.goto(site)
+    page.get_by_role("button", name="Install").click()
+    page.get_by_role("button", name="Copy prompt").click()
+    expect(page.get_by_role("button", name="Press ⌘C to copy")).to_be_visible()
+    assert page.evaluate("getSelection().toString()").strip() == PROMPT
+
+
+def test_the_prompt_names_files_that_exist():
+    files = re.findall(r"~/cabana/([\w./-]+\w)", PROMPT)
+    assert files and all((REPO / f).is_file() for f in files)

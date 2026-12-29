@@ -1,0 +1,105 @@
+{
+  "session": {
+    "id": "myapp-2",
+    "projectId": "myapp",
+    "url": "https://orchestrator.inc/open/session/myapp/myapp-2?host=h_00000000",
+    "kind": "worker",
+    "harness": "cursor",
+    "model": "claude-opus-5-6-low",
+    "displayName": "cabana B0 test",
+    "activity": {
+      "state": "idle",
+      "lastActivityAt": "2026-12-24T19:43:18.884733Z"
+    },
+    "isTerminated": false,
+    "createdAt": "2026-12-24T19:43:03.269068Z",
+    "updatedAt": "2026-12-24T19:43:18.885012Z",
+    "status": "idle",
+    "displayStatus": "Idle",
+    "branch": "cabana/b0-test",
+    "prs": [],
+    "mode": "chat",
+    "provisionState": "ready",
+    "statusReadiness": "ready"
+  },
+  "transcript": {
+    "source": "ao_conversation",
+    "conversationId": "87ad8d7c-43ae-2760-a0f4-732437d02d68",
+    "activeBranchId": "87ad8d7c-43ae-2760-a0f4-732437d02d68:root",
+    "order": "oldest_first",
+    "requested": 30,
+    "returned": 10,
+    "latestSequence": 10,
+    "oldestSequence": 1,
+    "hasMoreBefore": false,
+    "cap": {
+      "unit": "chars",
+      "value": 1000
+    },
+    "truncatedFields": 2,
+    "controller": "ready",
+    "turns": [
+      {
+        "completedAt": "2026-12-24T19:43:18Z",
+        "hasHumanPrompt": true,
+        "id": "6599d7eb-2a46-6294-8db6-5e6cb6b03b3a",
+        "providerTurnId": "6ac02b3b-e795-a237-9b8c-9c0d43665597",
+        "requestedAt": "2026-12-24T19:43:03Z",
+        "startedAt": "2026-12-24T19:43:07Z",
+        "state": "completed"
+      }
+    ],
+    "entries": [
+      {
+        "createdAt": "2026-12-24T19:43:03Z",
+        "editAvailable": true,
+        "id": "a79acb62-d379-b7a6-e755-1f5e4c1cedc8",
+        "kind": "message",
+        "origin": "human",
+        "revision": 0,
+        "role": "user",
+        "sequence": 1,
+        "streaming": false,
+        "text": "This is a connection test. Do not edit, commit or push anything in the repository. Remember this code word for later and do not write it to any file: heron-42. Run exactly this shell command once: `date > \"$HOME/.cabana-b0-probe\" && pwd && env | grep -o \"^AO_[A-Z_]*\" | sort`. Then reply with the command output and a one-sentence description of this project, and stop.",
+        "turnId": "6599d7eb-2a46-6294-8db6-5e6cb6b03b3a"
+      },
+      {
+        "createdAt": "2026-12-24T19:43:09Z",
+        "editAvailable": false,
+        "id": "52a14fb0-4f83-b333-e875-83f434cd9e63",
+        "kind": "message",
+        "origin": "provider",
+        "revision": 3,
+        "role": "assistant",
+        "sequence": 2,
+        "streaming": false,
+        "text": "I'll run the probe command and check the README for the project description.",
+        "turnId": "6599d7eb-2a46-6294-8db6-5e6cb6b03b3a"
+      },
+      {
+        "activityKind": "command",
+        "createdAt": "2026-12-24T19:43:09Z",
+        "detail": {
+          "command": "date > \"$HOME/.cabana-b0-probe\" && pwd && env | grep -o \"^AO_[A-Z_]*\" | sort",
+          "content": null,
+          "input": {
+            "command": "date > \"$HOME/.cabana-b0-probe\" && pwd && env | grep -o \"^AO_[A-Z_]*\" | sort"
+          },
+          "locations": null,
+          "output": "{\"exitCode\":0,\"stderr\":\"\",\"stdout\":\"/Users/me/.ao/data/worktrees/myapp/myapp-2\\nAO_ACP_RUNTIME_DIR\\nAO_AGENT_BROWSER_TOKEN\\nAO_APP_RUN_ID\\nAO_BROWSER_CAPABILITY\\nAO_BROWSER_RUNTIME_ADDRESS\\nAO_BROWSER_RUNTIME_TOKEN\\nAO_BROWSER_RUNTIME_TOKEN_STDIN\\nAO_BROWSER_STREAM_ADDRESS\\nAO_CLOUDFLARED_PATH\\nAO_DATA_DIR\\nAO_DESKTOP_APP\\nAO_ISSUE_ID\\nAO_OWNER\\nAO_PATH_PIN\\nAO_PROJECT_ID\\nAO_RUN_FILE\\nAO_SESSION_ID\\nAO_TMUX_BINARY\\nAO_TMUX_SOCKET_NAME\\nAO_USER_BASH_ENV\\nAO_USER_ZDOTDIR\\nAO_WAKE_HELPER\\n\"}",
+          "protocol": "acp",
+          "rawCommand": "date > \"$HOME/.cabana-b0-probe\" && pwd && env | grep -o \"^AO_[A-Z_]*\" | sort",
+          "toolKind": "execute"
+        },
+        "id": "c41b4035-0a6c-a568-4f5b-c24290f8e563",
+        "kind": "activity",
+        "providerItemId": "acp:41:87ad8d7c-43ae-2760-a0f4-732437d02d68:root30:toolu_91GjVRbMJqTCwZZEAhdMsG5p",
+        "revision": 3,
+        "sequence": 3,
+        "status": "completed",
+        "summary": "`date > \"$HOME/.cabana-b0-probe\" && pwd && env | grep -o \"^AO_[A-Z_]*\" | sort`",
+        "turnId": "6599d7eb-2a46-6294-8db6-5e6cb6b03b3a"
+      }
+    ]
+  }
+}

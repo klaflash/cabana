@@ -1,0 +1,31 @@
+{
+  "sessions": [
+    {
+      "sessionId": "myapp-10",
+      "processedTokens": 1468221,
+      "totalTokens": 1468221,
+      "incomplete": false,
+      "estimatedCost": {
+        "totalNanos": 1143775600,
+        "inputNanos": 671859800,
+        "cachedInputNanos": 274855800,
+        "outputNanos": 197060000,
+        "coverage": "complete",
+        "providerAttribution": "observed"
+      }
+    },
+    {
+      "sessionId": "myapp-11",
+      "processedTokens": 100,
+      "totalTokens": 100,
+      "incomplete": true
+    },
+    {
+      "sessionId": "myapp-12",
+      "processedTokens": 100,
+      "totalTokens": 100,
+      "incomplete": true,
+      "estimatedCost": {"totalNanos": 500000000, "coverage": "partial"}
+    }
+  ]
+}

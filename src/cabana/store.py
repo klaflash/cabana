@@ -1,0 +1,608 @@
+"""The task record. All SQL lives here."""
+
+import json
+import re
+import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from cabana.config import CabanaError
+
+SCHEMA = """
+CREATE TABLE task (
+  id INTEGER PRIMARY KEY,
+  title TEXT NOT NULL,
+  name TEXT NOT NULL DEFAULT '',
+  body TEXT NOT NULL DEFAULT '',
+  project TEXT NOT NULL,
+  workflow TEXT,
+  workflow_by TEXT CHECK (workflow_by IN ('user','lead')),
+  lead TEXT,
+  lead_agent TEXT,
+  state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active','waiting','blocked','done')),
+  waiting_on TEXT,
+  wake_at TEXT,
+  branch TEXT,
+  pr_url TEXT,
+  pr TEXT,
+  done_at TEXT,
+  cancelled INTEGER NOT NULL DEFAULT 0,
+  cloud INTEGER NOT NULL DEFAULT 0,
+  summary TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE link (
+  id INTEGER PRIMARY KEY,
+  task_id INTEGER NOT NULL REFERENCES task(id),
+  url TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  UNIQUE (task_id, url)
+);
+CREATE TABLE session (
+  id INTEGER PRIMARY KEY,
+  task_id INTEGER NOT NULL REFERENCES task(id),
+  runner_id TEXT NOT NULL UNIQUE,
+  model TEXT NOT NULL,
+  status TEXT NOT NULL,
+  status_at TEXT NOT NULL,
+  turn_open INTEGER NOT NULL DEFAULT 0,
+  turn_at TEXT,
+  turn_seen INTEGER NOT NULL DEFAULT 0,
+  turn_nudged INTEGER NOT NULL DEFAULT 0,
+  idle_polls INTEGER NOT NULL DEFAULT 0,
+  closed_at TEXT,
+  checks_pid INTEGER,
+  agent TEXT,
+  run_id TEXT,
+  rejected INTEGER NOT NULL DEFAULT 0,
+  cost REAL
+);
+CREATE TABLE item (
+  id INTEGER PRIMARY KEY,
+  task_id INTEGER NOT NULL REFERENCES task(id),
+  kind TEXT NOT NULL CHECK (kind IN ('decision','push','finished','stopped','reminder')),
+  title TEXT NOT NULL,
+  brief TEXT NOT NULL,
+  visual TEXT,
+  options TEXT NOT NULL DEFAULT '[]',
+  payload TEXT,
+  state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open','answered','withdrawn')),
+  answer TEXT,
+  model TEXT,
+  created_at TEXT NOT NULL,
+  answered_at TEXT,
+  notified_at TEXT
+);
+CREATE UNIQUE INDEX one_open_decision ON item(task_id) WHERE state = 'open' AND kind = 'decision';
+CREATE TABLE message (
+  id INTEGER PRIMARY KEY,
+  task_id INTEGER NOT NULL REFERENCES task(id),
+  item_id INTEGER REFERENCES item(id),
+  kind TEXT NOT NULL CHECK (kind IN ('answer','followup','reply','nudge','note')),
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  tried_at TEXT,
+  delivered_at TEXT,
+  error TEXT
+);
+CREATE TABLE event (
+  id INTEGER PRIMARY KEY,
+  task_id INTEGER NOT NULL REFERENCES task(id),
+  kind TEXT NOT NULL,
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE subagent (
+  runner_id TEXT PRIMARY KEY,
+  done_at TEXT NOT NULL
+);
+PRAGMA user_version = 15;
+"""
+# One entry per version: MIGRATIONS[1] turns version 1 into 2.
+MIGRATIONS = {
+    1: ["ALTER TABLE task ADD COLUMN name TEXT NOT NULL DEFAULT ''"],
+    2: [
+        "ALTER TABLE item ADD COLUMN model TEXT",
+        (
+            "UPDATE item SET model = (SELECT model FROM session s WHERE s.task_id = item.task_id "
+            "ORDER BY s.id DESC) WHERE kind != 'reminder'"
+        ),
+    ],
+    3: ["ALTER TABLE task ADD COLUMN pr TEXT"],  # JSON, as last read from GitHub or GitLab
+    4: [  # SQLite cannot change a CHECK, so this rebuilds the table to allow 'note'
+        """CREATE TABLE new_message (
+  id INTEGER PRIMARY KEY,
+  task_id INTEGER NOT NULL REFERENCES task(id),
+  item_id INTEGER REFERENCES item(id),
+  kind TEXT NOT NULL CHECK (kind IN ('answer','followup','reply','nudge','note')),
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  tried_at TEXT,
+  delivered_at TEXT,
+  error TEXT
+)""",
+        "INSERT INTO new_message SELECT * FROM message",
+        "DROP TABLE message",
+        "ALTER TABLE new_message RENAME TO message",
+    ],
+    5: [
+        "ALTER TABLE task ADD COLUMN done_at TEXT",
+        "UPDATE task SET done_at = updated_at WHERE state = 'done'",
+    ],
+    6: [
+        "ALTER TABLE task ADD COLUMN level TEXT CHECK (level IN ('simple','complex'))",
+        "ALTER TABLE task ADD COLUMN level_by TEXT CHECK (level_by IN ('user','lead'))",
+    ],
+    7: ["CREATE TABLE subagent (runner_id TEXT PRIMARY KEY, done_at TEXT NOT NULL)"],
+    8: ["ALTER TABLE session ADD COLUMN checks_pid INTEGER"],  # the push request running the tests
+    9: [  # the lead model you picked for this task, and the agent it belongs to
+        "ALTER TABLE task ADD COLUMN lead TEXT",
+        "ALTER TABLE task ADD COLUMN lead_agent TEXT",
+    ],
+    10: ["ALTER TABLE session ADD COLUMN agent TEXT"],  # unknown for older chats
+    11: ["ALTER TABLE task ADD COLUMN cancelled INTEGER NOT NULL DEFAULT 0"],  # its state is done
+    12: [  # a CHECK cannot change, and other tables point at this one, so replace only the column
+        "ALTER TABLE task ADD COLUMN level_new TEXT CHECK (level_new IN ('quick','simple','complex'))",
+        "UPDATE task SET level_new = level",
+        "ALTER TABLE task DROP COLUMN level",
+        "ALTER TABLE task RENAME COLUMN level_new TO level",
+    ],
+    13: [  # the level became the workflow, which can be any file. Until now all had the same one
+        "ALTER TABLE task ADD COLUMN workflow_new TEXT",
+        "UPDATE task SET workflow_new = level",
+        "ALTER TABLE task DROP COLUMN workflow",
+        "ALTER TABLE task DROP COLUMN level",
+        "ALTER TABLE task RENAME COLUMN workflow_new TO workflow",
+        "ALTER TABLE task RENAME COLUMN level_by TO workflow_by",
+    ],
+    14: [  # tasks on Cursor's servers: their agent's current turn, its rejected reports in a row, its cost
+        "ALTER TABLE task ADD COLUMN cloud INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE session ADD COLUMN run_id TEXT",
+        "ALTER TABLE session ADD COLUMN rejected INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE session ADD COLUMN cost REAL",
+    ],
+}
+VERSION = 15
+NAME_LIMIT = 28
+POINTS = {"risk": "R", "decided": "D"}  # event kinds that get a code on the cards
+
+
+def now() -> str:
+    return datetime.now(UTC).isoformat(timespec="microseconds")
+
+
+def older_than(stamp: str | None, age: timedelta) -> bool:
+    return stamp is None or datetime.now(UTC) - datetime.fromisoformat(stamp) > age
+
+
+def parse_id(text: str, prefix: str) -> int:
+    m = re.fullmatch(rf"{prefix}?(\d+)", text.strip(), re.IGNORECASE)
+    if not m:
+        raise CabanaError(f"'{text}' is not an ID like {prefix}12.")
+    return int(m[1])
+
+
+def check_name(name: str) -> str:
+    name = " ".join(name.split())
+    if not 0 < len(name) <= NAME_LIMIT:
+        raise CabanaError(f"The name is {len(name)} characters. Use 1 to {NAME_LIMIT}.")
+    return name
+
+
+# A push request that you approved, not one you answered with changes.
+SHIPPED = (
+    "kind = 'push' AND state = 'answered' "
+    "AND (answer GLOB 'Approved. http*' OR answer GLOB 'Merged into * as *')"
+)
+
+
+class Store:
+    def __init__(self, path: Path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # The web app may open and use a store on different worker threads, one at a time.
+        self.db = sqlite3.connect(path, isolation_level=None, timeout=5, check_same_thread=False)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA journal_mode = WAL")
+        self.db.execute("PRAGMA foreign_keys = ON")
+        if self._version() != VERSION:
+            with self.tx():
+                self._migrate(path)
+
+    def _version(self) -> int:
+        return self.db.execute("PRAGMA user_version").fetchone()[0]
+
+    def _migrate(self, path: Path) -> None:
+        version = self._version()  # another process may have migrated while we waited
+        if version == 0:
+            for statement in SCHEMA.split(";\n"):
+                self.db.execute(statement)
+        elif version > VERSION:
+            raise CabanaError(f"{path} was made by a newer cabana (version {version}).")
+        else:
+            for v in range(version, VERSION):
+                for statement in MIGRATIONS[v]:
+                    self.db.execute(statement)
+                self.db.execute(f"PRAGMA user_version = {v + 1}")
+
+    @contextmanager
+    def tx(self) -> Iterator[None]:
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+        except BaseException:
+            self.db.execute("ROLLBACK")
+            raise
+        self.db.execute("COMMIT")
+
+    # generic helpers: table and column names always come from code, never from input
+    def _add(self, table: str, **v) -> int:
+        cols = ", ".join(v)
+        marks = ", ".join("?" * len(v))
+        cur = self.db.execute(f"INSERT INTO {table} ({cols}) VALUES ({marks})", (*v.values(),))
+        return cur.lastrowid
+
+    def set(self, table: str, row_id: int, **v) -> None:
+        if table == "task":
+            v["updated_at"] = now()
+        cols = ", ".join(f"{k} = ?" for k in v)
+        self.db.execute(f"UPDATE {table} SET {cols} WHERE id = ?", (*v.values(), row_id))
+
+    def all(self, sql: str, *args) -> list[sqlite3.Row]:
+        return self.db.execute(sql, args).fetchall()
+
+    def one(self, sql: str, *args) -> sqlite3.Row | None:
+        return self.db.execute(sql, args).fetchone()
+
+    # tasks
+    def new_task(
+        self,
+        title: str,
+        project: str,
+        body: str = "",
+        name: str = "",
+        workflow: str | None = None,
+        cloud: bool = False,
+    ) -> int:
+        """Without a workflow, the lead chooses it. An empty project waits until you pick one."""
+        if not title.strip():
+            raise CabanaError("A task needs a title.")
+        t = now()
+        return self._add(
+            "task",
+            title=title.strip(),
+            name=check_name(name) if name else "",
+            body=body,
+            project=project,
+            workflow=workflow,
+            workflow_by="user" if workflow else None,
+            cloud=int(cloud),
+            created_at=t,
+            updated_at=t,
+        )
+
+    def task(self, task_id: int) -> sqlite3.Row:
+        row = self.one("SELECT * FROM task WHERE id = ?", task_id)
+        if not row:
+            raise CabanaError(f"No task T{task_id}.")
+        return row
+
+    def rename(self, task_id: int, name: str) -> None:
+        self.task(task_id)
+        self.set("task", task_id, name=check_name(name))
+
+    def choose_workflow(self, task_id: int, name: str) -> None:
+        """The lead's own choice, which never replaces yours."""
+        t = self.task(task_id)
+        if t["workflow_by"] == "user":
+            raise CabanaError(f"The user set T{task_id} to {t['workflow']}. Follow that.")
+        self.set("task", task_id, workflow=name, workflow_by="lead")
+
+    def delete_task(self, task_id: int) -> None:
+        """Only for a task without a chat."""
+        for table in ("message", "item", "link", "event"):
+            self.db.execute(f"DELETE FROM {table} WHERE task_id = ?", (task_id,))
+        self.db.execute("DELETE FROM task WHERE id = ?", (task_id,))
+
+    def tasks(self, include_done: bool = False) -> list[sqlite3.Row]:
+        where = "" if include_done else "WHERE state != 'done'"
+        return self.all(f"SELECT * FROM task {where} ORDER BY id")
+
+    def event(self, task_id: int, kind: str, body: str) -> None:
+        self._add("event", task_id=task_id, kind=kind, body=body, created_at=now())
+
+    def events(self, task_id: int, kind: str) -> list[sqlite3.Row]:
+        return self.all(
+            "SELECT * FROM event WHERE task_id = ? AND kind = ? ORDER BY id", task_id, kind
+        )
+
+    def stage(self, task_id: int, name: str) -> None:
+        """The step the lead or you are at from now on. Empty: neither, so no time counts."""
+        with self.tx():
+            if name and self.task(task_id)["state"] == "done":
+                return  # it ended while the caller worked this out
+            last = self.events(task_id, "stage")
+            if name != (last[-1]["body"] if last else ""):
+                self.event(task_id, "stage", name)
+
+    def points(self, task_id: int, kind: str) -> list[dict]:
+        """The task's risks or decisions. Events are never deleted, so a code never changes."""
+        return [
+            {"code": f"{POINTS[kind]}{n}", "text": e["body"], "at": e["created_at"]}
+            for n, e in enumerate(self.events(task_id, kind), 1)
+        ]
+
+    def add_point(self, task_id: int, kind: str, text: str) -> str:
+        """Number a risk or decision. The same words again keep their code."""
+        text = " ".join(text.split())
+        for p in self.points(task_id, kind):
+            if p["text"] == text:
+                return p["code"]
+        self.event(task_id, kind, text)
+        return self.points(task_id, kind)[-1]["code"]
+
+    def card_points(self, item) -> dict[str, list[dict] | None]:
+        """The two lists on every question and push request. None if the card has no such list."""
+        if item["kind"] not in ("decision", "push"):
+            return {"risks": None, "decided": None}
+        payload = json.loads(item["payload"] or "{}")
+        codes, major = payload.get("risks"), payload.get("major", [])
+        risks = {p["code"]: p for p in self.points(item["task_id"], "risk")}
+        # A decision shows on one card only: the first you answer after it was made.
+        last = self.one(
+            "SELECT max(answered_at) AS at FROM item WHERE task_id = ? AND id < ? "
+            "AND state = 'answered' AND kind IN ('decision', 'push')",
+            item["task_id"],
+            item["id"],
+        )
+        since, until = last["at"] or "", item["answered_at"]
+        return {
+            "risks": None if codes is None else [risks[c] | {"major": c in major} for c in codes],
+            "decided": [
+                p
+                for p in self.points(item["task_id"], "decided")
+                if since < p["at"] and (not until or p["at"] <= until)
+            ],
+        }
+
+    # sub-agents
+    def subagent_done(self, runner_id: str, at: str) -> None:
+        self.db.execute(
+            "INSERT INTO subagent VALUES (?, ?) ON CONFLICT DO UPDATE SET done_at = excluded.done_at "
+            "WHERE done_at != excluded.done_at",
+            (runner_id, at),
+        )
+
+    def subagents_done(self) -> dict[str, str]:
+        return {r["runner_id"]: r["done_at"] for r in self.all("SELECT * FROM subagent")}
+
+    # links
+    def add_link(self, task_id: int, url: str, note: str = "") -> None:
+        self.task(task_id)
+        if not re.match(r"https?://\S+$", url):
+            raise CabanaError(f"'{url}' is not an http(s) link.")
+        self.db.execute(
+            "INSERT INTO link (task_id, url, note, created_at) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT (task_id, url) DO UPDATE SET note = excluded.note "
+            "WHERE excluded.note != ''",
+            (task_id, url, note, now()),
+        )
+
+    def links(self, task_id: int) -> list[sqlite3.Row]:
+        return self.all("SELECT * FROM link WHERE task_id = ? ORDER BY id", task_id)
+
+    def find_links(self, text: str = "") -> list[sqlite3.Row]:
+        """Links whose address, note or task contains every word. The Links page matches the same."""
+        words = text.split()
+        about = (
+            "url || ' ' || note || ' ' || name || ' ' || title || ' ' || project || ' T' || task_id"
+        )
+        where = " AND ".join([f"instr(lower({about}), lower(?))"] * len(words)) or "1"
+        return self.all(
+            "SELECT link.*, task.title, task.name, task.project FROM link "
+            f"JOIN task ON task.id = task_id WHERE {where} ORDER BY link.id DESC",
+            *words,
+        )
+
+    # sessions
+    def add_session(
+        self, task_id: int, runner_id: str, model: str, agent: str | None = None
+    ) -> int:
+        t = now()
+        return self._add(
+            "session",
+            task_id=task_id,
+            runner_id=runner_id,
+            model=model,
+            agent=agent,
+            status="starting",
+            status_at=t,
+            turn_open=1,
+            turn_at=t,
+        )
+
+    def session(self, task_id: int) -> sqlite3.Row | None:
+        """The task's current chat. Older ones are replaced, never reused."""
+        return self.one("SELECT * FROM session WHERE task_id = ? ORDER BY id DESC", task_id)
+
+    def agent_of(self, item) -> str | None:
+        """The agent whose model wrote this item. None if cabana did not record it."""
+        s = self.one(
+            "SELECT agent FROM session WHERE task_id = ? AND model = ? ORDER BY id DESC",
+            item["task_id"],
+            item["model"],
+        )
+        return s and s["agent"]
+
+    def sessions(self, task_id: int) -> list[sqlite3.Row]:
+        return self.all("SELECT * FROM session WHERE task_id = ? ORDER BY id", task_id)
+
+    def open_sessions(self, cloud: bool = False) -> list[sqlite3.Row]:
+        """On this computer, or in the cloud."""
+        return self.all(
+            "SELECT * FROM session WHERE closed_at IS NULL "
+            "AND id IN (SELECT max(id) FROM session GROUP BY task_id) "
+            "AND task_id IN (SELECT id FROM task WHERE cloud = ?)",
+            int(cloud),
+        )
+
+    def busy(self, task_id: int) -> bool:
+        """The agent is working, or something you sent is on its way to it."""
+        s = self.session(task_id)
+        working = s and not s["closed_at"] and (s["turn_open"] or s["status"] == "working")
+        return bool(working or self.pending(task_id))
+
+    def open_turn(self, session_id: int, nudged: bool = False) -> None:
+        self.set(
+            "session",
+            session_id,
+            turn_open=1,
+            turn_at=now(),
+            turn_seen=0,
+            idle_polls=0,
+            turn_nudged=int(nudged),
+            checks_pid=None,
+        )
+
+    def end_turn(self, task_id: int) -> None:
+        self.db.execute("UPDATE session SET turn_open = 0 WHERE task_id = ?", (task_id,))
+
+    # items
+    def add_item(self, task_id: int, kind: str, title: str, brief: str, **extra) -> int:
+        if "options" in extra:
+            extra["options"] = json.dumps(extra["options"])
+        # A reminder comes from cabana, everything else from the task's chat.
+        s = None if kind == "reminder" else self.session(task_id)
+        return self._add(
+            "item",
+            task_id=task_id,
+            kind=kind,
+            title=title,
+            brief=brief,
+            model=s and s["model"],
+            created_at=now(),
+            **extra,
+        )
+
+    def fill_model(self, task_id: int, model: str) -> None:
+        """For items reported before the chat's first session row existed."""
+        self.db.execute(
+            "UPDATE item SET model = ? WHERE task_id = ? AND model IS NULL AND kind != 'reminder'",
+            (model, task_id),
+        )
+
+    def item(self, item_id: int) -> sqlite3.Row:
+        row = self.one("SELECT * FROM item WHERE id = ?", item_id)
+        if not row:
+            raise CabanaError(f"No item Q{item_id}.")
+        return row
+
+    def open_items(self, task_id: int | None = None) -> list[sqlite3.Row]:
+        return self.all(
+            "SELECT * FROM item WHERE state = 'open' AND (?1 IS NULL OR task_id = ?1) ORDER BY id",
+            task_id,
+        )
+
+    def answered(self, task_id: int) -> list[sqlite3.Row]:
+        return self.all(
+            "SELECT * FROM item WHERE task_id = ? AND state = 'answered' ORDER BY id", task_id
+        )
+
+    def completed(self) -> list[sqlite3.Row]:
+        """Every done task that was not cancelled, with its last approved push. A later rejected or
+        withdrawn one never shipped."""
+        return self.all(
+            "SELECT t.id, t.title AS task_title, i.title, i.brief, i.visual, i.payload, i.answer "
+            "FROM task t LEFT JOIN ("
+            f"SELECT task_id, max(id) AS last FROM item WHERE {SHIPPED} "
+            "GROUP BY task_id) p ON p.task_id = t.id "
+            "LEFT JOIN item i ON i.id = p.last WHERE t.state = 'done' AND NOT t.cancelled "
+            "ORDER BY t.id"
+        )
+
+    def shipped(self, task_id: int) -> sqlite3.Row | None:
+        """The last push you approved."""
+        return self.one(
+            f"SELECT * FROM item WHERE task_id = ? AND {SHIPPED} ORDER BY id DESC", task_id
+        )
+
+    def pr_open(self, task_id: int) -> bool:
+        """The last thing that happened is that you approved a push, so its PR is what is left."""
+        last = self.one(
+            "SELECT * FROM item WHERE task_id = ? AND kind != 'reminder' ORDER BY id DESC", task_id
+        )
+        return bool(
+            last and last["kind"] == "push" and (last["answer"] or "").startswith("Approved. ")
+        )
+
+    def pipeline_item(self, task_id: int) -> sqlite3.Row | None:
+        """The open item about failed checks or a conflict, on the pull request or after the merge."""
+        for i in self.open_items(task_id):
+            if "failed" in json.loads(i["payload"] or "{}"):
+                return i
+        return None
+
+    def ready_item(self, task_id: int) -> sqlite3.Row | None:
+        """The open item that says a pull request can be merged."""
+        for i in self.open_items(task_id):
+            if i["kind"] == "reminder" and "ready" in json.loads(i["payload"] or "{}"):
+                return i
+        return None
+
+    def withdraw_replies(self, task_id: int) -> None:
+        for i in self.open_items(task_id):
+            if "reply" in json.loads(i["payload"] or "{}"):
+                self.set("item", i["id"], state="withdrawn")
+
+    def notes(self, task_id: int) -> list[sqlite3.Row]:
+        """What you sent to the agent from the task page."""
+        return self.all(
+            "SELECT * FROM message WHERE task_id = ? AND kind = 'note' ORDER BY id", task_id
+        )
+
+    def withdraw_ready(self, task_id: int) -> None:
+        """Drop what was said about a pull request, because its state changed."""
+        for i in self.open_items(task_id):
+            payload = json.loads(i["payload"] or "{}")
+            if i["kind"] == "reminder" and {"ready", "failed", "manual"} & payload.keys():
+                self.set("item", i["id"], state="withdrawn")
+
+    def withdraw(self, task_id: int, *kinds: str) -> None:
+        for item in self.open_items(task_id):
+            if item["kind"] in kinds:
+                self.set("item", item["id"], state="withdrawn")
+
+    # messages
+    def add_message(self, task_id: int, kind: str, body: str, item_id: int | None = None) -> int:
+        return self._add(
+            "message", task_id=task_id, item_id=item_id, kind=kind, body=body, created_at=now()
+        )
+
+    def pending(self, task_id: int | None = None) -> list[sqlite3.Row]:
+        return self.all(
+            "SELECT * FROM message WHERE delivered_at IS NULL AND kind != 'reply' "
+            "AND (?1 IS NULL OR task_id = ?1) ORDER BY id",
+            task_id,
+        )
+
+    def drop_pending(self, task_id: int, why: str) -> None:
+        self.db.execute(
+            "UPDATE message SET delivered_at = ?, error = ? "
+            "WHERE task_id = ? AND delivered_at IS NULL",
+            (now(), why, task_id),
+        )
+
+    def retry_now(self, task_id: int) -> None:
+        self.db.execute(
+            "UPDATE message SET tried_at = NULL WHERE task_id = ? AND delivered_at IS NULL",
+            (task_id,),
+        )
+
+    def thread(self, item_id: int) -> list[sqlite3.Row]:
+        return self.all(
+            "SELECT * FROM message WHERE item_id = ? AND kind IN ('followup','reply') ORDER BY id",
+            item_id,
+        )

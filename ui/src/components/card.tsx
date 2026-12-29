@@ -1,0 +1,263 @@
+import type { ReactNode } from 'react';
+import type { Item } from '@/api';
+import { Chevron, Icon } from '@/components/icons';
+import { DraftBox, Yours } from '@/components/message-box';
+import { Options } from '@/components/options';
+import { CardPoints } from '@/components/points';
+import { PushFacts } from '@/components/push-facts';
+import { External, Md, Sub, Tag, Title } from '@/components/text';
+import { Selectable } from '@/components/selection';
+import { Button, buttonVariants } from '@/components/ui/button';
+import { Larger, Visual } from '@/components/visual';
+import { age, kindOf, projectOf, type Tone } from '@/format';
+import { cn } from '@/lib/utils';
+import { ModelName } from '@/components/model-name';
+import { act, choice, draftOf, useUi } from '@/state';
+
+const QUICK: Partial<Record<Item['kind'], string[]>> = {
+  decision: ['Show me a mockup'],
+  push: ['Show me how it looks'],
+};
+const WAITING: Record<NonNullable<Item['waiting']>, [Tone, string]> = {
+  sending: ['work', 'Sending'],
+  replying: ['work', 'Replying'],
+  failed: ['bad', 'Not delivered, retrying'],
+};
+const link = buttonVariants({ variant: 'outline' });
+const PAD = 'px-6 max-sm:px-4';
+
+/** The buttons under a card. */
+function Acts({ item: i, page }: { item: Item; page: boolean }) {
+  const ui = useUi();
+  const busy = ui.busy.has(i.id);
+  const typed = !!draftOf(i.id);
+  const plain = (label: string, run: () => void, off = false) => (
+    <Button key={label} variant="outline" disabled={off || busy} onClick={run}>
+      {label}
+    </Button>
+  );
+  const main = (label: string, run: () => void, off = false, why?: string) => (
+    <Button data-main className="ml-auto max-sm:w-full max-sm:max-w-none max-sm:text-center" disabled={off || busy} title={off ? why : undefined} onClick={run}>
+      {label}
+    </Button>
+  );
+  // The task page has this link at the top.
+  const chat = !page && i.chat_url && (
+    i.cloud ? (
+      <External className={link} href={i.chat_url}>
+        Open in Cursor
+      </External>
+    ) : (
+      <a className={link} href={i.chat_url}>
+        Open in Orchestrator
+      </a>
+    )
+  );
+  const resume = i.has_chat && main(i.pipeline || i.conflict ? 'Ask agent to fix' : 'Resume', () => act.resume(i));
+  const dismiss = () => plain('Dismiss', () => act.dismiss(i));
+  let buttons: ReactNode;
+
+  const broken = i.conflict ?? i.pipeline;
+  if (broken) {
+    buttons = (
+      <>
+        {chat}
+        <External className={link} href={broken}>
+          {i.conflict ? 'View PR' : 'View pipeline'}
+        </External>
+        {resume}
+      </>
+    );
+  } else if (i.kind === 'stopped') {
+    buttons = (
+      <>
+        {chat}
+        {resume}
+      </>
+    );
+  } else if (i.ready) {
+    buttons = (
+      <>
+        {dismiss()}
+        {chat}
+        <External className={link} href={i.ready}>
+          View PR
+        </External>
+        {main(busy ? 'Working' : 'Merge', () => act.merge(i))}
+      </>
+    );
+  } else if (i.manual) {
+    buttons = (
+      <>
+        {dismiss()}
+        {chat}
+        <External data-main className={cn(buttonVariants(), 'ml-auto max-sm:w-full max-sm:max-w-none max-sm:text-center')} href={i.manual}>
+          Open pipeline
+        </External>
+      </>
+    );
+  } else if (i.reply) {
+    buttons = (
+      <>
+        {dismiss()}
+        {chat}
+        {main('Send', () => act.send(i), !typed)}
+      </>
+    );
+  } else if (i.kind === 'reminder') {
+    buttons = (
+      <>
+        {dismiss()}
+        {resume}
+      </>
+    );
+  } else {
+    const pictured = !!i.visual || i.options.some((o) => o.visual);
+    const quick = (QUICK[i.kind] ?? []).filter((q) => !(pictured && q.startsWith('Show me')));
+    buttons = (
+      <>
+        {typed ? (
+          <>
+            {plain('Ask', () => act.ask(i))}
+            {i.kind !== 'decision' && plain('Request changes', () => act.changes(i))}
+          </>
+        ) : (
+          quick.map((q) => plain(q, () => act.quick(i, q)))
+        )}
+        {i.kind === 'finished' && main('Mark done', () => act.finish(i))}
+        {i.push && chat}
+        {i.push && main(busy ? 'Working' : approveLabel(i), () => act.approve(i), typed, 'Clear your draft to approve')}
+        {i.kind === 'decision' && main(answerLabel(i), () => act.answer(i))}
+      </>
+    );
+  }
+  return <div data-row className="mt-5 flex flex-wrap items-center gap-2 px-2">{buttons}</div>;
+}
+
+function approveLabel(i: Item): string {
+  if (i.push?.pushed) return 'Retry PR';
+  if (i.push?.local) return i.failed ? 'Retry merge' : 'Approve and merge';
+  if (i.failed) return 'Retry push';
+  return i.push?.before_merge ? 'Approve and push' : 'Approve and merge';
+}
+
+function answerLabel(i: Item): string {
+  const o = i.options.find((x) => x.key === choice(i));
+  return o ? `Go with ${o.label}` : 'Answer and continue';
+}
+
+function Body({ item: i, page }: { item: Item; page: boolean }) {
+  const ask = i.kind === 'decision' ? 'Ask or write your own answer' : 'Ask, or describe a change';
+  // The kinds you can ask a question about.
+  const asks = ['decision', 'push', 'finished'].includes(i.kind) && !i.reply && !i.ready && !i.pipeline;
+  const wrote = (html: string, className: string, key?: number) => {
+    const text = <Md key={key} html={html} className={className} />;
+    return asks ? (
+      <Selectable key={key} item={i}>
+        {text}
+      </Selectable>
+    ) : (
+      text
+    );
+  };
+  return (
+    <div className={cn(!page && PAD, !page && 'pb-3.5')}>
+      {/* On a question or push request this is a subtitle. Otherwise it is what there is to read. */}
+      {wrote(i.brief, i.kind === 'decision' || i.push ? 'font-sans text-lead text-muted-foreground' : '')}
+      {i.push && <PushFacts push={i.push} />}
+      {i.visual && (
+        <div className="mt-5">
+          <Visual key={i.visual} url={i.visual} title={i.title} />
+          <Larger url={i.visual} className="mt-1 inline-block" />
+        </div>
+      )}
+      <Options item={i} />
+      <CardPoints item={i} />
+      {i.thread.map((m, n) =>
+        m.by === 'you' ? <Yours key={n}>{m.text}</Yours> : wrote(m.html, 'my-4', n),
+      )}
+      {i.waiting && (
+        <div className="my-2.5 max-w-reading wrap-anywhere">
+          <Tag tone={WAITING[i.waiting][0]}>{WAITING[i.waiting][1]}</Tag>
+          {i.error && <Sub>{i.error}</Sub>}
+        </div>
+      )}
+      {(asks || i.reply) && (
+        <DraftBox
+          small
+          id={i.id}
+          label="Your message"
+          placeholder={i.reply ? 'Reply to the agent' : ask}
+          className="mt-8"
+          onEnter={(meta) => {
+            if (i.reply) void act.send(i);
+            else if (!meta) void act.ask(i);
+            else if (i.kind === 'decision') void act.answer(i);
+          }}
+        />
+      )}
+      <Acts item={i} page={page} />
+      {!page && i.model && (
+        <div className="mt-5 border-t pt-3.5 text-sm/5 text-muted-foreground">
+          <ModelName agent={i.agent} model={i.model} title="Model that wrote this" />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** One thing that needs you. In the queue its title opens and closes it. */
+export function Card({ item: i, page = false }: { item: Item; page?: boolean }) {
+  const on = useUi().open === i.id || page;
+  const [tone, label] = kindOf(i);
+  // A plain question or push request shows what it is by its title and buttons.
+  const special = !['decision', 'push'].includes(i.kind) || i.failed || i.ready || i.push?.local;
+  const title = i.title.replace(/^(Finished|Reminder): /, '');
+  return (
+    <section id={`item${i.id}`} className={cn('scroll-mt-18', !page && 'mb-4 rounded-4xl border border-card-border bg-card')}>
+      <div className={cn('flex items-center gap-3.5 pt-5 text-sm/5 text-muted-foreground', !page && PAD)}>
+        {page ? (
+          <span className="mr-auto wrap-anywhere">
+            {projectOf(i)} / {i.name}
+          </span>
+        ) : (
+          <a data-up href={`#task/${i.task}`} title="View full task" className="group mr-auto flex items-center gap-1">
+            <span className="wrap-anywhere">
+              {projectOf(i)} /{' '}
+              <span className="text-foreground underline-offset-3 group-hover:underline group-focus-visible:underline">
+                {i.name}
+              </span>
+            </span>
+            <Icon name="open" className="size-3.5" />
+          </a>
+        )}
+        {special && (
+          <span className="-my-1 shrink-0">
+            <Tag tone={tone}>{label}</Tag>
+          </span>
+        )}
+        {page && <span>T{i.task}</span>}
+        <span className="tabular-nums">{age(i.created_at)}</span>
+      </div>
+      {page ? (
+        <div className="pt-2.5 pb-2">
+          <Title>{title}</Title>
+        </div>
+      ) : (
+        <h2>
+          <button
+            type="button"
+            data-title={i.id}
+            aria-expanded={on}
+            onClick={() => act.toggle(i)}
+            className={cn('group flex w-full items-center gap-3 rounded-4xl pt-2.5 text-left focus-visible:-outline-offset-3', PAD, on ? 'pb-2' : 'pb-5')}
+          >
+            <span className="flex-1 text-question font-bold text-balance wrap-anywhere">{title}</span>
+            <Chevron />
+          </button>
+        </h2>
+      )}
+      {on && <Body item={i} page={page} />}
+    </section>
+  );
+}

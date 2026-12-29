@@ -1,0 +1,10 @@
+{
+  "error": {
+    "message": "Session is terminated (SESSION_TERMINATED) [request host/req-1]",
+    "code": "SESSION_TERMINATED",
+    "requestId": "host/req-1",
+    "exitCode": 1,
+    "hint": "",
+    "suggestions": []
+  }
+}

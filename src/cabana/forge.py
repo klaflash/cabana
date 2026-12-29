@@ -1,0 +1,459 @@
+"""Push an approved commit, open its pull request, merge and watch it. Only this runs gh or glab."""
+
+import json
+import os
+import re
+import subprocess
+from collections import Counter
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Protocol
+from urllib.parse import quote
+
+from cabana.config import CabanaError, Project
+
+
+def run(cwd: Path, *args: str, timeout: int = 120, env: dict[str, str] | None = None) -> str:
+    quiet = {"GIT_TERMINAL_PROMPT": "0", "GH_PROMPT_DISABLED": "1", "NO_PROMPT": "1"}
+    env = {**os.environ, **quiet, **(env or {})}
+    try:
+        p = subprocess.run(
+            args,
+            cwd=cwd,
+            env=env,
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            stdin=subprocess.DEVNULL,
+        )
+    except FileNotFoundError as e:
+        raise CabanaError(f"{args[0]} is not on PATH.") from e
+    except subprocess.TimeoutExpired as e:
+        raise CabanaError(f"{args[0]} {args[1]} did not finish in {timeout}s.") from e
+    if p.returncode:
+        said = (p.stderr.strip() or p.stdout.strip())[-600:]
+        raise CabanaError(f"{args[0]} {args[1]}: {said or f'exit {p.returncode}'}")
+    return p.stdout
+
+
+def push(repo: Path, commit: str, branch: str) -> None:
+    """Push exactly this commit, wherever the branch is by now. Never forces."""
+    run(repo, "git", "push", "origin", f"{commit}:refs/heads/{branch}", timeout=600)
+
+
+def delete_branch(repo: Path, commit: str, branch: str) -> bool:
+    """Delete a branch on the server. False if it has other commits than this one, so it stays."""
+    ref = f"refs/heads/{branch}"
+    found = run(repo, "git", "ls-remote", "origin", ref, timeout=30).split()
+    if not found:
+        return True  # the server can be set to do this itself
+    if found[0] != commit:
+        return False
+    lease = f"--force-with-lease={ref}:{commit}"  # refuses if someone pushes in between
+    run(repo, "git", "push", "--no-verify", lease, "origin", f":{ref}", timeout=60)
+    return True
+
+
+def has_commit(repo: Path, commit: str, branch: str) -> bool:
+    """The branch on the server is at exactly this commit."""
+    found = run(repo, "git", "ls-remote", "origin", f"refs/heads/{branch}", timeout=30).split()
+    return bool(found) and found[0] == commit
+
+
+@dataclass(frozen=True)
+class Origin:
+    """The address of `origin` without its login, which can be a token."""
+
+    host: str  # as written, so it can be an SSH alias. Empty if it cannot be read for sure
+    path: str  # owner/repo. Empty if it may hold part of a login
+    ssh: bool
+
+
+SSH_NAME = r"[A-Za-z0-9][A-Za-z0-9._-]*"  # never starts with -, which ssh would take as an option
+WEB_PORTS = {"http": "80", "https": "443"}
+
+
+def origin(repo: Path) -> Origin | None:
+    """None without an `origin` on a server. Never raises or passes on the address itself."""
+    try:
+        address = run(repo, "git", "remote", "get-url", "origin", timeout=5).strip()
+    except CabanaError:
+        return None
+    # https://host/owner/repo.git, ssh://git@host:22/owner/repo.git or git@host:owner/repo.git
+    if m := re.fullmatch(r"(https?|ssh|git)://([^/]+)/(.+)", address, re.IGNORECASE):
+        scheme, server, path = m[1].lower(), m[2], m[3]
+    elif m := re.fullmatch(r"([^/:]+):(?!//)(.+)", address):
+        scheme, server, path = "ssh", m[1], m[2]
+    else:
+        return None  # a folder on this computer
+    if path.startswith(":") or re.search("[@?#]", path):
+        # A remote helper, or a password with a / in it, which puts its end in the path.
+        return Origin("", "", scheme == "ssh")
+    host = ""
+    if m := re.fullmatch(rf"({SSH_NAME})(?::(\d*))?", server.rpartition("@")[2]):
+        host, port = m[1], m[2]
+        if scheme in WEB_PORTS and port and port != WEB_PORTS[scheme]:
+            host += f":{port}"
+    return Origin(host, path.strip("/").removesuffix(".git"), scheme == "ssh")
+
+
+def _full_name(host: str) -> bool:
+    """Like git.example.com. An SSH alias is often short, or like github.com-work."""
+    return bool(re.fullmatch(r"(?:[a-z0-9-]+\.)+(?:[a-z]+|xn--[a-z0-9-]+)(?::\d+)?", host))
+
+
+def _known(host: str, projects: Iterable[Project]) -> tuple[str, str] | None:
+    """The forge and main host of a host that needs no guess."""
+    if host in ("github.com", "ssh.github.com"):
+        return "github", "github.com"
+    if host in ("gitlab.com", "altssh.gitlab.com"):
+        return "gitlab", "gitlab.com"
+    kinds = {p.forge for p in projects if p.forge_host.lower() == host}
+    return (kinds.pop(), host) if len(kinds) == 1 else None
+
+
+def identify(origin: Origin, projects: Iterable[Project]) -> tuple[str, str]:
+    """`github` or `gitlab`, and the host. An empty forge means unclear, and the host is then only
+    a suggestion. `projects` are the ones already added."""
+    projects = list(projects)
+    host = origin.host.lower()
+    if found := _known(host, projects):
+        return found
+    if origin.ssh:
+        # Your SSH config knows what an alias stands for. This opens no connection.
+        try:
+            said = run(Path.home(), "ssh", "-G", "--", origin.host, timeout=5)
+        except (CabanaError, OSError):
+            return "", host if _full_name(host) else ""
+        m = re.search(rf"^hostname ({SSH_NAME})$", said, re.MULTILINE)
+        host = m[1].lower() if m else ""
+        if found := _known(host, projects):
+            return found
+    if not _full_name(host):
+        return "", ""
+    first = host.split(".")[0]
+    if host.endswith(".ghe.com"):
+        return "github", host
+    return (first if first in ("github", "gitlab") else ""), host
+
+
+def without_logins(text: str) -> str:
+    """Drops everything up to an @ in each word, because a cut-off address can start anywhere, and
+    what follows a ? or # in an address."""
+    return re.sub(r"[?#]\S*=\S*", "", re.sub(r"\S*@", "", text))
+
+
+def repo_url(project: Project) -> str | None:
+    """The repository's web page. None without an `origin` on a server."""
+    o = origin(project.path)
+    if not o or not o.path:
+        return None
+    # The host in `origin` can be an SSH alias, so use the configured one.
+    return f"https://{project.forge_host}/{quote(o.path)}"
+
+
+def url_in(text: str) -> str:
+    urls = re.findall(r"https?://\S+", text)
+    if not urls:
+        raise CabanaError(f"No address in the reply: {text.strip()[-300:]}")
+    return urls[-1]
+
+
+@dataclass(frozen=True)
+class PrStatus:
+    """A pull request and the checks that matter now: its own, or the base branch's once merged."""
+
+    state: str  # open, merged or closed
+    head: str
+    checks: str  # passed, failed, running or none
+    merged_at: str | None = None
+    failed: list[tuple[str, str]] = field(default_factory=list)  # name and address
+    conflict: bool | None = None  # with the base branch. None: the server has not worked it out
+    no_ci: bool = False  # no check is expected, so there is nothing to wait for
+    complete: bool = False  # all the checks that this commit should have are there
+    # The pipeline that goes on only after a click on the server, and the jobs to start.
+    manual: str | None = None
+    manual_jobs: list[str] = field(default_factory=list)
+
+
+# One request for everything. Checks sit on commits: the last one, the merge commit, and the newest
+# one on the base branch. The base branch's last commits and the change's files tell if any will come.
+GITHUB_STATUS = """query($url: URI!) { resource(url: $url) { ... on PullRequest {
+  state mergeable headRefOid mergedAt mergeCommit { oid ...checks }
+  baseRef { target { ... on Commit { oid ...checks
+    history(first: 10) { nodes { oid ...names } } } } }
+  repository { pullRequests(first: 5, states: MERGED,
+    orderBy: {field: UPDATED_AT, direction: DESC}) { nodes {
+      commits(last: 1) { nodes { commit { oid ...names } } } } } }
+  commits(last: 1) { nodes { commit { oid ...checks tree { entries { name } } } } } } } }
+fragment names on Commit { statusCheckRollup { state contexts(first: 50) { nodes {
+  ... on CheckRun { name } ... on StatusContext { context } } } } }
+fragment checks on Commit { statusCheckRollup { state contexts(first: 100) { nodes {
+  ... on CheckRun { name conclusion detailsUrl }
+  ... on StatusContext { context state targetUrl } } } } }"""
+GITHUB_FAILED = {"FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"}
+CI_FILES = {
+    ".github",
+    ".circleci",
+    ".buildkite",
+    ".travis.yml",
+    "azure-pipelines.yml",
+    "Jenkinsfile",
+}
+RECENT = 10  # commits, as in GITHUB_STATUS
+CHECKS = {
+    "SUCCESS": "passed",
+    "FAILURE": "failed",
+    "ERROR": "failed",  # GitHub
+    "success": "passed",
+    "skipped": "passed",
+    "failed": "failed",
+    "canceled": "failed",
+}
+
+
+def expects_none(head: dict, tip: dict) -> bool:
+    """Neither the last commits on the base branch had checks, nor does this one set any up."""
+    recent = (tip.get("history") or {}).get("nodes") or []
+    files = {e["name"] for e in (head.get("tree") or {}).get("entries") or []}
+    unchecked = len(recent) == RECENT and not any(c["statusCheckRollup"] for c in recent)
+    return unchecked and bool(files) and not files & CI_FILES
+
+
+def check_names(commit: dict) -> set[str]:
+    contexts = (commit.get("statusCheckRollup") or {}).get("contexts") or {}
+    return {c.get("name") or c.get("context") for c in contexts.get("nodes") or []}
+
+
+def has_usual(commit: dict, earlier: list[dict]) -> bool:
+    """It has each check that ran on at least 2 of the last 5 commits like it. False if there were
+    none, because then nothing says what to expect."""
+    earlier = [c for c in earlier if c.get("oid") != commit.get("oid")][:5]
+    seen = Counter(name for c in earlier for name in check_names(c))
+    usual = {name for name, n in seen.items() if n >= 2}
+    return bool(usual) and usual <= check_names(commit)
+
+
+def github_status(raw: str) -> PrStatus:
+    pr = json.loads(raw)["data"]["resource"]
+    merged = pr["mergeCommit"]
+    head = pr["commits"]["nodes"][0]["commit"]
+    rollup = (merged or head)["statusCheckRollup"]
+    # A newer merge cancels this one's deployment, which reads as failed. The newest commit contains
+    # this one, so its checks decide.
+    tip = (pr.get("baseRef") or {}).get("target") or {}
+    newer = tip.get("statusCheckRollup") if merged and tip.get("oid") != merged.get("oid") else None
+    if newer and rollup and CHECKS.get(rollup["state"]) == "failed":
+        rollup = newer
+    failed = [
+        (c.get("name") or c.get("context"), c.get("detailsUrl") or c.get("targetUrl") or "")
+        for c in (rollup["contexts"]["nodes"] if rollup else [])
+        if (c.get("conclusion") or c.get("state")) in GITHUB_FAILED
+    ]
+    checks = CHECKS.get(rollup["state"], "running") if rollup else "none"
+    conflict = {"CONFLICTING": True, "MERGEABLE": False}.get(pr.get("mergeable"))
+    no_ci = checks == "none" and not head["statusCheckRollup"] and expects_none(head, tip)
+    state = pr["state"].lower()
+    if merged:
+        complete = has_usual(merged, (tip.get("history") or {}).get("nodes") or [])
+    else:
+        others = ((pr.get("repository") or {}).get("pullRequests") or {}).get("nodes") or []
+        complete = has_usual(head, [n["commits"]["nodes"][0]["commit"] for n in others])
+    at = pr["mergedAt"]
+    return PrStatus(state, pr["headRefOid"], checks, at, failed, conflict, no_ci, complete)
+
+
+# What GitLab says when it tries out a pipeline that would not exist.
+NO_CI_FILE = "Missing CI config file"
+NO_PIPELINE = (
+    NO_CI_FILE,
+    "The resulting pipeline would have been empty",
+    "The pipeline did not run",
+)
+
+
+def gitlab_status(
+    mr: dict,
+    pipeline: dict | None,
+    commit: str | None = None,
+    no_ci: bool = False,
+    manual_jobs: list[str] | None = None,
+) -> PrStatus:
+    """`commit` is the one whose pipeline matters: the last one, or what the merge made."""
+    state = {"opened": "open", "locked": "open"}.get(mr["state"], mr["state"])
+    checks = CHECKS.get(pipeline["status"], "running") if pipeline else "none"
+    failed = [("Pipeline", pipeline["web_url"])] if checks == "failed" else []
+    # `has_conflicts` is false until GitLab has checked, so on its own it does not mean "none".
+    checked = mr.get("merge_status") in ("can_be_merged", "cannot_be_merged")
+    conflict = bool(mr.get("has_conflicts")) if checked else None
+    # One status covers all jobs. Right after a push it can still be the pipeline of the last one.
+    complete = bool(pipeline) and pipeline.get("sha") == (commit or mr["sha"])
+    merged_at = mr.get("merged_at")
+    manual = pipeline["web_url"] if pipeline and pipeline["status"] == "manual" else None
+    return PrStatus(
+        *(state, mr["sha"], checks, merged_at, failed, conflict, no_ci, complete),
+        manual=manual,
+        manual_jobs=manual_jobs or [],
+    )
+
+
+# Color codes, GitLab's section markers, and the job, step and time in front of GitHub's lines.
+LOG_NOISE = re.compile(
+    r"\x1b\[[0-9;]*[A-Za-z]|section_(?:start|end):\d+:[^\r\n]*"
+    r"|^[^\t\n]*\t[^\t\n]*\t\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ?",
+    re.MULTILINE,
+)
+
+
+@dataclass(frozen=True)
+class JobLog:
+    name: str
+    url: str
+    text: str  # all of it
+
+
+def clean_log(raw: str) -> str:
+    return "\n".join(x.rstrip() for x in LOG_NOISE.sub("", raw).split("\n") if x.strip())
+
+
+class Forge(Protocol):
+    def check(self) -> None: ...  # installed and logged in
+    def find_pr(self, branch: str) -> str | None: ...  # an open one, so a retry never opens two
+    def create_pr(self, branch: str, base: str, title: str, body: str) -> str: ...
+    def status(self, url: str) -> PrStatus: ...
+    def merge(self, url: str, commit: str) -> None: ...  # refuses if the PR has another head
+    def failed_logs(self, name: str, url: str) -> list[JobLog]: ...  # of one PrStatus.failed
+
+
+class GitHub:
+    def __init__(self, project: Project):
+        self.path, self.host = project.path, project.forge_host
+        self.method = project.merge
+
+    def check(self) -> None:
+        run(self.path, "gh", "auth", "status", f"--hostname={self.host}")
+
+    def find_pr(self, branch: str) -> str | None:
+        args = ("pr", "list", f"--head={branch}", "--state=open", "--json=url")
+        found = json.loads(run(self.path, "gh", *args))
+        return found[0]["url"] if found else None
+
+    def create_pr(self, branch: str, base: str, title: str, body: str) -> str:
+        args = (f"--head={branch}", f"--base={base}", f"--title={title}", f"--body={body}")
+        return url_in(run(self.path, "gh", "pr", "create", *args))
+
+    def status(self, url: str) -> PrStatus:
+        args = (f"--hostname={self.host}", "-f", f"url={url}", "-f", f"query={GITHUB_STATUS}")
+        raw = run(self.path, "gh", "api", "graphql", *args, timeout=30)
+        try:
+            return github_status(raw)
+        except (ValueError, KeyError, TypeError, IndexError) as e:
+            raise CabanaError(f"gh api: cannot read the state of {url}.") from e
+
+    def merge(self, url: str, commit: str) -> None:
+        run(
+            self.path, "gh", "pr", "merge", url, f"--{self.method}", f"--match-head-commit={commit}"
+        )
+
+    def failed_logs(self, name: str, url: str) -> list[JobLog]:
+        m = re.search(r"/actions/runs/\d+/job/(\d+)", url)
+        if not m:
+            return []  # another service, such as Vercel
+        raw = run(self.path, "gh", "run", "view", f"--job={m[1]}", "--log")
+        return [JobLog(name, url, clean_log(raw))]
+
+
+class GitLab:
+    def __init__(self, project: Project):
+        self.path, self.host = project.path, project.forge_host
+        self.method = project.merge
+
+    def check(self) -> None:
+        run(self.path, "glab", "auth", "status", f"--hostname={self.host}")
+
+    def find_pr(self, branch: str) -> str | None:
+        args = ("mr", "list", f"--source-branch={branch}", "--output=json")
+        found = json.loads(run(self.path, "glab", *args) or "[]")
+        return found[0]["web_url"] if found else None
+
+    def create_pr(self, branch: str, base: str, title: str, body: str) -> str:
+        args = (f"--source-branch={branch}", f"--target-branch={base}")
+        text = (f"--title={title}", f"--description={body}", "--yes")
+        return url_in(run(self.path, "glab", "mr", "create", *args, *text))
+
+    def _api(self, *args: str):
+        return json.loads(run(self.path, "glab", "api", *args, timeout=30))
+
+    def _mr(self, url: str) -> str:
+        return f"projects/:id/merge_requests/{url.rstrip('/').rsplit('/', 1)[-1]}"
+
+    def _no_pipeline(self, branch: str, reasons: tuple[str, ...]) -> bool:
+        """GitLab tries out a pipeline for the branch, without running it. False if it cannot say."""
+        ref = quote(branch, safe="")
+        try:
+            said = self._api(f"projects/:id/ci/lint?dry_run=true&dry_run_ref={ref}")
+        except CabanaError:
+            return False
+        return not said["valid"] and any(e.startswith(reasons) for e in said["errors"])
+
+    def _manual_jobs(self, pipeline: int) -> list[str]:
+        """The jobs that hold it up. Others with a button can stay as they are."""
+        path = f"projects/:id/pipelines/{pipeline}/jobs?scope%5B%5D=manual&per_page=100"
+        try:
+            return sorted(j["name"] for j in self._api(path) if not j.get("allow_failure"))
+        except CabanaError:  # only shown
+            return []
+
+    def status(self, url: str) -> PrStatus:
+        try:
+            mr = self._api(self._mr(url))
+            pipeline, landed = mr.get("head_pipeline"), None
+            if mr["state"] == "merged":
+                # A fast-forward merge makes no commit of its own.
+                landed = mr["merge_commit_sha"] or mr["squash_commit_sha"] or mr["sha"]
+                ref = f"ref={quote(mr['target_branch'], safe='')}&per_page=1"
+                query = f"projects/:id/pipelines?{ref}"
+                pipeline = next(iter(self._api(f"{query}&sha={landed}")), None)
+                if pipeline and CHECKS.get(pipeline["status"]) == "failed":
+                    # A newer merge can cancel this pipeline. The newest one contains this change.
+                    pipeline = next(iter(self._api(query)), pipeline)
+            no_ci = False
+            if not pipeline and mr["state"] == "merged":
+                no_ci = self._no_pipeline(mr["target_branch"], NO_PIPELINE)
+            elif not pipeline and mr["state"] == "opened":
+                # The trial is not for a merge request, whose jobs can have rules of their own.
+                no_ci = self._no_pipeline(mr["source_branch"], (NO_CI_FILE,))
+            waits = pipeline and pipeline["status"] == "manual"
+            jobs = self._manual_jobs(pipeline["id"]) if waits else []
+            return gitlab_status(mr, pipeline, landed, no_ci, jobs)
+        except (ValueError, KeyError, TypeError, AttributeError) as e:
+            raise CabanaError(f"glab api: cannot read the state of {url}.") from e
+
+    def merge(self, url: str, commit: str) -> None:
+        squash = str(self.method == "squash").lower()  # GitLab's project settings decide the rest
+        fields = ("-f", f"sha={commit}", "-F", f"squash={squash}")
+        run(self.path, "glab", "api", "--method=PUT", f"{self._mr(url)}/merge", *fields)
+
+    def failed_logs(self, name: str, url: str) -> list[JobLog]:
+        m = re.search(r"/pipelines/(\d+)", url)
+        if not m:
+            return []
+        try:
+            jobs = self._api(f"projects/:id/pipelines/{m[1]}/jobs?scope%5B%5D=failed&per_page=20")
+            return [
+                JobLog(
+                    j["name"],
+                    j["web_url"],
+                    clean_log(run(self.path, "glab", "api", f"projects/:id/jobs/{j['id']}/trace")),
+                )
+                for j in jobs
+                if not j.get("allow_failure")
+            ]
+        except (ValueError, KeyError, TypeError, AttributeError) as e:
+            raise CabanaError(f"glab api: cannot read the jobs of {url}.") from e
+
+
+def forge_for(project: Project) -> Forge:
+    return {"github": GitHub, "gitlab": GitLab}[project.forge](project)

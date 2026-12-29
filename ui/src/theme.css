@@ -1,0 +1,517 @@
+/* The only place that defines colors, spacing, type, radii and motion. Names follow shadcn/ui, plus
+   need, work, ok and bad for status. */
+@import "tailwindcss";
+
+/* With a mouse, the sidebar is a dock: a rail of icons that opens over the page under the pointer or
+   keyboard focus. Without hover it could not open, so there it stays wide. */
+@custom-variant dock {
+  @media (width >= 900px) and (hover: hover) {
+    @slot;
+  }
+}
+/* Inside the dock, while it is closed. */
+@custom-variant rail {
+  @media (width >= 900px) and (hover: hover) {
+    #side:not(:hover, :has(:focus-visible)) & {
+      @slot;
+    }
+  }
+}
+
+/* Closed, in a window too low for the counts and the lists behind them. */
+@custom-variant rail-short {
+  @media (width >= 900px) and (hover: hover) and (height <= 650px) {
+    #side:not(:hover, :has(:focus-visible)) & {
+      @slot;
+    }
+  }
+}
+
+@font-face {
+  font-family: "Newsreader";
+  src: url("../node_modules/@fontsource-variable/newsreader/files/newsreader-latin-opsz-normal.woff2") format("woff2");
+  font-weight: 200 800;
+}
+@font-face {
+  font-family: "Inter";
+  src: url("../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+}
+@font-face {
+  font-family: "Source Serif Pro";
+  src: url("../node_modules/@fontsource/source-serif-pro/files/source-serif-pro-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  ascent-override: 103.6%; /* as in the mockup: centers the text in its line */
+}
+@font-face {
+  font-family: "Source Serif Pro";
+  src: url("../node_modules/@fontsource/source-serif-pro/files/source-serif-pro-latin-400-italic.woff2") format("woff2");
+  font-weight: 400;
+  ascent-override: 103.6%; /* as in the mockup: centers the text in its line */
+  font-style: italic;
+}
+@font-face {
+  font-family: "Source Serif Pro";
+  src: url("../node_modules/@fontsource/source-serif-pro/files/source-serif-pro-latin-600-normal.woff2") format("woff2");
+  font-weight: 600;
+  ascent-override: 103.6%; /* as in the mockup: centers the text in its line */
+}
+
+:root {
+  color-scheme: dark;
+  --radius: 8px;
+
+  /* Claude Code */
+  --background: #191919;
+  --foreground: #efefef;
+  --muted-foreground: #9c9c9c;
+  --card: #1c1c1c;
+  --card-border: #252525;
+  --primary: #565555;
+  --primary-foreground: #f3f3f3;
+  --accent: #252525;
+  --border: #353535;
+  --field: #303030;
+  --input: #414141;
+  --button-border: #414141;
+  --choice: #9c9c9c;
+  --sidebar: #202020;
+  --sidebar-accent: #424241;
+  --sidebar-accent-foreground: #f2f2f2;
+  --sidebar-border: #373636;
+  --dot: #353535;
+  --code: #eaecf0;
+
+  --card-foreground: var(--foreground);
+  --popover: var(--card);
+  --popover-foreground: var(--foreground);
+  --accent-foreground: var(--foreground);
+  --secondary: var(--accent);
+  --secondary-foreground: var(--foreground);
+  --muted: var(--accent);
+  --ring: var(--muted-foreground);
+  --sidebar-foreground: var(--foreground);
+  --destructive: #f28b82;
+  --need: #ec9676;
+  --work: #7ab2f0;
+  --ok: #7cc598;
+  --bad: var(--destructive);
+  --major: #ff6b80;
+  --board-border: color-mix(in srgb, var(--foreground) 43%, var(--background));
+  --status-bad: #f4545b; /* beside --need, --bad looks too much like it */
+  --robot: #bc6553; /* its "sunset" palette */
+  --robot-light: #ffd28a;
+  --robot-cream: #ffe9c4;
+  --overlay: #0006;
+  --shadow: 0 4px 16px #0008;
+  --shadow-key: inset 0 2px 4px #0006, inset 0 1px 2px #0005, 0 1px 0 #ffffff26;
+  --bar: linear-gradient(color-mix(in srgb, var(--field), var(--accent)), var(--accent));
+  --selection: var(--need); /* the row that Enter picks */
+}
+
+:root[data-theme="medium"] {
+  --background: #171717;
+  --foreground: #e5e5e5;
+  --muted-foreground: #b3b3b3;
+  --card: var(--background);
+  --card-border: var(--border);
+  --primary: #fff;
+  --primary-foreground: #121212;
+  --accent: #242424;
+  --border: #3f3f3f;
+  --field: #1f1f1f;
+  --input: var(--field);
+  --button-border: #d2d2d2;
+  --choice: #d2d2d2;
+  --sidebar: var(--background);
+  --sidebar-accent: var(--accent);
+  --sidebar-accent-foreground: var(--foreground);
+  --sidebar-border: var(--border);
+  --dot: var(--border);
+  --code: var(--foreground);
+  --bar: var(--field);
+  --selection: var(--work);
+  --robot: #59779a; /* its "original" palette */
+  --robot-light: #76edf2;
+  --robot-cream: #d7faf9;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-border: var(--border);
+  --color-card-border: var(--card-border);
+  --color-field: var(--field);
+  --color-button-border: var(--button-border);
+  --color-choice: var(--choice);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-destructive: var(--destructive);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-need: var(--need);
+  --color-work: var(--work);
+  --color-ok: var(--ok);
+  --color-bad: var(--bad);
+  --color-major: var(--major);
+  --color-board-border: var(--board-border);
+  --color-status-bad: var(--status-bad);
+  --color-robot: var(--robot);
+  --color-robot-light: var(--robot-light);
+  --color-robot-cream: var(--robot-cream);
+  --color-selection: var(--selection);
+  --color-overlay: var(--overlay);
+
+  --shadow-popover: var(--shadow);
+  --shadow-keycap: var(--shadow-key);
+
+  --radius-xs: 4px;
+  --radius-sm: 5px;
+  --radius-md: 6px;
+  --radius-lg: var(--radius);
+  --radius-xl: 10px;
+  --radius-2xl: 12px;
+  --radius-3xl: 14px;
+  --radius-4xl: 16px;
+  --radius-5xl: 24px;
+  --radius-field: 23px; /* half of a one-line text box */
+}
+
+@theme {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-serif: "Source Serif Pro", Georgia, serif; /* for what you read. Labels and controls are sans */
+  --font-display: "Newsreader", ui-serif, serif; /* only for "Nothing needs you" */
+  --font-mono: Menlo, ui-monospace, monospace;
+  --text-2xs: 12px;
+  --text-2xs--line-height: 20px;
+  --text-xs: 13px;
+  --text-xs--line-height: 1.5;
+  --text-sm: 14px;
+  --text-sm--line-height: 1.5;
+  --text-base: 15px;
+  --text-base--line-height: 1.5;
+  --text-lg: 17px;
+  --text-lg--line-height: 1.5;
+  --text-lead: 18px;
+  --text-lead--line-height: 26px;
+  --text-lead--letter-spacing: -0.01em;
+  --text-read: 19px;
+  --text-read--line-height: 30px;
+  --text-question: 23px;
+  --text-question--line-height: 30px;
+  --text-question--letter-spacing: -0.016em;
+  --text-xl: 20px;
+  --text-title: 30px;
+  --text-title--line-height: 38px;
+  --text-title--letter-spacing: -0.02em;
+  --text-display: 36px;
+  --text-display--line-height: 44px;
+  --text-display--letter-spacing: -0.02em;
+  --font-weight-book: 450;
+  --font-weight-label: 500;
+  --font-weight-medium: 550;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+  --breakpoint-sm: 620px; /* below this, the phone layout */
+  --breakpoint-md: 900px; /* below this, the sidebar is a menu */
+  --breakpoint-lg: 1080px; /* below this, the sidebar is narrower */
+  --container-page: 758px;
+  --container-reading: 660px; /* about 75 characters of text-read */
+  --default-transition-duration: 120ms;
+  --animate-spin: spin 3s linear infinite;
+  --animate-pixel: pixel 650ms ease-in-out infinite;
+  --animate-shimmer: shimmer 1.8s linear infinite;
+  --animate-hint: hint 6s ease-in-out infinite;
+  --animate-appear: appear 120ms ease-out;
+  --animate-caret: caret 1.1s steps(1) infinite;
+  --animate-blink: blink 5s steps(1) infinite;
+  --animate-robot-fade: robot-fade 5s steps(25) infinite;
+  @keyframes robot-fade {
+    50% {
+      opacity: 0;
+    }
+  }
+  @keyframes appear {
+    from {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
+  }
+  @keyframes caret {
+    50% {
+      opacity: 0;
+    }
+  }
+  @keyframes blink {
+    94%,
+    98% {
+      x: 3px;
+      width: 3px;
+    }
+    96% {
+      x: 4px;
+      width: 1px;
+    }
+  }
+  @keyframes hint {
+    0%,
+    100% {
+      opacity: 0;
+    }
+    20%,
+    80% {
+      opacity: 1;
+    }
+  }
+  @keyframes pixel {
+    40% {
+      opacity: 1;
+    }
+  }
+  @keyframes shimmer {
+    from {
+      background-position: 100% 0;
+    }
+    to {
+      background-position: -100% 0;
+    }
+  }
+}
+
+@layer base {
+  * {
+    min-width: 0;
+    @apply border-border;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-background font-sans text-base text-foreground antialiased;
+  }
+  ::selection {
+    background: color-mix(in srgb, var(--work) 28%, transparent);
+  }
+  button:not(:disabled),
+  [role="button"],
+  [role="radio"] {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 1px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * {
+      transition: none !important;
+      animation: none !important;
+    }
+  }
+}
+
+/* Pencil and visor shading on the empty pages. */
+.sketch {
+  color: color-mix(in srgb, var(--foreground) 72%, var(--background));
+  --lens: color-mix(in srgb, var(--foreground) 22%, var(--background));
+  --hatch: color-mix(in srgb, var(--foreground) 50%, var(--background));
+}
+
+/* A dotted notebook page. Fixed to the window, so the dots of two elements line up. */
+@utility dotted {
+  background-image: radial-gradient(circle, var(--dot) 1.25px, transparent 1.75px);
+  background-size: 32px 32px;
+  background-attachment: fixed;
+}
+
+@utility bg-bar {
+  background: var(--bar);
+}
+
+/* Settings and Add project share field sizes. */
+@utility settings-dialog {
+  & :is([data-slot="combobox-trigger"], [data-slot="select-trigger"]) {
+    @apply min-h-10 border-input bg-accent px-3 font-label transition-colors ease-out hover:bg-field data-popup-open:bg-field;
+  }
+  & [data-slot="input"] {
+    @apply min-h-10 px-3 caret-need;
+  }
+}
+
+/* The lists render in a portal outside the dialog. */
+@utility settings-menu {
+  @apply max-w-(--available-width) rounded-3xl border-input;
+  & [role="option"] {
+    @apply min-h-10 gap-2.5 font-book transition-colors ease-out;
+    &[data-highlighted] {
+      @apply bg-[color-mix(in_srgb,var(--selection)_10%,var(--card))] inset-ring inset-ring-selection;
+    }
+  }
+  & input {
+    @apply caret-need;
+  }
+}
+
+/* A row in the dock. Closed, only its icon shows. Nothing moves up or down when it opens. */
+@utility dock-row {
+  @variant dock {
+    clip-path: inset(-3px round 11px); /* leaves room for the focus ring */
+    transition: clip-path 200ms ease-out 80ms;
+  }
+  @variant rail {
+    clip-path: inset(0 calc(100% - 40px) 0 0 round var(--radius));
+    transition-delay: 0ms;
+  }
+}
+
+/* A task in the sidebar: its icon, name and time, and under them what happens now. Its colors get
+   lighter with the background. */
+@utility sidebar-task {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  @apply my-0.5 gap-x-2 gap-y-px rounded-lg py-2 pr-2.5 pl-1.5 font-label wrap-anywhere hover:bg-sidebar-accent/65;
+  &[aria-current] {
+    @apply bg-sidebar-accent font-medium text-sidebar-accent-foreground;
+  }
+  &:is([aria-current], :hover) {
+    & .text-muted-foreground {
+      color: color-mix(in srgb, var(--foreground) 36%, var(--muted-foreground));
+    }
+    & .text-need {
+      color: color-mix(in srgb, var(--need) 75%, var(--foreground));
+    }
+    & .text-status-bad {
+      color: var(--bad);
+    }
+    & .text-work {
+      color: color-mix(in srgb, var(--work) 84%, var(--foreground));
+    }
+  }
+}
+
+/* The counts in the closed dock, where the tabs and tasks are when it is open. */
+@utility rail-summary {
+  display: none;
+  @variant rail {
+    display: flex;
+    @apply mx-2.5 mt-3 w-10 shrink-0 flex-col gap-4 border-t border-sidebar-border pt-4 text-xs/4 font-label tabular-nums;
+    & > * {
+      padding-left: 4px;
+    }
+    @media (height <= 650px) {
+      @apply mt-2 gap-2 pt-2;
+    }
+    @media (height <= 490px) {
+      @apply mt-1 gap-1 pt-1;
+    }
+    :root[data-counts="vertical"] & {
+      font-size: 12px;
+      & > * {
+        @apply flex-col gap-0.5 pl-0;
+      }
+      & svg {
+        @apply size-3.5;
+      }
+    }
+  }
+}
+
+/* Text an agent wrote, as HTML from the server. */
+@layer components {
+  .md {
+    @apply max-w-reading font-serif text-read text-pretty wrap-anywhere;
+    > :first-child {
+      margin-top: 0;
+    }
+    > :last-child {
+      margin-bottom: 0;
+    }
+    p,
+    ul,
+    ol,
+    table {
+      margin-bottom: 15px;
+    }
+    li + li {
+      margin-top: 6px;
+    }
+    strong {
+      font-weight: 600;
+      line-height: 1;
+    }
+    ul,
+    ol {
+      padding-left: 23px;
+      list-style: disc;
+    }
+    ol {
+      list-style: decimal;
+    }
+    h1,
+    h2,
+    h3,
+    h4 {
+      margin: 22px 0 6px;
+      @apply font-sans text-sm font-semibold;
+    }
+    a {
+      text-decoration: underline;
+    }
+    blockquote {
+      margin: 0 0 15px;
+      padding-left: 12px;
+      border-left: 2px solid var(--border);
+    }
+    hr {
+      margin: 14px 0;
+    }
+    code {
+      color: var(--code);
+      padding: 1px 3px;
+      font-size: 0.84em;
+      line-height: 1; /* keeps lines with code as high as the others */
+      box-decoration-break: clone;
+      @apply rounded-xs bg-foreground/4 font-mono;
+    }
+    pre {
+      margin-bottom: 15px;
+      padding: 10px 12px;
+      overflow-x: auto;
+      @apply rounded-lg border bg-background text-sm;
+    }
+    pre code {
+      padding: 0;
+      background: none;
+      font-size: inherit;
+      line-height: inherit;
+    }
+    table {
+      display: block;
+      overflow-x: auto;
+      border-collapse: collapse;
+      @apply font-sans text-sm;
+    }
+    th,
+    td {
+      padding: 4px 9px;
+      text-align: left;
+      @apply border;
+    }
+  }
+}

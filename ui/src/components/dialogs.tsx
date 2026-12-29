@@ -1,0 +1,138 @@
+import { type ReactNode, useState } from 'react';
+import { AddProject } from '@/components/add-project';
+import { Settings } from '@/components/settings';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
+import { set, task, useUi } from '@/state';
+
+const close = () => set({ dialog: null });
+
+/** Stays open with what you typed if the server refuses. */
+function Form({
+  title,
+  label,
+  dismiss = 'Cancel',
+  onSend,
+  children,
+}: {
+  title: string;
+  label: string;
+  dismiss?: string;
+  onSend: (data: Record<string, FormDataEntryValue>) => Promise<unknown>;
+  children: ReactNode;
+}) {
+  return (
+    <Dialog open disablePointerDismissal onOpenChange={close}>
+      <DialogContent>
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (await onSend(Object.fromEntries(new FormData(e.currentTarget)))) close();
+          }}
+        >
+          <DialogTitle>{title}</DialogTitle>
+          {children}
+          <DialogFooter>
+            <Button variant="outline" onClick={close}>
+              {dismiss}
+            </Button>
+            <Button type="submit">{label}</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+const Field = ({ label, children }: { label: string; children: ReactNode }) => (
+  <label className="mb-3 block text-sm">
+    <span className="mb-1 block">{label}</span>
+    {children}
+  </label>
+);
+
+const Interrupts = ({ children }: { children: ReactNode }) => <p className="mb-3.5 text-bad">{children}</p>;
+
+function CloseChat({ id, working }: { id: number; working: boolean }) {
+  const [state, setState] = useState('');
+  const send = ({ reason, wake }: Record<string, FormDataEntryValue>) =>
+    task.close(id, { ...(state && { state, reason, wake }), force: working });
+  return (
+    <Form title="Close chat" label="Close chat" onSend={send}>
+      {working && <Interrupts>The agent is working. Closing interrupts it.</Interrupts>}
+      <RadioGroup value={state} onValueChange={(v) => setState(v as string)}>
+        {[
+          ['', 'Keep task as is'],
+          ['waiting', 'Waiting'],
+          ['blocked', 'Blocked'],
+        ].map(([value, label]) => (
+          <label key={label} className="flex w-fit items-center gap-2.25">
+            <RadioGroupItem value={value} aria-label={label} /> {label}
+          </label>
+        ))}
+      </RadioGroup>
+      <div className="mt-3.5" hidden={!state}>
+        <Field label="On">
+          <Input name="reason" placeholder="Vendor reply" />
+        </Field>
+        <Field label="Remind me">
+          <Input name="wake" type="date" />
+        </Field>
+      </div>
+    </Form>
+  );
+}
+
+export function Dialogs() {
+  const { dialog } = useUi();
+  switch (dialog?.kind) {
+    case 'close':
+      return <CloseChat id={dialog.task} working={dialog.working} />;
+    case 'done':
+      return (
+        <Form title="Mark done" label="Mark done" onSend={() => task.finish(dialog.task, dialog.working)}>
+          <Interrupts>The agent is working. This interrupts it.</Interrupts>
+        </Form>
+      );
+    case 'cancel':
+      return (
+        <Form
+          title="Cancel this task?"
+          label="Cancel task"
+          dismiss="Keep task"
+          onSend={() => task.cancel(dialog.task)}
+        >
+          {dialog.working && <Interrupts>The agent is working. This interrupts it.</Interrupts>}
+          <p className="mb-3.5">
+            Its folder and branch are deleted, unless they hold work that is saved nowhere else.
+            {dialog.pr && ' Its pull request stays open.'}
+          </p>
+        </Form>
+      );
+    case 'delete':
+      return (
+        <Form title="Delete this task?" label="Delete" onSend={() => task.remove(dialog.task)}>
+          <p className="mb-3.5">You cannot undo this.</p>
+        </Form>
+      );
+    case 'settings':
+      return <Settings agent={dialog.agent} at={dialog.at} />;
+    case 'project':
+      return <AddProject added={dialog.added} />;
+    case 'link':
+      return (
+        <Form title="Add link" label="Add" onSend={(data) => task.link(dialog.task, data)}>
+          <Field label="URL">
+            <Input name="url" type="url" autoFocus required placeholder="https://" />
+          </Field>
+          <Field label="Note">
+            <Input name="note" />
+          </Field>
+        </Form>
+      );
+    default:
+      return null;
+  }
+}
