@@ -60,7 +60,7 @@ footer { padding: 0 12px 12px; }
 .credits { margin: 0 auto; max-width: 1680px; padding: 26px calc(var(--pad) - 12px); justify-content: space-between; font-size: 14px; }
 .credits span { color: var(--soft); }
 .credits span a { color: var(--foreground); display: inline-flex; }
-.bungalow {
+.cabana {
   display: block;
   width: 100%;
   aspect-ratio: 2.7;
@@ -69,6 +69,7 @@ footer { padding: 0 12px 12px; }
   border-radius: 12px;
 }
 .scene {
+  --sign-center: 38.3%;
   position: absolute;
   top: 0;
   left: 50%;
@@ -77,18 +78,56 @@ footer { padding: 0 12px 12px; }
   transform: translateX(-50%);
 }
 .scene img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.window-logo {
-  --robot-cream: #fff5dd;
+.sign {
+  --robot-cream: #938878;
   position: absolute;
   width: 10.7%;
   height: auto;
-  left: 36.1%;
-  top: 57.5%;
+  left: var(--sign-center);
+  top: 47.5%;
   transform: translate(-50%, -50%);
-  opacity: .94;
-  filter: drop-shadow(0 1px 2px #311b0e66);
+  mix-blend-mode: plus-lighter;
+  /* The two narrow grooves between boards stay dark through the paint. */
+  mask-image: linear-gradient(black 17%, #0008 20%, black 23% 86%, #0009 89%, black 92%);
 }
+.wall-light {
+  position: absolute;
+  left: var(--sign-center);
+  transform: translateX(-50%);
+  top: 39%;
+  width: 15%;
+  height: 21%;
+  mix-blend-mode: color-dodge;
+  background:
+    radial-gradient(ellipse 26% 17% at 50% 11%, #ccdcaa 34%, transparent),
+    radial-gradient(ellipse 50% 73% at 50% 29%, #aabb87 10%, #879766 43%, transparent);
+  mask-image: linear-gradient(transparent 5%, #0005 11%, black 17%);
+}
+.picture-light {
+  position: absolute;
+  left: var(--sign-center);
+  top: 40%;
+  width: 4.8%;
+  height: 1.35%;
+  transform: translateX(-50%);
+  border-radius: 5% / 35%;
+  background:
+    linear-gradient(90deg, #32180488, transparent 4% 96%, #32180488),
+    linear-gradient(#392010, #ac7946 17%, #664122 40%, #2f190d 82%, #926136);
+  box-shadow: 0 .1vw .2vw #140900aa, 0 -.06vw .15vw #14090066;
+}
+.picture-light::after {
+  content: '';
+  position: absolute;
+  inset: 75% 3% 0;
+  border-radius: 50%;
+  background: #fff6bc;
+  box-shadow: 0 .05vw .2vw #ffc355, 0 .1vw .45vw #ff982a;
+}
+.picture-light::after,
 .dusk { opacity: 0; transition: opacity .95s cubic-bezier(.3,0,.18,1); }
+/* Keep the blended lettering on the same layers before and during the first fade. */
+.dusk, .picture-light::after { will-change: opacity; }
 .switch {
   display: grid;
   place-items: center;
@@ -104,6 +143,7 @@ footer { padding: 0 12px 12px; }
 .switch svg { width: 21px; height: 21px; }
 .daylight, [aria-pressed=true] .moon { display: none; }
 [aria-pressed=true] .daylight { display: block; }
+[aria-pressed=true] .picture-light::after,
 [aria-pressed=true] .dusk { opacity: 1; }
 
 .poster {
@@ -205,8 +245,8 @@ h3, .number { font-size: inherit; }
 @media (max-width: 800px) {
   .actions { gap: 6px 16px; }
   .credits { font-size: 13px; padding-block: 12px; }
-  .bungalow { aspect-ratio: 1.56; }
-  .switch { right: 10px; bottom: 10px; }
+  .switch { width: 30px; height: 30px; right: 6px; bottom: 6px; }
+  .switch svg { width: 16px; height: 16px; }
   .poster {
     background-image: var(--portrait);
     min-height: max(760px, 106vw);

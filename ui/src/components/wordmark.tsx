@@ -13,13 +13,18 @@ const Letters = () => (
   </>
 );
 
-/** The name in the Cove lettering, with the same moving pencil grain as the drawings. */
-export function Wordmark({ className }: { className?: string }) {
+/** The moving pencil grain of the drawings, for lettering. */
+export function WordmarkGrain() {
   const f = useFrame(8, 0);
+  return <defs><Grain id="wordmark-pencil" seed={[8, 13, 4, 13][Math.floor(f / 2)]} /></defs>;
+}
+
+/** The name in the Cove lettering, with the grain unless it is plain. */
+export function Wordmark({ className, plain = false }: { className?: string; plain?: boolean }) {
   return (
     <svg role="img" aria-label="Cabana" viewBox="0 0 151 32" className={className}>
-      <defs><Grain id="wordmark-pencil" seed={[8, 13, 4, 13][Math.floor(f / 2)]} /></defs>
-      <g filter="url(#wordmark-pencil)">
+      {!plain && <WordmarkGrain />}
+      <g filter={plain ? undefined : 'url(#wordmark-pencil)'}>
         {/* Scaled inside the filter, so the grain is as coarse on screen as in the drawings. */}
         <g transform="translate(.9 1.3) scale(.44)" className="fill-robot-cream" fillRule="evenodd">
           <Letters />

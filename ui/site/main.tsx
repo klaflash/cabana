@@ -5,7 +5,7 @@ import { Sketch } from '@/components/sketch';
 import { Robot } from '@/components/robot';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog';
-import { FullLogo, Wordmark } from '@/components/wordmark';
+import { FullLogo, Wordmark, WordmarkGrain } from '@/components/wordmark';
 import prompt from './prompt.md?raw';
 import day from './art/day.jpg';
 import dusk from './art/dusk.jpg';
@@ -140,14 +140,16 @@ function Footer() {
         <span>Created by <a href="https://github.com/klaflash">Kyle Laflash</a></span>
         <a href="https://cabana.work">cabana.work<Icon name="open" /></a>
       </div>
-      <button className="bungalow" aria-pressed={night} aria-label="Night view of the Cabana studio"
+      <button className="cabana" aria-pressed={night} aria-label="Night view of the Cabana studio"
         onPointerEnter={e => { if (e.pointerType === 'mouse') setNight(false); }}
         onPointerLeave={e => { if (e.pointerType === 'mouse') setNight(true); }}
         onClick={() => setNight(value => !value)}>
         <span className="scene">
           <img alt="" src={day} />
           <img alt="" className="dusk" src={dusk} />
-          <Wordmark className="window-logo" />
+          <span className="wall-light dusk" />
+          <span className="picture-light" />
+          <Wordmark className="sign" plain />
         </span>
         <span className="switch" aria-hidden="true">
           <svg viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.6" fill="none" strokeLinecap="round">
@@ -166,8 +168,8 @@ function Heading() {
       <em>Let</em>
       <Robot className="mascot" />
       <span className="lettering">
-        {/* Share the window wordmark’s animated filter at half scale for visible grain. */}
         <svg viewBox="0 0 174 99" aria-hidden="true">
+          <WordmarkGrain />
           <g filter="url(#wordmark-pencil)"><FullLogo /></g>
         </svg>
       </span>
