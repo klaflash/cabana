@@ -251,10 +251,25 @@ h3, .number { font-size: inherit; }
   .switch svg { width: 16px; height: 16px; }
   .poster {
     background-image: var(--portrait);
-    min-height: max(760px, 106vw);
+    /* Fills the screen, also behind Safari's bottom bar. Not in a much taller window, where the artwork would stretch. */
+    min-height: max(760px, 106vw, min(100lvh, 222vw));
     padding: 52px 6% 0;
-    /* Fade the sand into the page. */
-    mask-image: linear-gradient(to top, transparent, #0003 28px, #000b 80px, black 130px);
+    mask-image: linear-gradient(to top, transparent, black 24px);
+  }
+  /* The colors at the foot of the artwork go on below it and fade into the page. */
+  main { isolation: isolate; }
+  .guide { position: relative; }
+  .guide::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    top: -24px;
+    left: 50%;
+    width: 100vw;
+    height: 134px;
+    transform: translateX(-50%);
+    background: linear-gradient(90deg, #2a2a2b 50%, #3f3834 72%, #3d3834);
+    mask-image: linear-gradient(black 24px, #000a 55px, #0003 95px, transparent);
   }
   .poster .hint { max-width: min(94%, 38ch); margin-inline: auto; }
   .poster h1 + p { max-width: min(100%, 38ch); }
