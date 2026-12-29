@@ -13,10 +13,10 @@ const Letters = () => (
   </>
 );
 
-/** The moving pencil grain of the drawings, for lettering. */
-export function WordmarkGrain() {
-  const f = useFrame(8, 0);
-  return <defs><Grain id="wordmark-pencil" seed={[8, 13, 4, 13][Math.floor(f / 2)]} /></defs>;
+/** The moving pencil grain of the drawings, for lettering. It changes every `hold` tenths of a second. */
+export function WordmarkGrain({ hold = 2 }: { hold?: number }) {
+  const f = useFrame(4 * hold, 0);
+  return <defs><Grain id="wordmark-pencil" seed={[8, 13, 4, 13][Math.floor(f / hold)]} /></defs>;
 }
 
 /** The name in the Cove lettering, with the grain unless it is plain. */
@@ -34,19 +34,26 @@ export function Wordmark({ className, plain = false }: { className?: string; pla
   );
 }
 
-/** A sun over the waves, the name, and "Work" as a signature. */
-export const FullLogo = ({ className }: { className?: string }) => (
-  <svg role="img" aria-label="Cabana Work" viewBox="0 0 348 198" className={className}>
-    <g className="fill-none stroke-robot-cream" strokeLinecap="round" strokeLinejoin="round">
-      <path strokeWidth="3.4" d="M117 54C138 43 162 62 184 56Q215 48 231 53M154 45C158 23 188 23 194 45M174 20V3M156 25L146 11M191 25L202 11M144 33L130 26M204 33L219 26" />
+const lines = 'fill-none stroke-robot-cream';
+
+/** A sun over the waves, the name, and "Work" as a signature. The signature is always plain. */
+export const FullLogo = ({ filter }: { filter?: string }) => (
+  <>
+    {/* Scaled inside the filter, so the grain is as coarse on screen as in the drawings. */}
+    <g filter={filter}>
+      <g transform="scale(.5)">
+        <path className={lines} strokeLinecap="round" strokeLinejoin="round" strokeWidth="3.4" d="M117 54C138 43 162 62 184 56Q215 48 231 53M154 45C158 23 188 23 194 45M174 20V3M156 25L146 11M191 25L202 11M144 33L130 26M204 33L219 26" />
+        <g transform="translate(4 67)" className="fill-robot-cream" fillRule="evenodd">
+          <Letters />
+        </g>
+      </g>
+    </g>
+    <g transform="scale(.5)" className={lines} strokeLinecap="round" strokeLinejoin="round">
       <g transform="translate(204 143) rotate(-4) scale(.98 .92)" strokeWidth="5">
         <path d="M2 18C5 10 18-4 17 7C16 16 6 47 14 48C20 49 30 28 35 15C31 31 28 49 34 48C43 47 59 13 54 6C51 2 46 12 50 19Q55 28 64 26" />
         <path d="M71 26C62 18 49 47 61 47C71 47 78 25 71 25C65 25 70 42 88 27M78 47Q84 36 87 24Q86 31 99 24Q101 36 111 26" />
         <path d="M102 47C110 31 130 7 124 3C118-1 111 22 104 42Q125 17 128 26Q130 31 112 36C122 36 114 56 138 42" />
       </g>
     </g>
-    <g transform="translate(4 67)" className="fill-robot-cream" fillRule="evenodd">
-      <Letters />
-    </g>
-  </svg>
+  </>
 );

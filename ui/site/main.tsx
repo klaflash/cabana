@@ -169,8 +169,8 @@ function Heading() {
       <Robot className="mascot" />
       <span className="lettering">
         <svg viewBox="0 0 174 99" aria-hidden="true">
-          <WordmarkGrain />
-          <g filter="url(#wordmark-pencil)"><FullLogo /></g>
+          <WordmarkGrain hold={6} />
+          <FullLogo filter="url(#wordmark-pencil)" />
         </svg>
       </span>
     </h1>
