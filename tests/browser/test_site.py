@@ -40,29 +40,39 @@ def site(tmp_path, tmp_path_factory):
     server.server_close()
 
 
-def test_the_heading_is_the_full_logo(site, page):
+def test_the_heading_is_the_slogan(site, page):
     page.goto(site)
-    heading = page.get_by_role("heading", name="Cabana Work", level=1)
-    expect(heading.get_by_role("img", name="Cabana Work")).to_be_visible()
+    expect(page.get_by_role("heading", name="Let Cabana work.", level=1)).to_be_visible()
 
 
-def test_install_shows_a_prompt_to_copy(site, page):
+def test_the_prompt_can_be_copied_from_the_page(site, page):
     page.context.grant_permissions(["clipboard-read", "clipboard-write"])
     page.goto(site)
-    page.get_by_role("button", name="Install").click()
-    expect(page.get_by_label("Prompt", exact=True)).to_have_text(PROMPT)
-    page.get_by_role("button", name="Copy prompt").click()
-    expect(page.get_by_role("button", name="Copied")).to_be_visible()
+    page.get_by_role("button", name="Copy install prompt").first.click()
+    expect(page.get_by_role("button", name="Prompt copied")).to_be_visible()
+    assert page.evaluate("navigator.clipboard.readText()") == PROMPT
+
+
+def test_the_prompt_can_be_read_and_copied_in_a_window(site, page):
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    page.goto(site)
+    page.get_by_role("button", name="View prompt").click()
+    window = page.get_by_role("dialog", name="Install prompt")
+    expect(window.get_by_label("Prompt instructions")).to_contain_text(
+        "Install Cabana on this Mac."
+    )
+    window.get_by_role("button", name="Copy install prompt").click()
+    expect(window.get_by_role("button", name="Prompt copied")).to_be_visible()
     assert page.evaluate("navigator.clipboard.readText()") == PROMPT
 
 
 def test_a_blocked_copy_selects_the_prompt(site, page):
     page.add_init_script("navigator.clipboard.writeText = () => Promise.reject(new Error('no'))")
     page.goto(site)
-    page.get_by_role("button", name="Install").click()
-    page.get_by_role("button", name="Copy prompt").click()
-    expect(page.get_by_role("button", name="Press ⌘C to copy")).to_be_visible()
-    assert page.evaluate("getSelection().toString()").strip() == PROMPT
+    page.get_by_role("button", name="Copy install prompt").first.click()
+    source = page.get_by_role("textbox", name="Install prompt source")
+    expect(source).to_be_focused()
+    assert source.evaluate("e => e.value.slice(e.selectionStart, e.selectionEnd)") == PROMPT
 
 
 def test_the_prompt_names_files_that_exist():
