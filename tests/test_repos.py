@@ -1,5 +1,7 @@
 """One task that changes two repositories, with real repositories and remotes and a fake server."""
 
+import subprocess
+import tomllib
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -8,7 +10,7 @@ import pytest
 from conftest import sh
 from test_push import out, request
 
-from cabana import config, forge
+from cabana import cli, config, forge, local
 from cabana.config import CabanaError, Project
 from cabana.forge import JobLog, PrStatus
 from cabana.supervisor import watch_prs
@@ -44,7 +46,15 @@ class Host:
         checks = self.server.after if pr["state"] == "merged" else self.server.checks
         failed = [("test", f"{url}/checks")] if checks == "failed" else []
         at = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
-        return PrStatus(pr["state"], "c", checks, at, failed, conflict=False, complete=True)
+        conflict = pr["state"] == "open" and self.conflicts(pr["key"][1])
+        return PrStatus(pr["state"], "c", checks, at, failed, conflict=conflict, complete=True)
+
+    def conflicts(self, branch):
+        try:
+            local.merge_tree(self.server.tmp / f"{self.project.name}.git", "main", branch)
+        except local.Conflict:
+            return True
+        return False
 
     def merge(self, url, commit):
         name, branch = self.server.prs[url]["key"]
@@ -351,3 +361,91 @@ def test_a_pull_request_you_merged_on_the_website_counts(ops, task, tree, server
     server.prs[url]["state"] = "merged"
     q = ops.request_push(task, request(repo="app", last=True))
     assert ops.store.item(q)["state"] == "open"
+
+
+def test_a_conflict_in_the_other_repository(ops, task, tree, other, server, sup):
+    ops.open_repo(task, "api")
+    path = folder(ops, task)
+    commit(path, "field", "mine\n")
+    url = ops.approve(ops.request_push(task, request(repo="api", last=False)))
+    commit(other, "field", "theirs\n")  # someone else is faster
+    sh("git", "push", "origin", "main", cwd=other)
+    follow(ops)
+    [card] = ops.store.open_items()
+    assert card["title"] == "The pull request conflicts with main"
+    assert ops.store.pending(task) == [] and server.prs[url]["state"] == "open"
+    ops.resume(task)
+    said = ops.runner.sent[-1][1]
+    assert f"in api, in {path}, conflicts with main" in said
+    assert "`git merge origin/main` there" in said
+
+    sh("git", "fetch", "origin", cwd=path)
+    with pytest.raises(subprocess.CalledProcessError):
+        sh("git", "merge", "origin/main", cwd=path)
+    commit(path, "field", "both\n")
+    assert ops.approve(ops.request_push(task, request(repo="api", last=False))) == url
+    follow(ops)
+    assert server.prs[url]["state"] == "merged"
+    assert "api is merged" in ops.store.pending(task)[0]["body"]
+    assert (path / "field").read_text() == "both\n"
+
+
+CONFIG = """
+[projects.app]  # mine
+path = "/app"
+runner_project = "app"
+
+[projects.api]
+path = "/api"
+runner_project = "api"
+"""
+
+
+@pytest.fixture
+def saved(ops, task, tree, server):
+    """The task has both repositories, and the config is a real file."""
+    ops.open_repo(task, "api")
+    path = ops.cfg.home / "config.toml"
+    path.write_text((config.REPO / "config.example.toml").read_text() + CONFIG)
+    return path
+
+
+def test_the_lead_saves_how_one_finds_the_other(ops, task, saved, monkeypatch, capsys):
+    assert f"cabana finds T{task} PROJECT OTHER HOW" in ops.open_repo(task, "api")
+    before = saved.read_text()
+    monkeypatch.setattr(cli, "AoRunner", lambda cfg: ops.runner)
+    cli.run(cli.parser().parse_args(["finds", f"T{task}", "app", "api", "API_DIR"]))
+    assert "recorded as D1" in capsys.readouterr().out
+    line = '\nfinds = {api = "API_DIR"}\n'
+    assert saved.read_text().replace(line, "\n") == before
+    assert config.load(ops.cfg.home).projects["app"].finds == {"api": "API_DIR"}
+    assert "`API_DIR`" in ops.store.points(task, "decided")[0]["text"]
+    with pytest.raises(CabanaError, match="Only the user changes that"):
+        ops.save_finds(task, "app", "api", "OTHER")
+
+
+@pytest.mark.parametrize(
+    ("args", "why"),
+    [
+        (("app", "app", "X"), "two of this task"),
+        (("app", "nope", "X"), "two of this task"),
+        (("app", "api", "PATH"), "already set"),
+        (("app", "api", " "), "one line"),
+        (("app", "api", "a\nb"), "one line"),
+        (("app", "api", "word " * 13), "at most 12"),
+    ],
+)
+def test_what_cannot_be_saved(ops, task, saved, args, why):
+    before = saved.read_text()
+    with pytest.raises(CabanaError, match=why):
+        ops.save_finds(task, *args)
+    assert saved.read_text() == before
+
+
+@pytest.mark.parametrize("table", ['finds = {web = "WEB"}', '\n[projects.app.finds]\nweb = "WEB"'])
+@pytest.mark.parametrize("ends", ["\n", "\r\n"])
+def test_saving_keeps_the_other_ones(table, ends):
+    text = CONFIG.replace('runner_project = "app"\n', f'runner_project = "app"\n{table}\n')
+    new = config.edited_finds(text.replace("\n", ends), "app", "api", 'the "x" file')
+    assert tomllib.loads(new)["projects"]["app"]["finds"] == {"web": "WEB", "api": 'the "x" file'}
+    assert "# mine" in new and new.count("\n") == new.count(ends)

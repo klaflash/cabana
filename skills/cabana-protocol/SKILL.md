@@ -169,8 +169,9 @@ before your first push request. Running it again only prints. Commit in each fol
 the same list, but `--worktree` works only for the task's own repository.
 
 - Before you ask for any push, test the changes together on this computer: point one repository at your folder of the
-  other, as `cabana repo` says, and run its tests. If it does not say how, find out and tell the user what to add
-  under `finds` in `config.toml`.
+  other, as `cabana repo` says, and run its tests. If it does not say how, find out from
+  the code, and save it once it works: `cabana finds T12 web api API_DIR` says that `web` takes the folder of `api` from
+  the environment variable `API_DIR`. Without such a variable, give a few words instead, such as "the path in x.json".
 - Pushes run one after another. Choose the order so that nothing breaks in between: the first change must work with both
   the old and the new version of the second.
 - Each push request also takes `"repo": "api"` and `"last"`. Send `"last": false` while more is to follow, also in the

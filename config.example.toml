@@ -39,6 +39,6 @@ quick  = "grok-4.7@low"
 # harness = "claude-code"
 # models = {lead = "claude-opus-5-6@low", cheap = "claude-sonnet-5-6@high", strong = "claude-opus-5-6@medium", review = "claude-opus-5-6@medium"}
 #
-# For tasks that change several projects, say how this one finds another: an environment variable, or a hint.
+# How this project finds another, for tasks that change both: an environment variable, or a hint. Agents add it.
 #
 # finds = {api = "API_DIR"}

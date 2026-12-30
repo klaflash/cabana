@@ -65,7 +65,7 @@ Sub-agent roles are files in `~/.cabana/agents/`, with the keys `description`, `
 
 One task can change several of your projects. The agent opens the others itself, each with its own folder and branch, and asks you to approve each push. The card names the repository. The pushes run one after another: once one is merged and its pipeline has passed, or if a check failed, the agent goes on by itself until the whole change is done. This does not work for tasks in the cloud.
 
-The agent tests the changes together on this computer first. For that, say in `~/.cabana/config.toml` how a project finds the other one:
+The agent tests the changes together on this computer first. The first time, it finds out how one project finds the other and saves that in `~/.cabana/config.toml`. Your next card says so. You can also write or change it yourself:
 
 ```toml
 [projects.web]

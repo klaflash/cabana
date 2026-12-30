@@ -362,6 +362,21 @@ def save_models(
         _write(home / "config.toml", text)
 
 
+def save_finds(home: Path, project: str, other: str, how: str) -> None:
+    """Note how one project finds another on this computer. Never replaces what is there."""
+    with locked(home):
+        text = read(home)
+        projects = parse(home, text).projects
+        if other in projects[project].finds:
+            raise CabanaError(
+                f"config.toml already says how {project} finds {other}: "
+                f"{projects[project].finds[other]}. Only the user changes that."
+            )
+        text = edited_finds(text, project, other, how)
+        parse(home, text)
+        _write(home / "config.toml", text)
+
+
 def save_all(
     home: Path,
     harness: str,
@@ -599,6 +614,23 @@ def edited_sound(text: str, sound: str) -> str:
     lines = text.split("\n")
     end = lines.pop() if lines[-1] == "" else None
     _put(lines, ("notifications",), "sound", sound)
+    return _joined(lines, end, want)
+
+
+def edited_finds(text: str, project: str, other: str, how: str) -> str:
+    """The same for how one project finds another."""
+    if "\r\n" in text and text.count("\r\n") == text.count("\n"):
+        return edited_finds(text.replace("\r\n", "\n"), project, other, how).replace("\n", "\r\n")
+    want = copy.deepcopy(tomllib.loads(text))
+    finds = want["projects"][project].setdefault("finds", {})
+    finds[other] = how
+    lines = text.split("\n")
+    end = lines.pop() if lines[-1] == "" else None
+    table = ("projects", project)
+    if (*table, "finds") in _scan(lines):
+        _put(lines, (*table, "finds"), other, how)
+    else:
+        _put(lines, table, "finds", finds)
     return _joined(lines, end, want)
 
 

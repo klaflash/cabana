@@ -442,7 +442,24 @@ class Ops:
             except BaseException:
                 repos.undo(project, branch, folder)
                 raise
-        return prompts.opened(name, self._repo_lines(self.store.task(task_id)))
+        return prompts.opened(task_id, name, self._repo_lines(self.store.task(task_id)))
+
+    def save_finds(self, task_id: int, name: str, other: str, how: str) -> str:
+        """The lead found out how one of the task's projects finds another. Every later task that
+        changes both uses it, so your next card shows it. Returns the code of that decision."""
+        t, how = self._agent_task(task_id), how.strip()
+        names = [t["project"], *(r["project"] for r in self.store.repos(task_id))]
+        if name == other or not {name, other} <= set(names):
+            raise CabanaError(f"Name two of this task's repositories: {', '.join(names)}.")
+        if not 0 < (n := len(how.split())) <= UNDO_WORDS or not how.isprintable():
+            raise CabanaError(f"Send one line of at most {UNDO_WORDS} words, not {n}.")
+        if repos.is_variable(how) and how in os.environ:
+            raise CabanaError(f"{how} is already set for other things. Use the variable of {name}.")
+        config.save_finds(self.cfg.home, name, other, how)
+        way = f"`{how}`" if repos.is_variable(how) else how
+        with self.store.tx():
+            text = f"Saved for later tasks: {name} finds {other} by {way}"
+            return self.store.add_point(task_id, "decided", text)
 
     def _repo_lines(self, t) -> list[str]:
         """What an agent must know about each repository of the task. Empty if there is only one."""

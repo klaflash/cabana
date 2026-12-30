@@ -140,6 +140,10 @@ def parser() -> argparse.ArgumentParser:
     cmd("request-push", "agent: ask to push or merge the committed work, JSON on stdin", "task")
     cmd("request-project", "agent: ask to add another repository, JSON on stdin", "task")
     cmd("repo", "agent: open another project's repository for this task", "task", "project")
+    c = cmd("finds", "agent: save how a project finds another one on this computer", "task")
+    c.add_argument("project")
+    c.add_argument("other")
+    c.add_argument("how", help="an environment variable, or a few words")
     cmd("worktree-setup", "ao: stop agents in this worktree from pushing")
     cmd("done-step", "agent: finished with nothing to push or merge, summary on stdin", "task")
     return p
@@ -516,6 +520,7 @@ def run(a) -> None:
             | "request-push"
             | "request-project"
             | "repo"
+            | "finds"
             | "done-step"
             | "decided"
             | "reply"
@@ -550,6 +555,9 @@ def agent(store: Store, ops: Ops, a) -> None:
         print(f"Asked Q{item_id}. The user answers in cabana. End your turn now.")
     elif a.cmd == "repo":
         print(ops.open_repo(task_id, a.project))
+    elif a.cmd == "finds":
+        code = ops.save_finds(task_id, a.project, a.other, a.how)
+        print(f"Saved, and recorded as {code}. Carry on with the task.")
     elif a.cmd == "done-step":
         print(f"Reported as Q{ops.done_step(task_id, sys.stdin.read())}. End your turn now.")
     elif a.cmd == "subagent":

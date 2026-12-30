@@ -158,9 +158,15 @@ FINDS_UNKNOWN = (
 )
 
 
-def opened(name: str, lines: list[str]) -> str:
+def opened(task_id: int, name: str, lines: list[str]) -> str:
+    save = (
+        f"\n  Once you know, save it for later tasks: `cabana finds T{task_id} PROJECT OTHER HOW`. "
+        "PROJECT is the one that uses OTHER. HOW is the environment variable for OTHER's folder, or a "
+        "few words if there is none."
+    )
+    listed = "\n".join(lines) + (save if FINDS_UNKNOWN in lines else "")
     return (
-        f"{name} is open. The repositories of this task:\n\n" + "\n".join(lines) + "\n\n"
+        f"{name} is open. The repositories of this task:\n\n{listed}\n\n"
         "Before you ask for any push, test the changes together on this computer. Each push request "
         'names its "repo", and "last" says whether the whole change is done once it is merged.'
     )
@@ -221,7 +227,8 @@ def fix_conflict(task_id: int, base: str, place: str = "") -> str:
     where = f" in {place}," if place else ""
     return (
         f"Your pull request on T{task_id}{where} conflicts with {base}, so it is not merged.\n\n"
-        f"Run `git fetch origin` and `git merge origin/{base}` on this branch. Resolve the conflict so "
+        f"Run `git fetch origin` and `git merge origin/{base}` {'there' if place else 'on this branch'}. "
+        "Resolve the conflict so "
         f"that both changes still work, commit and request a new push. {RULES}"
     )
 
