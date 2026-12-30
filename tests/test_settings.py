@@ -208,7 +208,7 @@ def test_the_last_project_on_an_agent_leaves_its_models(home):
 
 def test_the_sound_of_notifications(web, live, home):
     path, want = home / "config.toml", raw(home)
-    assert web.get("/api/settings").json()["sound"] == "clink"
+    assert web.get("/api/settings").json()["sound"] == "ice-clink"
     for sound in ("ice", "mac"):
         out = web.post("/api/settings/sound", json={"sound": sound})
         assert out.json()["settings"]["sound"] == live.cfg.sound == sound

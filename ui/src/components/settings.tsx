@@ -109,6 +109,7 @@ function Sound({ hidden }: { hidden: boolean }) {
           <Choice label="Notifications" of={saved.sounds.map((s) => [s.id, s.label] as const)} value={saved.sound} pick={(v) => void pick(v)} />
         </Row>
       )}
+      <p className="text-sm/5 text-muted-foreground">Turn notifications off in System Settings &gt; Notifications.</p>
     </Section>
   );
 }

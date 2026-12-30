@@ -43,7 +43,7 @@ SOUNDS = {
     "marimba": "Marimba",
     "mac": "Mac",
 }
-SOUND = "clink"  # until you pick another
+SOUND = "ice-clink"  # until you pick another
 # What an agent runs on until you set its models. Cursor's are the ones in config.example.toml.
 STANDARD = {
     "claude-code": {

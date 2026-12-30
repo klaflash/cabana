@@ -683,7 +683,7 @@ def test_each_item_notifies_once_even_when_ao_is_down(ops, task):
     for _ in range(2):
         with pytest.raises(CabanaError):
             sup.tick()
-    assert seen == [(q, "Login", 4317, "clink")]
+    assert seen == [(q, "Login", 4317, "ice-clink")]
     ops.answer(q, "a")
     Supervisor(ops, lambda *a: seen.append(a))._notify()  # a restart
     assert len(seen) == 1
