@@ -12,6 +12,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Combobox, ComboboxContent, ComboboxItem, ComboboxTrigger } from '@/components/ui/combobox';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import {
   ItemNote,
@@ -85,6 +86,7 @@ const ASKS: Values = [['false', 'Ask me'], ['true', 'Automerge']];
 /** Whether routine pushes merge without asking, in all projects and in each one. */
 function Pushes() {
   const [saved, setSaved] = useState<Saved['automerge']>();
+  const [query, setQuery] = useState('');
   const [error, setError] = useState('');
   useEffect(() => {
     get<Saved>('/api/settings').then((s) => setSaved(s.automerge), (e: Error) => setError(e.message));
@@ -95,6 +97,7 @@ function Pushes() {
     if (out?.settings) setSaved(out.settings.automerge);
   };
   const names = Object.keys(saved.projects);
+  const found = names.filter((name) => matches(query, name));
   return (
     <>
       <Row label="Routine pushes" hint="In all projects">
@@ -107,7 +110,18 @@ function Pushes() {
       </p>
       {names.length > 0 && (
         <div className="grid gap-3.5 border-t pt-4">
-          {names.map((name) => (
+          {names.length > 1 && (
+            <Input
+              type="search"
+              aria-label="Search projects"
+              placeholder="Search projects"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              className="text-sm"
+            />
+          )}
+          {!found.length && <p role="status" className="text-sm text-muted-foreground">No matching projects</p>}
+          {found.map((name) => (
             <Row key={name} label={name}>
               <Segments
                 label={`Routine pushes in ${name}`}

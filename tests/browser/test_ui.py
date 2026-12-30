@@ -5165,6 +5165,15 @@ def test_automerge_in_the_settings(w, ui):
     expect(button(own, "Ask me")).to_have_attribute("aria-pressed", "true")
     now = w.ops.cfg.now
     assert (now.automerge, now.automerge_for("app")) == (True, False)
+    search = dialog.get_by_label("Search projects")
+    other = dialog.get_by_role("group", name="Routine pushes in website", exact=True)
+    search.fill("WEB")
+    expect(other).to_be_visible()
+    expect(own).to_have_count(0)
+    search.fill("nothing")
+    expect(dialog.get_by_text("No matching projects")).to_be_visible()
+    search.fill("")
+    expect(own).to_be_visible()
 
 
 def test_a_push_approved_by_itself_says_so(w, ui):
