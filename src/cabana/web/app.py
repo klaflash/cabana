@@ -152,6 +152,7 @@ def view_item(ops: Ops, i) -> dict:
         "reply": is_reply(i),
         "ready": payload.get("ready"),
         "manual": payload.get("manual"),
+        "approval": payload.get("approval"),
         "pipeline": None if "conflict" in payload else payload.get("url"),
         "conflict": payload.get("url") if "conflict" in payload else None,
         "created_at": i["created_at"],
@@ -242,6 +243,8 @@ def pr_status(t) -> tuple[str, str]:
         return "working", "Waiting for checks"
     if "manual" in pr:
         return "waiting", "Pipeline needs a click"
+    if "approval" in pr:
+        return "waiting", "Needs approval"
     if pr.get("state") == "merged":
         return "working", "Pipeline running"
     if pr.get("state") == "closed":

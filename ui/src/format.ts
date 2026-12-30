@@ -39,6 +39,7 @@ export function kindOf(i: Item): [Tone, string] {
   if (i.failed) return ['bad', i.failed];
   if (i.ready) return ['need', 'Ready to merge'];
   if (i.manual) return ['need', 'Pipeline needs a click'];
+  if (i.approval) return ['need', 'Needs approval'];
   if (i.push?.local) return ['need', 'Approve merge'];
   return i.reply ? ['need', 'Reply'] : KIND[i.kind];
 }

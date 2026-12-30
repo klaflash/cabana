@@ -59,6 +59,7 @@ export interface Item {
   reply: boolean;
   ready: string | null;
   manual: string | null; // the pipeline that waits for a click on GitLab
+  approval: string | null; // the pull request that waits for someone else's approval
   pipeline: string | null;
   conflict: string | null; // the pull request that conflicts with the base branch
   created_at: string;

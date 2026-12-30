@@ -872,6 +872,67 @@ def test_failed_merge_reaches_the_queue_and_is_not_repeated(ops, auto, host):
     assert "conflicts" in item["brief"] and len(tries) == 1
 
 
+@pytest.fixture
+def unapproved(host):
+    """GitLab wants this many approvals from others."""
+    left, merge = [2], host.merge
+
+    def tried(url, commit):
+        if left[0]:
+            raise forge.NeedsApproval(f"It needs {left[0]} more.")
+        merge(url, commit)
+
+    host.merge = tried
+    return left
+
+
+def test_a_merge_waits_for_someone_else_and_asks_once(ops, auto, host, sup, unapproved):
+    for _ in range(3):
+        watch_prs(ops, {})
+    [item] = ops.store.open_items()
+    assert "It needs 2 more." in item["brief"] and "ready" not in item["payload"]
+    assert line(ops, sup) == ("need", "Needs approval")
+    ops.dismiss(item["id"])
+    watch_prs(ops, {})
+    assert ops.store.open_items() == [] and line(ops, sup) == ("waiting", "Needs approval")
+    unapproved[0] = 1
+    watch_prs(ops, {})
+    [item] = ops.store.open_items()
+    assert "It needs 1 more." in item["brief"]
+    unapproved[0] = 0
+    watch_prs(ops, {})
+    assert host.merged == [(PR, "c1")] and ops.store.open_items() == []
+
+
+def test_merge_by_hand_also_waits_for_someone_else(ops, approved, host, sup, unapproved):
+    watch_prs(ops, {})
+    with pytest.raises(CabanaError, match="Not merged yet. It needs 2 more"):
+        ops.merge(approved)
+    watch_prs(ops, {})
+    [item] = ops.store.open_items()
+    assert "approval" in item["payload"] and "ready" not in item["payload"]
+    unapproved[0] = 0
+    watch_prs(ops, {})
+    assert host.merged == [(PR, "c1")] and ops.store.open_items() == []
+
+
+def test_a_message_while_it_needs_approval_holds_the_merge(ops, auto, host, sup, unapproved):
+    watch_prs(ops, {})
+    ops.note(auto, "Wait, why?")
+    unapproved[0] = 0
+    watch_prs(ops, {})
+    [item] = ops.store.open_items()
+    assert host.merged == [] and "ready" in item["payload"]
+
+
+def test_a_check_that_fails_while_it_needs_approval_shows(ops, auto, host, sup, unapproved):
+    watch_prs(ops, {})
+    host.pr = PrStatus("open", "c1", "failed", None, FAILED)
+    watch_prs(ops, {})
+    [item] = ops.store.open_items()
+    assert "failed" in item["payload"] and line(ops, sup)[1] == "PR checks failed"
+
+
 def test_an_automatic_merge_that_is_too_early_is_tried_again(ops, auto, host, sup):
     merge = host.merge
 

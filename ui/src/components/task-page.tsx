@@ -26,6 +26,7 @@ const PR_LINES = [
   'PR conflicts',
   'PR closed',
   'Ready to merge',
+  'Needs approval',
   'Pipeline running',
   'Waiting for checks',
 ];

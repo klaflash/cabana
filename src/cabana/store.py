@@ -567,7 +567,10 @@ class Store:
         """Drop what was said about a pull request, because its state changed."""
         for i in self.open_items(task_id):
             payload = json.loads(i["payload"] or "{}")
-            if i["kind"] == "reminder" and {"ready", "failed", "manual"} & payload.keys():
+            if (
+                i["kind"] == "reminder"
+                and {"ready", "failed", "manual", "approval"} & payload.keys()
+            ):
                 self.set("item", i["id"], state="withdrawn")
 
     def withdraw(self, task_id: int, *kinds: str) -> None:

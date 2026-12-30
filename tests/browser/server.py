@@ -382,6 +382,12 @@ class World:
         title, brief = "The pipeline after the merge waits for you", "Start `deploy` on GitLab."
         return self.store.add_item(task, "reminder", title, brief, payload=json.dumps(payload))
 
+    def approval(self, task: int) -> int:
+        payload = {"label": "Needs approval", "approval": PR}
+        self.store.end_turn(task)
+        title, brief = "The pull request needs someone else's approval", "It needs 1 more approval."
+        return self.store.add_item(task, "reminder", title, brief, payload=json.dumps(payload))
+
     def working(self, task: int) -> None:
         self.runner.sessions[self.store.session(task)["runner_id"]] = SessionStatus.WORKING
         self.sup.tick()

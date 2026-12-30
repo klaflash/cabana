@@ -86,13 +86,13 @@ function Acts({ item: i, page }: { item: Item; page: boolean }) {
         {main(busy ? 'Working' : 'Merge', () => act.merge(i))}
       </>
     );
-  } else if (i.manual) {
+  } else if (i.manual || i.approval) {
     buttons = (
       <>
         {dismiss()}
         {chat}
-        <External data-main className={cn(buttonVariants(), 'ml-auto max-sm:w-full max-sm:max-w-none max-sm:text-center')} href={i.manual}>
-          Open pipeline
+        <External data-main className={cn(buttonVariants(), 'ml-auto max-sm:w-full max-sm:max-w-none max-sm:text-center')} href={(i.manual ?? i.approval)!}>
+          {i.manual ? 'Open pipeline' : 'Open PR'}
         </External>
       </>
     );

@@ -923,6 +923,18 @@ def test_a_pipeline_that_needs_a_click(w, ui):
     expect(main.get_by_text("Nothing needs you!")).to_be_visible()
 
 
+def test_a_pull_request_that_needs_someone_else(w, ui):
+    w.approval(w.task())
+    page = ui()
+    main = page.get_by_role("main")
+    expect(main.get_by_text("Needs approval", exact=True)).to_be_visible()
+    expect(main.get_by_role("link", name="Open PR")).to_have_attribute("href", PR)
+    for name in ("Merge", "Resume"):
+        expect(button(page, name)).to_have_count(0)
+    button(page, "Dismiss").click()
+    expect(main.get_by_text("Nothing needs you!")).to_be_visible()
+
+
 # live updates
 
 

@@ -755,6 +755,12 @@ class Ops:
             try:
                 host.merge(t["pr_url"], json.loads(approved["payload"])["commit"])
                 self.store.withdraw_ready(task_id)
+            except forge.NeedsApproval as e:
+                with self.store.tx():  # you asked for the merge, so it needs no second click
+                    p = json.loads(approved["payload"]) | {"auto": True}
+                    self.store.set("item", approved["id"], payload=json.dumps(p))
+                    self._wait_for_approval(task_id, str(e))
+                raise CabanaError(f"Not merged yet. {e} cabana merges it after that.") from e
             except CabanaError:
                 if not self._conflicts(host, t["pr_url"]):
                     raise
@@ -809,6 +815,14 @@ class Ops:
                 known = {"state": "open", "conflict": True, "asked": not self.store.busy(task_id)}
             elif pr.manual and pr.state != "closed":
                 known["manual"] = pr.manual_jobs
+            elif (
+                pr.state == "open"
+                and approval.get("auto")
+                and checks in ("passed", "none")
+                and (said := json.loads(current["pr"] or "{}").get("approval"))
+            ):
+                # Only a merge finds out about approvals, so until the next try the last one counts.
+                known["approval"] = said
             info = json.dumps(known)
             if info != current["pr"]:
                 self.store.set("task", task_id, pr=info)
@@ -882,6 +896,24 @@ class Ops:
             payload=payload,
         )
 
+    def _wait_for_approval(self, task_id: int, said: str) -> None:
+        """Ask once for someone else's approval. `watch_pr` keeps trying the merge."""
+        t = self.store.task(task_id)
+        pr = json.loads(t["pr"] or "{}")
+        if pr.get("approval") == said:
+            return
+        known = {"state": "open", "checks": pr.get("checks", "passed"), "approval": said}
+        self.store.set("task", task_id, pr=json.dumps(known))
+        self.store.withdraw_ready(task_id)
+        payload = json.dumps({"label": "Needs approval", "approval": t["pr_url"]})
+        self.store.add_item(
+            task_id,
+            "reminder",
+            "The pull request needs someone else's approval",
+            f"{said} `cabana` merges it after that.",
+            payload=payload,
+        )
+
     def _report_conflict(self, task_id: int, base: str) -> None:
         url = self.store.task(task_id)["pr_url"]
         payload = {"label": "PR conflicts", "failed": [], "url": url, "conflict": True}
@@ -898,6 +930,12 @@ class Ops:
         p = json.loads(push["payload"])
         try:
             host.merge(url, p["commit"])
+        except forge.NeedsApproval as e:
+            with self.store.tx():
+                # You may have written to the agent meanwhile, which leaves the merge to you.
+                if json.loads(self.store.item(push["id"])["payload"]).get("auto"):
+                    self._wait_for_approval(task_id, str(e))
+            return
         except forge.NotYet:  # the next check tries again
             waiting = json.dumps({"state": "open", "checks": "running", "waiting": True})
             self.store.set("task", task_id, pr=waiting)
@@ -908,8 +946,10 @@ class Ops:
                 return
             with self.store.tx():
                 self.store.set("item", push["id"], payload=json.dumps(p | {"auto": False}))
+                self.store.withdraw_ready(task_id)
                 self._ready(task_id, push, f"It could not be merged automatically:\n\n{e}")
             return
+        self.store.withdraw_ready(task_id)
         merged = json.dumps({"state": "merged", "checks": "running", "waiting": True})
         self.store.set("task", task_id, pr=merged)
 

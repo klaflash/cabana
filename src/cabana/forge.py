@@ -19,6 +19,10 @@ class NotYet(CabanaError):
     """The server is still working something out. Trying the merge again later can help."""
 
 
+class NeedsApproval(CabanaError):
+    """Someone else must approve the pull request before the server merges it."""
+
+
 def run(cwd: Path, *args: str, timeout: int = 120, env: dict[str, str] | None = None) -> str:
     quiet = {"GIT_TERMINAL_PROMPT": "0", "GH_PROMPT_DISABLED": "1", "GLAB_NO_PROMPT": "1"}
     env = {**os.environ, **quiet, **(env or {})}
@@ -467,7 +471,7 @@ class GitLab:
         if left := given.get("approvals_left"):
             count = "1 more approval" if left == 1 else f"{left} more approvals"
             yours = "You approved it" if given.get("user_has_approved") else "You cannot approve it"
-            raise CabanaError(f"{yours}, and it needs {count} from someone else.")
+            raise NeedsApproval(f"{yours}, and it needs {count} from someone else.")
 
     def _unblock(self, mr: str, commit: str) -> None:
         """Return once GitLab would merge it. Raises with the reason if it would not."""
