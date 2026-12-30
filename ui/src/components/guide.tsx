@@ -64,7 +64,7 @@ export function Guide({ toModels }: { toModels: () => void }) {
           <Command name="/name">Name a task</Command>
           <Command name="/mockup">Preview a design first</Command>
           <Command name="/cloud">Run on Cursor’s servers</Command>
-          <Command name="/automerge">Merge routine work without asking</Command>
+          <Command name={<><span>/automerge</span> <span>/ask</span></>}>Merge routine work, or always ask</Command>
           <Command name="/done">Search completed tasks</Command>
         </dl>
       </Part>

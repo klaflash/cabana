@@ -4245,6 +4245,8 @@ def test_the_guide_opens_from_a_command_and_the_settings(w, ui):
     dialog = page.get_by_role("dialog", name="Settings", exact=True)
     expect(heading(dialog, "Guide")).to_be_visible()
     expect(dialog.get_by_text("/complex")).to_be_visible()
+    for command in ("/automerge", "/ask"):
+        expect(dialog.get_by_text(command, exact=True)).to_be_visible()
     keyboard = dialog.get_by_role("region", name="Keyboard")
     expect(keyboard.get_by_text("Move around the page, then Enter")).to_be_visible()
     # About two screens of the dialog.
