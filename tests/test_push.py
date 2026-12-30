@@ -532,5 +532,45 @@ def test_a_branch_that_cannot_be_deleted_does_not_reopen_the_task(
     remote.rename(tmp_path / "offline.git")
     ops.done(task)
     assert ops.store.task(task)["state"] == "done" and has(merged, repo)
-    server, here = [e["body"] for e in ops.store.events(task, "branch")]
-    assert "on the server" in server and "here" in here
+    [e] = ops.store.events(task, "branch")
+    assert "on the server" in e["body"]
+
+
+@pytest.fixture
+def in_use(ops, task, merged, remote, repo, tmp_path):
+    """The task is done, but `ao` has not removed its folder yet."""
+    sh("git", "worktree", "add", str(tmp_path / "still-here"), merged, cwd=repo)
+    ops.done(task)
+    assert has(merged, repo) and not has(merged, remote)
+    ops.clear_branches()
+    assert has(merged, repo) and ops.store.events(task, "branch") == []
+    return merged
+
+
+def test_a_branch_in_use_is_deleted_once_its_folder_is_gone(ops, task, in_use, repo, tmp_path):
+    sh("git", "worktree", "remove", str(tmp_path / "still-here"), cwd=repo)
+    for _ in range(2):
+        ops.clear_branches()
+    assert not has(in_use, repo) and len(ops.store.events(task, "branch")) == 1
+
+
+def test_a_branch_in_use_stays_if_it_got_other_commits(ops, task, in_use, repo, tmp_path):
+    sh("git", "commit", "--allow-empty", "-m", "more", cwd=tmp_path / "still-here")
+    sh("git", "worktree", "remove", str(tmp_path / "still-here"), cwd=repo)
+    ops.clear_branches()
+    [e] = ops.store.events(task, "branch")
+    assert has(in_use, repo) and "other commits" in e["body"]
+
+
+def test_a_branch_whose_folder_stays_is_given_up(ops, task, in_use, repo):
+    ops.store.db.execute("UPDATE event SET created_at = '2026-01-01T00:00:00+00:00'")
+    ops.clear_branches()
+    [e] = ops.store.events(task, "branch")
+    assert has(in_use, repo) and "still there" in e["body"]
+
+
+def test_a_reopened_task_keeps_its_branch(ops, task, in_use, repo, tmp_path):
+    ops.store.set("task", task, state="active")  # a late check failed
+    sh("git", "worktree", "remove", str(tmp_path / "still-here"), cwd=repo)
+    ops.clear_branches()
+    assert has(in_use, repo)

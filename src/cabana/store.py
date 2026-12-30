@@ -339,6 +339,16 @@ class Store:
             "SELECT * FROM event WHERE task_id = ? AND kind = ? ORDER BY id", task_id, kind
         )
 
+    def branches_in_use(self) -> list[sqlite3.Row]:
+        """The merged branches of done tasks that could not be deleted yet. What came of each is a
+        later event."""
+        return self.all(
+            "SELECT * FROM event e WHERE kind = 'in_use' "
+            "AND task_id IN (SELECT id FROM task WHERE state = 'done') "
+            "AND NOT EXISTS (SELECT 1 FROM event WHERE task_id = e.task_id "
+            "AND kind IN ('branch', 'in_use') AND id > e.id) ORDER BY id"
+        )
+
     def stage(self, task_id: int, name: str) -> None:
         """The step the lead or you are at from now on. Empty: neither, so no time counts."""
         with self.tx():

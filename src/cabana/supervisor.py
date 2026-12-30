@@ -218,6 +218,7 @@ def watch_loop(ops: Ops) -> None:
     while True:
         try:
             watch_prs(ops, seen, pace)
+            ops.clear_branches()
             update.start(ops)
             # An agent at work calls cabana, so a new version waits until all are done. Those in the
             # cloud do not.

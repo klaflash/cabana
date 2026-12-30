@@ -15,7 +15,7 @@ from cabana import cloud, config, forge, local, projects, prompts, repos
 from cabana.config import FAST_MODE, CabanaError, Config, Project, agents_known, locked
 from cabana.runner.base import FINISHED, Runner, SessionLost, SessionStatus
 from cabana.runner.cursor_cloud import CursorCloud
-from cabana.store import Store, now
+from cabana.store import Store, now, older_than
 from cabana.visuals import chat_page
 from cabana.workflows import Catalog, checks_step
 from cabana.worktree import block_push, git, keep_fast, worktree_for
@@ -25,6 +25,7 @@ CHECK_SECONDS = 20 * 60
 SETTLE_SECONDS = 45  # for checks to appear. They did within 20 on GitHub and 1 on GitLab
 SECOND_SECONDS = 15  # a new pull request can get more checks than its commit had
 LATE_SECONDS = 120  # after a merge, keep looking for a check this long, also once the task is done
+IN_USE = timedelta(hours=1)  # how long a merged branch waits for its folder to go
 CLOUD_LOG = (
     20_000  # characters of a failed log for an agent in the cloud, which cannot read files here
 )
@@ -741,7 +742,7 @@ class Ops:
         p = json.loads((self.store.shipped(task_id) or self._approved(task_id))["payload"])
         name, commit = p.get("repo") or t["project"], p["commit"]
         others = {r["project"]: r["branch"] for r in self.store.repos(task_id)}
-        branch, kept = others.get(name, t["branch"]), []
+        branch, kept, in_use = others.get(name, t["branch"]), [], False
         try:
             repo = self.cfg.project(name).path
             if not forge.delete_branch(repo, commit, branch):
@@ -753,14 +754,41 @@ class Ops:
             tip = git(repo, "for-each-ref", "--format=%(objectname)", f"refs/heads/{branch}")
             if name in others:
                 pass  # `_clear_repos` deletes it with its folder
+            elif tip.strip() == commit and worktree_for(repo, branch):
+                in_use = True
             elif tip.strip() == commit:
-                git(repo, "branch", "-D", branch)  # refuses while a worktree has it checked out
+                git(repo, "branch", "-D", branch)
             elif tip:
                 kept.append("here: it has other commits")
         except CabanaError as e:
             kept.append(f"here: {e}")
         for why in kept:
             self.store.event(task_id, "branch", f"{branch} was not deleted {why}")
+        if in_use:  # last, because a later "branch" event says what came of it
+            self.store.event(task_id, "in_use", commit)
+
+    def clear_branches(self) -> None:
+        """Delete the branches of finished tasks that were still checked out then. The runner removes
+        its folder a few seconds after the task ends, or never."""
+        for e in self.store.branches_in_use():
+            task_id, commit = e["task_id"], e["body"]
+            branch, why = self.store.task(task_id)["branch"], None
+            try:
+                repo = self.cfg.project(self.store.task(task_id)["project"]).path
+                ref = f"refs/heads/{branch}"
+                tip = git(repo, "for-each-ref", "--format=%(objectname)", ref).strip()
+                if tip and tip != commit:
+                    why = "it has other commits"
+                elif tip and worktree_for(repo, branch):
+                    if not older_than(e["created_at"], IN_USE):
+                        continue
+                    why = "its folder is still there"
+                elif tip:
+                    git(repo, "branch", "-D", branch)
+            except CabanaError as err:
+                why = str(err)
+            said = f"was not deleted here: {why}" if why else "was deleted here"
+            self.store.event(task_id, "branch", f"{branch} {said}")
 
     def _finish(self, task_id: int) -> None:
         self.store.set(
