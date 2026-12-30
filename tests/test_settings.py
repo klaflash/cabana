@@ -206,19 +206,6 @@ def test_the_last_project_on_an_agent_leaves_its_models(home):
     assert config.load(home).models_on("claude-code", "plain") == NEW
 
 
-def test_the_sound_of_notifications(web, live, home):
-    path, want = home / "config.toml", raw(home)
-    assert web.get("/api/settings").json()["sound"] == "ice-clink"
-    for sound in ("ice", "mac"):
-        out = web.post("/api/settings/sound", json={"sound": sound})
-        assert out.json()["settings"]["sound"] == live.cfg.sound == sound
-        assert raw(home) == want | {"notifications": {"sound": sound}}
-    assert comments(path.read_text()) == comments(BASE)
-    before = path.read_text()
-    assert web.post("/api/settings/sound", json={"sound": "gong"}).status_code >= 400
-    assert path.read_text() == before
-
-
 def test_an_unknown_layout_is_refused_and_left_alone(home):
     path = home / "config.toml"
     text = BASE.replace('harness = "cursor"\n', 'harness = "cursor"\nmodels.lead = "x"\n')

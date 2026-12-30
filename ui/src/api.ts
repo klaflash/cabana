@@ -231,8 +231,6 @@ export interface Setup {
 }
 
 export interface Settings {
-  sound: string; // of notifications
-  sounds: { id: string; label: string }[];
   agents: { id: string; label: string }[];
   all: Setup;
   quick: Record<string, string>; // by agent, only those with a fast model

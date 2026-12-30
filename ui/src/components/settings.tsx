@@ -25,7 +25,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { matches } from '@/format';
 import { effortName, split } from '@/models';
 import { commandOf } from '@/spoken';
-import { loadModels, saveModels, saveProject, saveSound, set, useUi } from '@/state';
+import { loadModels, saveModels, saveProject, set, useUi } from '@/state';
 
 const ROLES: [Role, string, string][] = [
   ['lead', 'Lead', 'Runs the task'],
@@ -53,7 +53,8 @@ const Section = ({ title, hidden, footer, children }: { title: string; hidden?: 
 );
 
 /** One of a few values, applied at once. */
-function Choice({ label, of, value, pick }: { label: string; of: readonly (readonly [string, string])[]; value: string; pick: (value: string) => void }) {
+function Choice({ look, label, of }: { look: 'theme' | 'counts'; label: string; of: readonly (readonly [string, string])[] }) {
+  const [value, setValue] = useState(lookOf(look) ?? of[0][0]);
   return (
     <div role="group" data-row aria-label={label} className="flex gap-1 rounded-2xl border bg-background p-1">
       {of.map(([v, name]) => (
@@ -61,8 +62,11 @@ function Choice({ label, of, value, pick }: { label: string; of: readonly (reado
           key={v}
           type="button"
           aria-pressed={v === value}
-          onClick={() => pick(v)}
-          className="flex-1 rounded-lg whitespace-nowrap py-1.75 text-sm text-muted-foreground hover:text-foreground aria-pressed:bg-sidebar-accent aria-pressed:font-medium aria-pressed:text-foreground"
+          onClick={() => {
+            setLook(look, v);
+            setValue(v);
+          }}
+          className="flex-1 rounded-lg py-1.75 text-sm text-muted-foreground hover:text-foreground aria-pressed:bg-sidebar-accent aria-pressed:font-medium aria-pressed:text-foreground"
         >
           {name}
         </button>
@@ -71,53 +75,9 @@ function Choice({ label, of, value, pick }: { label: string; of: readonly (reado
   );
 }
 
-function Look({ look, label, of }: { look: 'theme' | 'counts'; label: string; of: readonly (readonly [string, string])[] }) {
-  const [value, setValue] = useState(lookOf(look) ?? of[0][0]);
-  const pick = (v: string) => {
-    setLook(look, v);
-    setValue(v);
-  };
-  return <Choice {...{ label, of, value, pick }} />;
-}
-
-let playing: HTMLAudioElement | undefined;
-/** The page cannot play the Mac's own sound. */
-function play(sound: string) {
-  playing?.pause();
-  if (sound === 'mac') return;
-  playing = new Audio(`${import.meta.env.BASE_URL}sounds/${sound}.wav`);
-  void playing.play().catch(() => {});
-}
-
-function Sound({ hidden }: { hidden: boolean }) {
-  const [saved, setSaved] = useState<Saved | null>(null);
-  const [error, setError] = useState('');
-  useEffect(() => {
-    get<Saved>('/api/settings').then(setSaved, (e: Error) => setError(e.message));
-  }, []);
-  const pick = async (sound: string) => {
-    play(sound);
-    if (sound === saved?.sound) return;
-    const out = await saveSound(sound);
-    if (out?.settings) setSaved(out.settings);
-  };
-  return (
-    <Section title="Sound" hidden={hidden}>
-      {error && <p role="alert" className="text-sm text-bad wrap-anywhere">{error}</p>}
-      {saved && (
-        <Row label="Notifications" hint="Click to listen">
-          <Choice label="Notifications" of={saved.sounds.map((s) => [s.id, s.label] as const)} value={saved.sound} pick={(v) => void pick(v)} />
-        </Row>
-      )}
-      <p className="text-sm/5 text-muted-foreground">Turn notifications off in System Settings &gt; Notifications.</p>
-    </Section>
-  );
-}
-
 const SECTIONS: [string, IconName][] = [
   ['Models', 'cube'],
   ['Appearance', 'palette'],
-  ['Sound', 'sound'],
   ['Guide', 'guide'],
 ];
 
@@ -164,13 +124,12 @@ export function Settings({ agent, at: first = 'Models', closed }: { agent?: stri
           <Models hidden={at !== 'Models'} agent={agent} />
           <Section title="Appearance" hidden={at !== 'Appearance'}>
             <Row label="Theme">
-              <Look look="theme" label="Theme" of={THEMES} />
+              <Choice look="theme" label="Theme" of={THEMES} />
             </Row>
             <Row label="Sidebar counts" hint="When collapsed">
-              <Look look="counts" label="Sidebar counts" of={COUNTS} />
+              <Choice look="counts" label="Sidebar counts" of={COUNTS} />
             </Row>
           </Section>
-          <Sound hidden={at !== 'Sound'} />
           <Section title="Guide" hidden={at !== 'Guide'}>
             <Guide toModels={() => setAt('Models')} />
           </Section>

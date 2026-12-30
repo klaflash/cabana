@@ -34,16 +34,6 @@ CLOUD = {
     "review": "grok-4.7@high",
     "quick": "grok-4.7@low",
 }
-# What a notification can play. The files are in ui/public/sounds: the page plays them too. Ice is
-# from soundbible.com (public domain), the clink from bigsoundbank.com (CC0). The marimba is ours.
-SOUNDS = {
-    "clink": "Clink",
-    "ice": "Ice",
-    "ice-clink": "Ice clink",
-    "marimba": "Marimba",
-    "mac": "Mac",
-}
-SOUND = "ice-clink"  # until you pick another
 # What an agent runs on until you set its models. Cursor's are the ones in config.example.toml.
 STANDARD = {
     "claude-code": {
@@ -122,7 +112,6 @@ class Settings:
     agents: dict[str, dict[str, str]] = field(default_factory=dict)  # models of other agents
     quick: dict[str, str] = field(default_factory=lambda: dict(QUICK))  # by agent
     cloud: dict[str, str] = field(default_factory=lambda: dict(CLOUD))  # by role, and "quick"
-    sound: str = SOUND
 
     def harness_for(self, project: str) -> str:
         p = self.projects.get(project)
@@ -248,14 +237,11 @@ def parse(home: Path, text: str) -> Config:
             if not all(isinstance(how, str) and how.strip() for how in p.finds.values()):
                 raise TypeError(f"{p.name}.finds must be text")
         port = raw.get("server", {}).get("port", 4317)
-        sound = raw.get("notifications", {}).get("sound", SOUND)
     # expanduser raises RuntimeError for a user that does not exist
     except (ValueError, KeyError, TypeError, AttributeError, RuntimeError) as e:
         raise CabanaError(f"{path}: {e}") from e
     if missing := [r for r in ROLES if not models.get(r)]:
         raise CabanaError(f"{path}: no model set for {', '.join(missing)}.")
-    if sound not in list(SOUNDS):  # a list, because the file can hold what has no hash
-        raise CabanaError(f"{path}: notifications.sound must be one of {', '.join(SOUNDS)}.")
     for a, model in quick.items():
         if not model.strip():
             raise CabanaError(f"{path}: quick.{QUICK_KEYS[a]} is empty.")
@@ -288,7 +274,6 @@ def parse(home: Path, text: str) -> Config:
         agents=agents,
         quick=quick,
         cloud=cloud,
-        sound=sound,
     )
     return Config(home, now, port)
 
@@ -415,13 +400,6 @@ def save_all(
                 raise CabanaError(f"Pick a cloud model for {', '.join(CLOUD)}.")
             text = edited_cloud(text, cloud)
         parse(home, text)
-        _write(home / "config.toml", text)
-
-
-def save_sound(home: Path, sound: str) -> None:
-    with locked(home):
-        text = edited_sound(read(home), sound)
-        parse(home, text)  # refuses an unknown one
         _write(home / "config.toml", text)
 
 
@@ -602,18 +580,6 @@ def edited_cloud(text: str, models: dict[str, str]) -> str:
     end = lines.pop() if lines[-1] == "" else None
     for key in reversed(CLOUD):  # each new one goes first
         _put(lines, ("cloud",), key, models[key])
-    return _joined(lines, end, want)
-
-
-def edited_sound(text: str, sound: str) -> str:
-    """The same for the sound of notifications."""
-    if "\r\n" in text and text.count("\r\n") == text.count("\n"):
-        return edited_sound(text.replace("\r\n", "\n"), sound).replace("\n", "\r\n")
-    want = copy.deepcopy(tomllib.loads(text))
-    want.setdefault("notifications", {})["sound"] = sound
-    lines = text.split("\n")
-    end = lines.pop() if lines[-1] == "" else None
-    _put(lines, ("notifications",), "sound", sound)
     return _joined(lines, end, want)
 
 

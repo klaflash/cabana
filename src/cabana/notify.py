@@ -9,9 +9,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from cabana import config, robot
+from cabana import robot
 
-SOUNDS = config.REPO / "ui/public/sounds"
 LABELS = {
     "decision": "Question",
     "push": "Approve push",
@@ -106,28 +105,7 @@ def open_item(item_id: int, port: int) -> None:
     subprocess.run(["open", url], check=False)
 
 
-def sounds() -> Path:
-    """Where macOS finds them. It ignores those inside the app that sends the notification."""
-    return Path.home() / "Library/Sounds"
-
-
-def sound_file(sound: str) -> str:
-    """What to pass as -sound. Puts ours in place first, if it is missing or has changed."""
-    if sound == "mac":
-        return "default"
-    source, copy = SOUNDS / f"{sound}.wav", sounds() / f"cabana-{sound}.wav"
-    try:
-        if not copy.exists() or copy.read_bytes() != source.read_bytes():
-            copy.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, copy)
-    except OSError:
-        return "default"
-    return copy.name
-
-
-def clickable(
-    item_id: int, port: int, title: str, subtitle: str, message: str, sound: str = config.SOUND
-) -> list[str]:
+def clickable(item_id: int, port: int, title: str, subtitle: str, message: str) -> list[str]:
     # It reads a leading bracket or dash as syntax. An invisible space in front prevents that.
     cabana = shutil.which("cabana")
     if cabana:
@@ -138,7 +116,7 @@ def clickable(
     return [
         *(robot.sender(), "-title", title, "-subtitle", subtitle, "-message", message),
         *on_click,
-        *("-group", f"cabana-Q{item_id}", "-sound", sound_file(sound)),
+        *("-group", f"cabana-Q{item_id}", "-sound", "default"),
     ]
 
 
@@ -155,13 +133,13 @@ def attempt(cmd: list[str]) -> str | None:
     return None
 
 
-def notify(item, task, port: int, sound: str = config.SOUND) -> None:
+def notify(item, task, port: int) -> None:
     """Never raises. A failed notification must not hold up answers."""
     title = f"{task['project'] or 'No project'} / {task['name'] or task['title']}"
     payload = json.loads(item["payload"] or "{}")
     label = payload.get("label") or ("Approve merge" if payload.get("local") else None)
     subtitle, message = label or LABELS[item["kind"]], item["title"]
-    problem = attempt(clickable(item["id"], port, title, subtitle, message, sound))
+    problem = attempt(clickable(item["id"], port, title, subtitle, message))
     if problem:
         print(f"Q{item['id']}: {problem}", file=sys.stderr, flush=True)
         # Built into macOS, but a click cannot open the item.

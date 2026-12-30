@@ -11,7 +11,7 @@ from conftest import sh
 
 from cabana import cli, config, prompts, service
 from cabana.config import CabanaError, Project
-from cabana.notify import clickable, notify, open_item
+from cabana.notify import notify, open_item
 from cabana.runner.ao import PROVIDER_HOST, AoRunner, to_status
 from cabana.runner.base import RunnerError, SessionLost, SessionStatus
 from cabana.store import Store
@@ -677,13 +677,13 @@ def test_agent_cannot_answer_or_touch_another_task(ops, task, monkeypatch, capsy
 
 def test_each_item_notifies_once_even_when_ao_is_down(ops, task):
     seen = []
-    sup = Supervisor(ops, lambda item, t, *rest: seen.append((item["id"], t["name"], *rest)))
+    sup = Supervisor(ops, lambda item, t, port: seen.append((item["id"], t["name"], port)))
     q = ops.ask(task, question())
     ops.runner.down = True
     for _ in range(2):
         with pytest.raises(CabanaError):
             sup.tick()
-    assert seen == [(q, "Login", 4317, "ice-clink")]
+    assert seen == [(q, "Login", 4317)]
     ops.answer(q, "a")
     Supervisor(ops, lambda *a: seen.append(a))._notify()  # a restart
     assert len(seen) == 1
@@ -709,19 +709,6 @@ def test_notification_opens_its_item_or_falls_back(
         assert args[args.index("-message") + 1] == "\u200b[draft] Which?"
     assert (tmp_path / "osascript.args").read_text().splitlines()[-3] == "[draft] Which?"
     assert ("exit 3" if installed else "not installed") in capsys.readouterr().err
-
-
-def test_a_notification_puts_its_sound_in_place(tmp_path):
-    def played(sound):
-        return clickable(7, 4317, "a", "b", "c", sound)[-1]
-
-    assert played("mac") == "default" and not (tmp_path / "Sounds").exists()
-    for sound in config.SOUNDS.keys() - {"mac"}:
-        copy = tmp_path / "Sounds" / played(sound)
-        assert copy.read_bytes().startswith(b"RIFF")
-        copy.write_bytes(b"old")
-        assert played(sound) == copy.name and copy.read_bytes().startswith(b"RIFF")
-    assert played("missing") == "default"
 
 
 @pytest.mark.parametrize(("found", "opens"), [("found", False), ("none", True)])

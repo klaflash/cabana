@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from cabana import config, notify, robot, service, update
+from cabana import config, robot, service, update
 from cabana.config import Config, Project, Settings
 from cabana.ops import Ops
 from cabana.runner.base import RunnerError, SessionLost, SessionStatus
@@ -15,7 +15,6 @@ from cabana.supervisor import Supervisor
 def no_real_notifier(tmp_path, monkeypatch):
     """A test must not send notifications with this computer's own app."""
     monkeypatch.setattr(robot, "app", lambda: tmp_path / "cabana.app")
-    monkeypatch.setattr(notify, "sounds", lambda: tmp_path / "Sounds")
 
 
 @pytest.fixture(autouse=True)

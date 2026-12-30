@@ -4121,18 +4121,6 @@ def look(page, *names):
     expect(dialog).to_be_hidden()
 
 
-def test_pick_the_sound_of_notifications(w, ui):
-    page = ui()
-    dialog = models_dialog(page)
-    button(dialog, "Sound").click()
-    expect(button(dialog, "Ice clink")).to_have_attribute("aria-pressed", "true")
-    with page.expect_response("**/static/sounds/clink.wav") as played:
-        button(dialog, "Clink").click()
-    assert played.value.ok
-    expect(button(dialog, "Clink")).to_have_attribute("aria-pressed", "true")
-    assert config.load(w.ops.cfg.home).sound == "clink"
-
-
 def choose(page, trigger, label):
     trigger.click()
     page.get_by_role("option", name=re.compile(rf"^{re.escape(label)}")).first.click()

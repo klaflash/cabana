@@ -7,9 +7,6 @@ harness = "cursor"
 mode = "chat"
 permission = "auto"
 
-[notifications]
-sound = "ice-clink" # or "clink", "ice", "marimba", "mac"
-
 [models]            # exact IDs from `cursor-agent --list-models` on this computer
 lead   = "claude-opus-5-6-low"
 cheap  = "grok-4.7-high"
