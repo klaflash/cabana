@@ -146,6 +146,7 @@ def view_item(ops: Ops, i) -> dict:
             {**o, "visual": visual_url(t["id"], o.get("visual"))} for o in json.loads(i["options"])
         ],
         "push": view_push(store, i),
+        "adds": "project" in payload,
         "undo": markdown.renderInline(json.loads(i["payload"] or "{}").get("undo") or "") or None,
         **{name: view_points(points) for name, points in store.card_points(i).items()},
         "failed": failure(i),

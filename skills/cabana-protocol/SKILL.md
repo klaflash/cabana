@@ -8,7 +8,7 @@ description: How to report on an cabana task. Use whenever a message names an ca
 The user may read `cabana`, this chat, or both.
 
 Every turn that works on the task ends with `cabana ask`, `cabana reply`, `cabana tell`,
-`cabana request-push` or `cabana done-step`. The one exception is a turn that ends to wait for a sub-agent.
+`cabana request-push`, `cabana request-project` or `cabana done-step`. The one exception is a turn that ends to wait for a sub-agent.
 After it succeeds, do no more work. Close with a short message that repeats it: for a question,
 its number, the question, the lettered options and the numbered risks, so the user can answer in this chat.
 If a command is rejected, fix what it names and run it again.
@@ -131,6 +131,31 @@ If the options look different on screen or differ in structure, give every optio
 A `"visual"` next to `"brief"` instead shows one wide picture for the whole question.
 `cabana ask` shows the visuals in cabana and in this chat. Never render them yourself.
 Skip visuals when words are enough. Save the files outside the repository.
+
+## When another repository must change too
+
+This task pushes only its own repository. Never change another one, and never tell the user to push it by hand.
+
+- If it is already a project in `cabana`, save the change as its own task: `cabana new "..." -p NAME --name "..."
+  --body "..."`, without `--start`. Give the user its number in your next report.
+- If it is not, ask to add it. Find its commands in its README, package file and CI, and send `[]` for what it
+  does not have. The user sees exactly these commands, and `cabana` finds the base branch and remote itself.
+
+```sh
+cabana request-project T12 <<'EOF'
+{
+  "path": "/absolute/path/of/the/repository",
+  "why": "The API must return the streak before the cards can show it.",
+  "setup": ["npm ci"],
+  "test": ["npm test"],
+  "lint": ["npm run lint"],
+  "summary": "Where the task stands."
+}
+EOF
+```
+
+`why` is at most 40 words. `cabana` tells you what to do once the user answers. They answer this one in cabana,
+not in this chat. If the repository is not on this computer, ask the user to add it with Add project in cabana.
 
 ## When the user answers in this chat
 

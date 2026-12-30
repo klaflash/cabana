@@ -4,6 +4,7 @@ The workflow's file names the first ones. cabana works out where the lead is fro
 knows, so the lead reports only what cabana cannot see (`cabana step`).
 """
 
+import json
 import os
 from datetime import datetime
 from itertools import zip_longest
@@ -52,7 +53,9 @@ def where(store: Store, t, steps: tuple[Step, ...], agents: list[dict]) -> int:
     if progress(last) != "done":
         return max(told, reached)  # it runs, or the lead tries again
     if steps[reached].ask and not any(
-        i["kind"] == "decision" and i["answered_at"] > (last["started_at"] or "")
+        i["kind"] == "decision"
+        and i["answered_at"] > (last["started_at"] or "")
+        and "project" not in json.loads(i["payload"] or "{}")  # it was not about the result
         for i in store.answered(t["id"])
     ):
         return max(told, reached)  # the lead reads the result and asks you about it

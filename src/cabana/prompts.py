@@ -146,7 +146,58 @@ def nudge(task_id: int) -> str:
     return f"Your last turn on T{task_id} ended without an cabana command. Continue. {RULES}"
 
 
-def answer(item, text: str) -> str:
+PROJECT_OPTIONS = [
+    {
+        "key": "a",
+        "label": "Add project",
+        "detail": "The agent saves the change there as its own task, which you start.",
+        "recommended": True,
+        "visual": None,
+    },
+    {
+        "key": "b",
+        "label": "Leave it out",
+        "detail": "The agent continues without that repository.",
+        "recommended": False,
+        "visual": None,
+    },
+]
+
+
+def _code(text: str) -> str:
+    """Text as Markdown code, also if it has backticks itself."""
+    ticks = "`" * (max(map(len, re.findall("`+", text)), default=0) + 1)
+    return f"{ticks} {text} {ticks}" if "`" in text else f"`{text}`"
+
+
+def project_brief(why: str, path: str, p: dict) -> str:
+    """The card's text for a repository that an agent wants added: all that would be saved."""
+    base = _code(p["base"])
+    site = "GitLab" if p["forge"] == "gitlab" else "GitHub"
+    facts = [
+        ("Folder", _code(path)),
+        ("Base branch", base),
+        (
+            "Remote",
+            f"{site} on {p['host']}" if p["host"] else f"None. Approving merges into {base} here",
+        ),
+        *(
+            (label, ", ".join(map(_code, p[key])) or "None")
+            for key, label in (("setup", "Setup"), ("test", "Tests"), ("lint", "Lint"))
+        ),
+    ]
+    return f"{why}\n\n" + "\n".join(f"- {label}: {text}" for label, text in facts)
+
+
+def answer(item, text: str, added: str | None = None) -> str:
+    """`added` is the project that this answer added."""
+    if added:
+        text += (
+            f"\n\nThe repository is now the project {added}. This task still pushes only its own "
+            f'repository, so save the change there with `cabana new "..." -p {added} --name "..." '
+            '--body "..."`, without `--start`. The body holds all that a new agent needs. Then carry '
+            "on with this task, and give the user the new task's number in your next report."
+        )
     if item["kind"] == "push":
         p = json.loads(item["payload"] or "{}")
         state = "was not merged" if p.get("local") else "was not pushed"

@@ -4601,6 +4601,24 @@ def test_enter_takes_the_path_you_typed(w, ui):
     expect(dialog.get_by_label("Name")).to_have_value(f"{w.repo.name}-site")
 
 
+def test_an_agent_asks_to_add_a_repository(w, ui):
+    path = w.beside("api", "https://github.com/me/api.git")
+    t = w.task()
+    q = {"path": str(path), "why": "The API must return the streak.", "summary": "Half done."}
+    w.ops.request_project(
+        t, json.dumps(q | {"setup": ["npm ci"], "test": ["npm test"], "lint": []})
+    )
+    page = ui()
+    main = page.get_by_role("main")
+    expect(main.get_by_text("Add api to cabana?")).to_be_visible()
+    expect(main.get_by_text("Remote: GitHub on github.com")).to_be_visible()
+    expect(main.get_by_text("npm ci")).to_be_visible()
+    expect(button(page, "Show me a mockup")).to_have_count(0)
+    button(page, "Go with Add project").click()
+    expect(page.get_by_text("Answer saved")).to_be_visible()
+    assert w.ops.cfg.project("api").test == ["npm test"]
+
+
 def test_a_slow_add_does_not_close_another_dialog(w, ui, monkeypatch):
     w.beside("scratch")
     add, go_on = web.projects.add, threading.Event()

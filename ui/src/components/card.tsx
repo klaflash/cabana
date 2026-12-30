@@ -112,7 +112,7 @@ function Acts({ item: i, page }: { item: Item; page: boolean }) {
       </>
     );
   } else {
-    const pictured = !!i.visual || i.options.some((o) => o.visual);
+    const pictured = i.adds || !!i.visual || i.options.some((o) => o.visual);
     const quick = (QUICK[i.kind] ?? []).filter((q) => !(pictured && q.startsWith('Show me')));
     buttons = (
       <>

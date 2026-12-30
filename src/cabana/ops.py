@@ -11,7 +11,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from cabana import cloud, config, forge, local, prompts
+from cabana import cloud, config, forge, local, projects, prompts
 from cabana.config import FAST_MODE, CabanaError, Config, Project, agents_known, locked
 from cabana.runner.base import FINISHED, Runner, SessionLost, SessionStatus
 from cabana.runner.cursor_cloud import CursorCloud
@@ -578,14 +578,35 @@ class Ops:
         if not text.strip():
             raise CabanaError("The answer is empty.")
         landed = self._landed(item_id)
+        added = self._add_requested(item_id, text)
         with self.store.tx():
             item = self._open_item(item_id)
             full = prompts.option_text(item, text)
             self.store.set("item", item_id, state="answered", answer=full, answered_at=now())
-            self.store.add_message(item["task_id"], "answer", prompts.answer(item, full), item_id)
+            told = prompts.answer(item, full, added)
+            self.store.add_message(item["task_id"], "answer", told, item_id)
             if landed:
                 self._tell_landed(item, landed)
             self._activate(item["task_id"])
+
+    def _add_requested(self, item_id: int, text: str) -> str | None:
+        """Add the project that the agent asked for, if you picked that. Returns its name. If it
+        fails, the card stays open."""
+        item = self._open_item(item_id)
+        p = json.loads(item["payload"] or "{}").get("project")
+        # The page sends the option's text, with anything you typed below it.
+        yes = prompts.option_text(item, "a")
+        if not p or prompts.option_text(item, text).partition("\n\n")[0] != yes:
+            return None
+        self.cfg.reload()
+        path = Path(p["path"])
+        if name := projects.added_as(self.cfg, path):
+            return name  # you added it yourself meanwhile
+        commands = {k: p[k] for k in projects.COMMANDS}
+        projects.add(
+            *(self.cfg, self.runner, path, p["name"], p["base"], p["forge"], p["host"]), **commands
+        )
+        return p["name"]
 
     def _landed(self, item_id: int) -> str | None:
         """The commit on the local base branch, if cabana stopped between merging and finishing."""
@@ -1116,6 +1137,70 @@ class Ops:
             self.store.end_turn(task_id)
         return item_id
 
+    def request_project(self, task_id: int, raw: str) -> int:
+        """Ask you to add a repository that the task also needs. cabana writes the card itself, so
+        it shows exactly what your approval adds."""
+        try:
+            q = json.loads(raw)
+            path, why, summary = q["path"], q["why"], q["summary"]
+            commands = {k: q[k] for k in projects.COMMANDS}
+            name = q.get("name") or ""
+        except (ValueError, KeyError, TypeError, AttributeError) as e:
+            raise CabanaError(
+                f"Invalid project request ({type(e).__name__}: {e}). Send JSON with path, why, "
+                "setup [command], test [command], lint [command], summary and optional name."
+            ) from e
+        if not all(isinstance(x, str) for x in (path, why, summary, name)):
+            raise CabanaError("Every value must be text.")
+        # A line break or a hidden character could make the card show something else.
+        why = " ".join(why.split())
+        if not (why + path).isprintable():
+            raise CabanaError("path and why must be plain text on one line.")
+        for key, given in commands.items():
+            if not isinstance(given, list) or not all(
+                isinstance(c, str) and c.strip() and c.isprintable() for c in given
+            ):
+                raise CabanaError(f"{key} must be a list of one-line commands, or [].")
+        if not 0 < (n := len(why.split())) <= BRIEF_WORDS:
+            raise CabanaError(f"Project request rejected: why is {n} words, limit {BRIEF_WORDS}.")
+        if not summary.strip():
+            raise CabanaError("Project request rejected: summary is empty.")
+        self._named_task(task_id)
+        found = projects.check(self.cfg, path)
+        name, base, remote = name or found["name"], found["base"], found["remote"]
+        config.check_name(name)
+        if name in self.cfg.projects:
+            raise CabanaError(f"Another project is called {name}. Send a different name.")
+        if not base or remote["state"] not in ("found", "none"):
+            problem = remote["problem"] or "It has no branch to merge into."
+            raise CabanaError(
+                f"{problem} Ask the user to add {found['path']} with Add project in cabana."
+            )
+        project = {
+            "path": str(Path(path).expanduser().resolve()),
+            "name": name,
+            "base": base,
+            "forge": remote["forge"] or None,
+            "host": remote["host"] or None,
+            **{k: [c.strip() for c in given] for k, given in commands.items()},
+        }
+        payload = {"project": project, "undo": "Easy to undo: remove it from `config.toml`"}
+        with self.store.tx():
+            self._agent_task(task_id)
+            if any(i["kind"] == "decision" for i in self.store.open_items(task_id)):
+                raise CabanaError(f"T{task_id} already has an open question. End your turn.")
+            item_id = self.store.add_item(
+                task_id,
+                "decision",
+                f"Add {name} to cabana?",
+                prompts.project_brief(why, found["path"], project),
+                payload=json.dumps(payload),
+                options=prompts.PROJECT_OPTIONS,
+            )
+            self.store.set("task", task_id, summary=summary)
+            self.store.end_turn(task_id)
+        return item_id
+
     def decided(self, task_id: int, text: str) -> str:
         """Record a decision the agent made alone. Returns its code."""
         if not 0 < (n := len(text.split())) <= POINT_WORDS:
@@ -1206,6 +1291,10 @@ class Ops:
             if item["kind"] != "decision":
                 raise CabanaError(
                     f"Q{item_id} is a {item['kind']} item. Only the user can answer it."
+                )
+            if "project" in json.loads(item["payload"] or "{}"):
+                raise CabanaError(
+                    f"Q{item_id} adds a project. Tell the user to answer it in cabana, then end your turn."
                 )
             task_id = item["task_id"]
             full = prompts.option_text(item, text)
