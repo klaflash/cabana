@@ -14,7 +14,7 @@ from pathlib import Path
 from cabana.config import REPO, ROLES, CabanaError
 
 KINDS = ("workflows", "agents")
-ORDER = ("quick", "simple", "complex", "split")  # then your own, by name
+ORDER = ("quick", "simple", "complex", "epic")  # then your own, by name
 # Other commands in the bar, and "auto", which means that the lead chooses.
 TAKEN = {
     *("auto", "cloud", "mockup", "model", "name", "save", "done", "guide"),

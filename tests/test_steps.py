@@ -83,7 +83,7 @@ def test_a_complex_task_from_start_to_approval(ops, task, seen):
 
 
 def test_a_build_in_parts_lasts_until_the_review(ops, task, seen):
-    begin(ops, task, "split")
+    begin(ops, task, "epic")
     planner, built = ("Planner", "done"), ("Builder", "done")
     seen(planner)
     ops.answer(ops.ask(task, question()), "a")

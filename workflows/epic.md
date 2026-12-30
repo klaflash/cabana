@@ -1,6 +1,6 @@
 ---
-description: Settle the design, then build its parts in parallel
-when: Too much for one builder, such as a change across many modules or about 15 files or more. Its work splits into parts.
+description: For work too big for one agent session. Settle the design, then build its parts in parallel
+when: Too much for one agent session, such as a migration, a change across many modules or about 15 files or more. Its work splits into parts.
 steps:
   - Plan (planner, ask)
   - Build (builder, parts)

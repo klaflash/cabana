@@ -40,11 +40,11 @@ def audit(ops):
 def test_what_cabana_ships_is_valid():
     files = Catalog(REPO)
     assert files.problems == []
-    assert list(files.workflows) == ["quick", "simple", "complex", "split"]
-    assert [w.name for w in files.for_lead()] == ["simple", "complex", "split"]
+    assert list(files.workflows) == ["quick", "simple", "complex", "epic"]
+    assert [w.name for w in files.for_lead()] == ["simple", "complex", "epic"]
     assert files.workflows["quick"].model == "quick"
     assert files.workflows["complex"].steps[0] == Step("Plan", "planner", ask=True, optional=True)
-    assert files.workflows["split"].steps[:2] == (
+    assert files.workflows["epic"].steps[:2] == (
         Step("Plan", "planner", ask=True),
         Step("Build", "builder", parts=True),
     )
@@ -138,7 +138,7 @@ def test_only_one_editing_role_at_a_time(ops, task):
 def test_a_bad_file_says_why_and_stops_nothing(ops, sup, name, text, problem):  # noqa: F811
     put(ops.cfg.home, f"workflows/{name}.md", text)
     state = view(ops, sup)
-    assert [w["name"] for w in state["workflows"]] == ["quick", "simple", "complex", "split"]
+    assert [w["name"] for w in state["workflows"]] == ["quick", "simple", "complex", "epic"]
     [said] = state["workflow_problems"]
     assert said.startswith(f"workflows/{name}.md") and problem in said
 
