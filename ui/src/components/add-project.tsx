@@ -191,8 +191,8 @@ export function AddProject({ added: onAdded }: { added?: (name: string) => void 
     const data = { path: checked.path, name: name.trim(), base, setup: [setup], test: [test], lint: [lint] };
     const added = await addProject({ ...data, ...(asks && { forge, host }) });
     if (!added || !shown.current) return; // you may have opened another dialog meanwhile
-    onAdded?.(data.name);
     close();
+    onAdded?.(data.name); // it can open the next dialog
   };
 
   return (

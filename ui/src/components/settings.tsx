@@ -81,10 +81,14 @@ const SECTIONS: [string, IconName][] = [
   ['Guide', 'guide'],
 ];
 
-export function Settings({ agent, at: first = 'Models' }: { agent?: string; at?: string }) {
+export function Settings({ agent, at: first = 'Models', closed }: { agent?: string; at?: string; closed?: () => void }) {
   const [at, setAt] = useState(first);
+  const close = () => {
+    set({ dialog: null });
+    closed?.();
+  };
   return (
-    <Dialog open onOpenChange={() => set({ dialog: null })}>
+    <Dialog open onOpenChange={close}>
       {/* One height for every section, so switching does not move the dialog. */}
       <DialogContent className="settings-dialog grid h-[min(696px,100dvh-2rem)] w-[min(760px,92vw)] grid-cols-[200px_1fr] grid-rows-[auto_1fr] overflow-hidden rounded-5xl p-0 shadow-popover max-[768px]:grid-cols-1 max-[768px]:grid-rows-[auto_auto_1fr]">
         <header className="col-span-full flex items-center justify-between border-b py-3.5 pr-4 pl-6 max-sm:pl-4">
@@ -92,7 +96,7 @@ export function Settings({ agent, at: first = 'Models' }: { agent?: string; at?:
           <button
             type="button"
             aria-label="Close"
-            onClick={() => set({ dialog: null })}
+            onClick={close}
             className="grid size-8 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground"
           >
             <Icon name="clear" />

@@ -4687,6 +4687,10 @@ def test_set_up_a_new_computer_to_the_first_task(fresh):
     pick_repository(page, dialog, "recipes", "recipes")
     expect(dialog.get_by_text("GitHub on github.com")).to_be_visible(timeout=8000)
     button(dialog, "Add project").click()
+    guide = page.get_by_role("dialog", name="Settings", exact=True)
+    expect(heading(guide, "Guide")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(guide).to_be_hidden()
     text = page.get_by_label("Search or describe a task")
     focused(page, text)
     page.keyboard.type("Scale a recipe")
@@ -4696,6 +4700,14 @@ def test_set_up_a_new_computer_to_the_first_task(fresh):
     assert (t["project"], w.ops.cfg.now.harness) == ("recipes", "claude-code")
     assert (folder / "me/Repos/recipes/.git").is_dir()
     assert (folder / "opened").read_text() == "-a Agent Orchestrator\n"
+    # The guide opens only after the first project.
+    w.beside("scratch")
+    page.goto(f"{w.url}#setup")
+    button(page, "Add another repository").click()
+    pick_repository(page, dialog, str(w.folder / "scratch"))
+    button(dialog, "Add project").click()
+    focused(page, text)
+    expect(guide).to_have_count(0)
 
 
 def test_setup_logins_can_fail_or_be_cancelled(fresh):

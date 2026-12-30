@@ -13,7 +13,7 @@ type Key = number | string;
 
 export type OpenDialog =
   | { kind: 'bar' } // the bar at the top is open
-  | { kind: 'settings'; agent?: string; at?: 'Guide' } // agent: opens at its models. "cloud" is one here
+  | { kind: 'settings'; agent?: string; at?: 'Guide'; closed?: () => void } // agent: opens at its models. "cloud" is one here
   | { kind: 'project'; added?: (name: string) => void } // add one
   | { kind: 'link' | 'delete'; task: number }
   | { kind: 'close' | 'done'; task: number; working: boolean }
