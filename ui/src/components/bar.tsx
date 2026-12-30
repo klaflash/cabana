@@ -76,6 +76,12 @@ const FEW = 5; // models suggested for a name in the text
 const MANY = 50; // models shown after /model
 const LONG = 12; // more models than this get a search box
 
+/** What happens to routine pushes of the new task. */
+const MERGE = {
+  auto: { command: 'automerge', icon: 'pr', label: 'Automerge', says: 'Merge routine work without asking' },
+  ask: { command: 'ask', icon: 'bell', label: 'Ask first', says: 'Ask you before every push' },
+} as const;
+
 type Fresh = ReturnType<typeof getUi>['fresh'];
 
 const defaultAgent = (project: string | undefined) => {
@@ -508,6 +514,14 @@ export function Bar({ state }: { state: ServerState }) {
           goTo('setup');
         },
       },
+      ...(['auto', 'ask'] as const).map((merge) => {
+        const key = MERGE[merge].command;
+        return {
+          key,
+          show: commandRow(MERGE[merge].icon, `/${key}`, fresh.merge === merge ? 'Go by the settings' : MERGE[merge].says),
+          pick: () => change({ merge: fresh.merge === merge ? undefined : merge }),
+        };
+      }),
       { key: 'name', show: commandRow('edit', '/name', 'Add a short name'), pick: () => setNaming(fresh.name ?? '') },
       {
         key: 'save',
@@ -587,7 +601,7 @@ export function Bar({ state }: { state: ServerState }) {
   const hint = hidden || !open || tagRows.length || completed ? undefined : suggested(choices, text, caret);
   const modelRows = hint?.rows.slice(0, FEW).map((c) => modelRow(hint, c, true)) ?? [];
   // Several lines, a link or an option can only mean a new task.
-  const optioned = fresh.mockup || fresh.cloud || fresh.workflow || fresh.save || lead || switched || named;
+  const optioned = fresh.mockup || fresh.cloud || fresh.merge || fresh.workflow || fresh.save || lead || switched || named;
   const typed = text.trim();
   const forced = !completed && !!(typed.includes('\n') || links.length || optioned || making);
   const hits = forced
@@ -856,7 +870,7 @@ export function Bar({ state }: { state: ServerState }) {
     const now = getUi().fresh;
     if (now.completed) return false;
     const isSet = [
-      ...(['workflow', 'mockup', 'save', 'cloud', 'lead', 'agent'] as const).filter((k) => now[k]),
+      ...(['workflow', 'mockup', 'save', 'cloud', 'merge', 'lead', 'agent'] as const).filter((k) => now[k]),
       // These words stay text.
       ...(state.cloud ? [] : ['cloud']),
       ...(now.cloud ? ['agent'] : []),
@@ -938,6 +952,10 @@ export function Bar({ state }: { state: ServerState }) {
     const remove = () => change({ cloud: false });
     tags.push({ key: 'cloud', tone: 'work', icon: 'cloud', label: 'Cloud', onOpen: remove, onRemove: remove });
   }
+  if (fresh.merge) {
+    const remove = () => change({ merge: undefined });
+    tags.push({ key: 'merge', tone: 'work', icon: MERGE[fresh.merge].icon, label: MERGE[fresh.merge].label, onOpen: remove, onRemove: remove });
+  }
   if (named)
     tags.push({
       key: 'name', tone: 'work', icon: 'edit', label: fresh.name!, about: 'Short name',
@@ -984,9 +1002,9 @@ export function Bar({ state }: { state: ServerState }) {
   /** Without a project it can only be saved. */
   async function send(save = saving) {
     if (completed || !draftOf('new') || (!chosen && !save) || blocked || sending) return;
-    const { workflow, mockup, cloud } = fresh;
+    const { workflow, mockup, cloud, merge } = fresh;
     const own = lead ?? (switched ? standard : undefined);
-    const data = { title: text, project: chosen ?? '', name: (fresh.name ?? '').trim(), mockup: !!mockup, cloud: !!cloud, workflow, lead: own && cloud ? { ...own, agent: 'cursor' } : own, links };
+    const data = { title: text, project: chosen ?? '', name: (fresh.name ?? '').trim(), mockup: !!mockup, cloud: !!cloud, automerge: merge && merge === 'auto', workflow, lead: own && cloud ? { ...own, agent: 'cursor' } : own, links };
     if (await task.create(data, !save)) close();
     else box.current?.focus(); // the disabled button lost it
   }

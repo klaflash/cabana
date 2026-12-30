@@ -10,11 +10,12 @@ from datetime import datetime
 from itertools import zip_longest
 
 from cabana.ops import Ops
-from cabana.store import Store
+from cabana.store import Store, automatic
 from cabana.workflows import Catalog, Step, checks_step
 
 UNSIZED = (Step("Build", "builder"),)  # until the workflow is known, or if its file is gone
 YOURS = "Your approval"
+BY_ITSELF = "Automatic approval"  # of a routine push
 # What follows the workflow's own steps, counted from its last one.
 FIX, TESTS, APPROVAL, OVER = range(4)
 
@@ -167,5 +168,6 @@ def steps_of(ops: Ops, t, agents: list[dict], line: str) -> list[dict]:
         out.append(by_lead(end + FIX, "Next part" if landed else "Make changes"))
     if project := ops.checked(t):
         out.append(by_lead(end + TESTS, checks_step(project)))
-    out.append(by_lead(end + APPROVAL, YOURS))
+    alone = any(automatic(i) for i in items) or (over and pushes and automatic(pushes[-1]))
+    out.append(by_lead(end + APPROVAL, BY_ITSELF if alone else YOURS))
     return out

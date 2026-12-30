@@ -17,7 +17,7 @@ KINDS = ("workflows", "agents")
 ORDER = ("quick", "simple", "complex", "epic")  # then your own, by name
 # Other commands in the bar, and "auto", which means that the lead chooses.
 TAKEN = {
-    *("auto", "cloud", "mockup", "model", "name", "save", "done", "guide"),
+    *("auto", "automerge", "ask", "cloud", "mockup", "model", "name", "save", "done", "guide"),
     *("claude", "cursor", "codex", "completed"),
 }
 MARKS = ("ask", "optional", "parts")  # what a step can have besides its role

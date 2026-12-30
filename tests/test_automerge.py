@@ -1,0 +1,176 @@
+"""Routine push requests that cabana approves by itself."""
+# ruff: noqa: F811
+
+import json
+from dataclasses import replace
+
+import pytest
+from conftest import sh
+from fastapi.testclient import TestClient
+from test_push import HOST, PR, configure, host, pushed, remote, request, tree  # noqa: F401
+
+from cabana import cli, config
+from cabana.config import CabanaError
+from cabana.store import automatic
+from cabana.supervisor import Supervisor
+from cabana.web.app import create_app, view
+
+
+def turn_on(ops, task):
+    ops.store.set("task", task, automerge=1)
+
+
+def test_a_routine_push_merges_without_you(ops, task, tree, remote, host):
+    turn_on(ops, task)
+    told = []
+    sup = Supervisor(ops, lambda *a: told.append(a))
+    q = ops.request_push(task, request(risks=["Slow on old phones."]))
+    assert automatic(ops.store.item(q))
+    sup.tick()
+    state = view(ops, sup, task)
+    assert not told and not state["items"]
+    [t] = state["tasks"]
+    assert (t["status"], t["line"], t["card"]) == ("working", "Pushing", False)
+    assert t["steps"][-1]["name"] == "Automatic approval"
+    assert not pushed(remote, ops, task)
+    ops.approve_routine()
+    assert pushed(remote, ops, task)
+    assert ops.store.task(task)["pr_url"] == PR
+    item = ops.store.item(q)
+    assert (item["state"], json.loads(item["payload"])["auto"]) == ("answered", True)
+    [d] = view(ops, sup, task)["detail"]["decisions"]
+    assert d["card"]["push"]["automatic"]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [{"major_risks": ["Deletes old logins."]}, {"before_merge": "Run it."}, {"visual": "v.png"}],
+)
+def test_these_still_ask(ops, task, tree, remote, host, tmp_path, changes):
+    turn_on(ops, task)
+    if "visual" in changes:
+        (tmp_path / "v.png").write_bytes(b"x")
+        changes = {"visual": str(tmp_path / "v.png")}
+    q = ops.request_push(task, request(**changes))
+    ops.approve_routine()
+    assert ops.store.item(q)["state"] == "open"
+    assert not pushed(remote, ops, task)
+
+
+def test_without_a_remote_it_asks(ops, task, tree, repo, host):
+    turn_on(ops, task)
+    sh("git", "remote", "remove", "origin", cwd=repo)
+    assert not automatic(ops.store.item(ops.request_push(task, request())))
+
+
+def test_a_message_the_agent_has_not_read_asks(ops, task, tree, host):
+    turn_on(ops, task)
+    ops.note(task, "Also change the title.")
+    assert not automatic(ops.store.item(ops.request_push(task, request())))
+    assert ops.store.pending(task)
+
+
+def test_a_failed_push_becomes_a_card(ops, task, tree, remote, host, capsys):
+    turn_on(ops, task)
+    host("echo no access >&2; exit 1")
+    q = ops.request_push(task, request())
+    ops.approve_routine()
+    told = []
+    sup = Supervisor(ops, lambda i, *_: told.append(i["id"]))
+    sup.tick()
+    assert told == [q]
+    [i] = view(ops, sup)["items"]
+    assert i["failed"] == "PR failed" and "no access" in i["push"]["error"]
+    host(f"echo {PR}")
+    ops.approve_routine()
+    assert ops.store.item(q)["state"] == "open"  # it is yours now
+    ops.approve(q)
+    assert not automatic(ops.store.item(q))
+
+
+@pytest.mark.parametrize(
+    ("shared", "project", "own", "want"),
+    [
+        (False, None, None, False),
+        (True, None, None, True),
+        (True, False, None, False),
+        (False, True, None, True),
+        (True, True, 0, False),
+        (False, False, 1, True),
+    ],
+)
+def test_the_task_wins_over_the_project_and_that_over_all(
+    ops,
+    task,
+    tree,
+    host,
+    shared,
+    project,
+    own,
+    want,
+):
+    ops.cfg.now = replace(ops.cfg.now, automerge=shared)
+    configure(ops, automerge=project)
+    ops.store.set("task", task, automerge=own)
+    assert automatic(ops.store.item(ops.request_push(task, request()))) is want
+
+
+def test_turning_it_on_leaves_waiting_cards_alone(ops, task, tree, remote, host):
+    q = ops.request_push(task, request())
+    turn_on(ops, task)
+    ops.approve_routine()
+    assert ops.store.item(q)["state"] == "open"
+
+
+BASE = """[models]
+lead = "a"
+cheap = "a"
+strong = "a"
+review = "a"
+
+[projects.app]  # mine
+path = "/x"
+runner_project = "app"
+"""
+
+
+@pytest.mark.parametrize("ends", ["\n", "\r\n"])
+def test_saving_the_settings(tmp_path, ends):
+    file = tmp_path / "config.toml"
+    file.write_bytes(BASE.replace("\n", ends).encode())
+    config.save_automerge(tmp_path, None, True)
+    config.save_automerge(tmp_path, "app", False)
+    now = config.load(tmp_path).now
+    assert (now.automerge, now.automerge_for("app")) == (True, False)
+    config.save_automerge(tmp_path, "app", None)
+    assert config.load(tmp_path).now.automerge_for("app") is True
+    assert "# mine" in file.read_text()
+    with pytest.raises(CabanaError, match="Unknown project"):
+        config.save_automerge(tmp_path, "nope", True)
+    with pytest.raises(CabanaError, match="Pick"):
+        config.save_automerge(tmp_path, None, None)
+
+
+def test_a_value_that_is_not_true_or_false_is_refused(tmp_path):
+    (tmp_path / "config.toml").write_text(BASE + 'automerge = "no"\n')
+    with pytest.raises(CabanaError, match="true or false"):
+        config.load(tmp_path)
+
+
+def test_the_page_sets_it_for_a_task(ops, sup):
+    client = TestClient(create_app(sup), base_url=HOST, headers={"origin": HOST})
+    for value in (True, False, None):
+        body = {"title": "Fix it", "project": "app", "automerge": value}
+        task = client.post("/api/tasks", json=body).json()["created"]
+        assert ops.store.task(task)["automerge"] == value
+
+
+def test_the_command_line_sets_it(ops, monkeypatch, repo, capsys):
+    monkeypatch.setattr(config, "load", lambda: ops.cfg)
+    monkeypatch.delenv("AO_SESSION_ID", raising=False)
+    for flags, want in ((["--automerge"], 1), (["--ask"], 0), ([], None)):
+        cli.run(cli.parser().parse_args(["new", "Fix it", "-p", "app", *flags]))
+        assert ops.store.tasks()[-1]["automerge"] == want
+    monkeypatch.setenv("AO_SESSION_ID", "s1")
+    with pytest.raises(CabanaError, match="for the user"):
+        cli.run(cli.parser().parse_args(["new", "Fix it", "-p", "app", "--automerge"]))

@@ -10,6 +10,7 @@ export type Spoken = { at: number; words: string; phrase: string } & (
   | { kind: 'workflow'; value: string }
   | { kind: 'lead'; value: Lead }
   | { kind: 'agent'; value: string }
+  | { kind: 'merge'; value: 'auto' | 'ask' }
   | { kind: 'mockup' | 'save' | 'cloud'; value: true }
 );
 type Meaning = Pick<Spoken, 'kind' | 'value'>;
@@ -19,7 +20,7 @@ const REPO = String.raw`\s+(?:project|repo|repository)`;
 const START = String.raw`(?<=^|[\s,.;:!?])`;
 /** A workflow's name may be said with spaces for its hyphens. The longest first. */
 const optionsOf = (workflows: string[]) => new RegExp(
-  `${START}(?:(?:make (?:it|this)|(slash)) (${[...workflows].sort((a, b) => b.length - a.length).map((w) => w.replaceAll('-', '[ -]')).join('|') || '(?!)'})|with a (mock-?up)|slash (mock-?up)|save (?:it|this) for (later)|slash (save)|slash (cloud)|run (?:it|this) in the (cloud)|slash (claude|cursor|codex)(?: code)?)(?![\\w-])`,
+  `${START}(?:(?:make (?:it|this)|(slash)) (${[...workflows].sort((a, b) => b.length - a.length).map((w) => w.replaceAll('-', '[ -]')).join('|') || '(?!)'})|with a (mock-?up)|slash (mock-?up)|save (?:it|this) for (later)|slash (save)|slash (cloud)|run (?:it|this) in the (cloud)|slash (auto[ -]?merge|ask)|slash (claude|cursor|codex)(?: code)?)(?![\\w-])`,
   'gi',
 );
 
@@ -48,11 +49,11 @@ export function cut(text: string, from: number, length: number, meaning: Meaning
 function option(text: string, agents: string[], workflows: string[], ended: boolean, set: ReadonlySet<string>, ignore: string[]) {
   const end = new RegExp(`^${stop(ended)}`);
   for (const m of text.matchAll(optionsOf(workflows))) {
-    const [phrase, slash, workflow, , mockup, , save, cloud, , named] = m;
+    const [phrase, slash, workflow, , mockup, , save, cloud, , merge, named] = m;
     const agent = named && agents.find((a) => commandOf(a) === named.toLowerCase());
     if (named && !agent) continue;
     // "Make it simple to use" is about the work. After "slash" it can only be an option.
-    const spoken = slash || mockup || save || cloud || agent;
+    const spoken = slash || mockup || save || cloud || merge || agent;
     const rest = text.slice(m.index + phrase.length);
     if (!end.test(rest) && !(spoken && /^\s/.test(rest))) continue;
     const meaning = (
@@ -60,6 +61,8 @@ function option(text: string, agents: string[], workflows: string[], ended: bool
         ? { kind: 'workflow', value: workflow.toLowerCase().replaceAll(' ', '-') }
         : agent
           ? { kind: 'agent', value: agent }
+          : merge
+          ? { kind: 'merge', value: /ask/i.test(merge) ? 'ask' : 'auto' }
           : { kind: /mock/i.test(phrase) ? 'mockup' : /cloud/i.test(phrase) ? 'cloud' : 'save', value: true }
     ) as Meaning;
     if (set.has(meaning.kind) || ignore.includes(keyOf(phrase))) continue;

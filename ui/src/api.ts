@@ -30,6 +30,7 @@ export interface Push {
   local: string | null; // without a remote, the branch it merges into
   repo: string | null; // the project it is for, if the task changes several
   more: boolean; // the agent goes on with the task after the merge
+  automatic: boolean; // cabana approved it by itself
   error: string | null;
   before_merge: string | null; // HTML
 }
@@ -163,6 +164,7 @@ export interface Detail {
   id: number;
   body: string; // HTML
   workflow: string | null; // null: the lead has not chosen yet
+  automerge: boolean | null; // null: as the settings say
   workflow_by: 'user' | 'lead' | null;
   summary: string; // HTML
   links: { url: string; note: string }[];
@@ -235,6 +237,7 @@ export interface Settings {
   all: Setup;
   quick: Record<string, string>; // by agent, only those with a fast model
   cloud: Record<Role | 'quick', string>; // of tasks on Cursor's servers
+  automerge: { all: boolean; projects: Record<string, boolean | null> }; // null: as `all`
   others: Record<string, Setup['models'] | null>; // agents that are not the one in `all`
   projects: Record<string, Setup & { own: boolean }>; // not own: the same as `all`
 }

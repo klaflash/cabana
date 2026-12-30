@@ -27,6 +27,12 @@ strong = "grok-4.7@high"
 review = "grok-4.7@high"
 quick  = "grok-4.7@low"
 
+# With true, routine pushes merge without asking you. You are still asked about a major risk, a picture or mockup, steps
+# to do first, and projects without GitHub or GitLab. A project can have its own `automerge`, and /automerge or /ask
+# sets it for one task.
+[push]
+automerge = false
+
 # Projects are added by "Add project" on the page or `cabana project add NAME PATH`.
 # Change agents and models under "Models" in the app, or here. Both take effect within seconds.
 # To run a project on another agent by hand, add these to it. Claude Code and Codex take the effort after an @.

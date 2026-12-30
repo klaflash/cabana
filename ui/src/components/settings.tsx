@@ -25,7 +25,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { matches } from '@/format';
 import { effortName, split } from '@/models';
 import { commandOf } from '@/spoken';
-import { loadModels, saveModels, saveProject, set, useUi } from '@/state';
+import { loadModels, saveAutomerge, saveModels, saveProject, set, useUi } from '@/state';
 
 const ROLES: [Role, string, string][] = [
   ['lead', 'Lead', 'Runs the task'],
@@ -52,9 +52,9 @@ const Section = ({ title, hidden, footer, children }: { title: string; hidden?: 
   </section>
 );
 
+type Values = readonly (readonly [string, string])[];
 /** One of a few values, applied at once. */
-function Choice({ look, label, of }: { look: 'theme' | 'counts'; label: string; of: readonly (readonly [string, string])[] }) {
-  const [value, setValue] = useState(lookOf(look) ?? of[0][0]);
+function Segments({ label, value, of, onPick }: { label: string; value: string; of: Values; onPick: (value: string) => void }) {
   return (
     <div role="group" data-row aria-label={label} className="flex gap-1 rounded-2xl border bg-background p-1">
       {of.map(([v, name]) => (
@@ -62,10 +62,7 @@ function Choice({ look, label, of }: { look: 'theme' | 'counts'; label: string; 
           key={v}
           type="button"
           aria-pressed={v === value}
-          onClick={() => {
-            setLook(look, v);
-            setValue(v);
-          }}
+          onClick={() => v !== value && onPick(v)}
           className="flex-1 rounded-lg py-1.75 text-sm text-muted-foreground hover:text-foreground aria-pressed:bg-sidebar-accent aria-pressed:font-medium aria-pressed:text-foreground"
         >
           {name}
@@ -75,8 +72,60 @@ function Choice({ look, label, of }: { look: 'theme' | 'counts'; label: string; 
   );
 }
 
+function Choice({ look, label, of }: { look: 'theme' | 'counts'; label: string; of: Values }) {
+  const [value, setValue] = useState(lookOf(look) ?? of[0][0]);
+  const pick = (v: string) => {
+    setLook(look, v);
+    setValue(v);
+  };
+  return <Segments label={label} value={value} of={of} onPick={pick} />;
+}
+
+const ASKS: Values = [['false', 'Ask me'], ['true', 'Automerge']];
+/** Whether routine pushes merge without asking, in all projects and in each one. */
+function Pushes() {
+  const [saved, setSaved] = useState<Saved['automerge']>();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    get<Saved>('/api/settings').then((s) => setSaved(s.automerge), (e: Error) => setError(e.message));
+  }, []);
+  if (!saved) return error && <p role="alert" className="text-sm text-bad wrap-anywhere">{error}</p>;
+  const pick = async (project: string | null, value: string) => {
+    const out = await saveAutomerge(project, value === 'null' ? null : value === 'true');
+    if (out?.settings) setSaved(out.settings.automerge);
+  };
+  const names = Object.keys(saved.projects);
+  return (
+    <>
+      <Row label="Routine pushes" hint="In all projects">
+        <Segments label="Routine pushes" value={`${saved.all}`} of={ASKS} onPick={(v) => void pick(null, v)} />
+      </Row>
+      <p className="text-sm/5 text-muted-foreground">
+        With automerge, work is pushed and merges once its checks pass. You are still asked if it has a major risk, a
+        picture or mockup, or steps to do first, and in projects without GitHub or GitLab. For one task, type /automerge
+        or /ask.
+      </p>
+      {names.length > 0 && (
+        <div className="grid gap-3.5 border-t pt-4">
+          {names.map((name) => (
+            <Row key={name} label={name}>
+              <Segments
+                label={`Routine pushes in ${name}`}
+                value={`${saved.projects[name]}`}
+                of={[['null', 'Same as all'], ...ASKS]}
+                onPick={(v) => void pick(name, v)}
+              />
+            </Row>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
 const SECTIONS: [string, IconName][] = [
   ['Models', 'cube'],
+  ['Pushes', 'pr'],
   ['Appearance', 'palette'],
   ['Guide', 'guide'],
 ];
@@ -122,6 +171,9 @@ export function Settings({ agent, at: first = 'Models', closed }: { agent?: stri
         </nav>
         <div className="min-h-0">
           <Models hidden={at !== 'Models'} agent={agent} />
+          <Section title="Pushes" hidden={at !== 'Pushes'}>
+            <Pushes />
+          </Section>
           <Section title="Appearance" hidden={at !== 'Appearance'}>
             <Row label="Theme">
               <Choice look="theme" label="Theme" of={THEMES} />

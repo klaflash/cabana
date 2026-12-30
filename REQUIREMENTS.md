@@ -12,7 +12,7 @@ Numbers are permanent. Never renumber or reuse them.
 ## Workflow
 
 - **RQ3** Repeatable, customizable workflows that act like skills or can call them.
-- **RQ4** You hand it a todo, and it researches, plans, builds, commits and pushes once you approve.
+- **RQ4** You hand it a todo, and it researches, plans, builds, commits and pushes once you approve. If you turn on automerge, routine work is pushed and merged without asking.
 - **RQ5** For UI work, it shows what the result will look like before building.
 - **RQ6** Several features at once on the same project, in separate worktrees, with their questions kept apart.
 - **RQ19** Scheduled workflows, eventually full environment upgrades with rollback.

@@ -78,6 +78,16 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--workflow", help="without it, the agent chooses")
     c.add_argument("--start", action="store_true")
     c.add_argument("--cloud", action="store_true", help="run it on Cursor's servers")
+    g = c.add_mutually_exclusive_group()
+    g.add_argument(
+        "--automerge",
+        action="store_true",
+        default=None,
+        help="merge routine work without asking you",
+    )
+    g.add_argument(
+        "--ask", dest="automerge", action="store_false", help="ask you before every push"
+    )
     c = cmd("ls", "what needs you, then tasks")
     c.add_argument("--all", action="store_true", help="include done tasks")
     cmd("show", "one task", "task")
@@ -421,6 +431,8 @@ def run(a) -> None:
         case "new":
             project = a.project or project_here(cfg)
             cfg.project(project)
+            if a.automerge and os.environ.get("AO_SESSION_ID"):
+                raise CabanaError("`--automerge` is for the user, not an agent.")
             if a.workflow:
                 workflows.Catalog(cfg.home).workflow(a.workflow)  # refuses an unknown one
             if a.cloud:
@@ -431,6 +443,7 @@ def run(a) -> None:
                     name=a.name,
                     workflow=a.workflow,
                     cloud=a.cloud,
+                    automerge=a.automerge,
                 )
                 for url in a.link:
                     store.add_link(task_id, url)

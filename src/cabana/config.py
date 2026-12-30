@@ -98,6 +98,7 @@ class Project:
     models: dict[str, str] = field(default_factory=dict)  # replaces [models], role by role
     # How it finds other projects on this computer: by project, an environment variable or a hint.
     finds: dict[str, str] = field(default_factory=dict)
+    automerge: bool | None = None  # None: the one in [push]
 
 
 @dataclass(frozen=True)
@@ -112,6 +113,11 @@ class Settings:
     agents: dict[str, dict[str, str]] = field(default_factory=dict)  # models of other agents
     quick: dict[str, str] = field(default_factory=lambda: dict(QUICK))  # by agent
     cloud: dict[str, str] = field(default_factory=lambda: dict(CLOUD))  # by role, and "quick"
+    automerge: bool = False  # routine pushes merge without asking you
+
+    def automerge_for(self, project: str) -> bool:
+        own = self.projects[project].automerge
+        return self.automerge if own is None else own
 
     def harness_for(self, project: str) -> str:
         p = self.projects.get(project)
@@ -236,6 +242,10 @@ def parse(home: Path, text: str) -> Config:
                 raise TypeError(f"{p.name}.models must be text")
             if not all(isinstance(how, str) and how.strip() for how in p.finds.values()):
                 raise TypeError(f"{p.name}.finds must be text")
+        automerge = raw.get("push", {}).get("automerge", False)
+        for x in (automerge, *(p.automerge for p in projects.values() if p.automerge is not None)):
+            if not isinstance(x, bool):
+                raise TypeError(f"automerge must be true or false, not {x!r}")
         port = raw.get("server", {}).get("port", 4317)
     # expanduser raises RuntimeError for a user that does not exist
     except (ValueError, KeyError, TypeError, AttributeError, RuntimeError) as e:
@@ -274,6 +284,7 @@ def parse(home: Path, text: str) -> Config:
         agents=agents,
         quick=quick,
         cloud=cloud,
+        automerge=automerge,
     )
     return Config(home, now, port)
 
@@ -311,6 +322,7 @@ def append_project(home: Path, p: Project) -> None:
     # A new project starts on the global agent and models.
     del values["harness"], values["models"]
     del values["finds"]  # you add this by hand
+    del values["automerge"]  # it starts as the settings say
     # JSON strings and string arrays are also valid TOML, except for a bare DEL.
     lines = [
         f"{k} = {json.dumps(v, ensure_ascii=False)}".replace("\x7f", "\\u007F")
@@ -358,6 +370,21 @@ def save_finds(home: Path, project: str, other: str, how: str) -> None:
                 f"{projects[project].finds[other]}. Only the user changes that."
             )
         text = edited_finds(text, project, other, how)
+        parse(home, text)
+        _write(home / "config.toml", text)
+
+
+def save_automerge(home: Path, project: str | None, value: bool | None) -> None:
+    """Whether routine pushes merge without asking you: in all projects, or in one. None is for a
+    project that goes back to what all use."""
+    with locked(home):
+        text = read(home)
+        old = parse(home, text).now
+        if project is not None:
+            old.project(project)  # refuses an unknown one
+        elif value is None:
+            raise CabanaError("Pick whether to ask.")
+        text = edited_automerge(text, project, value)
         parse(home, text)
         _write(home / "config.toml", text)
 
@@ -597,6 +624,22 @@ def edited_finds(text: str, project: str, other: str, how: str) -> str:
         _put(lines, (*table, "finds"), other, how)
     else:
         _put(lines, table, "finds", finds)
+    return _joined(lines, end, want)
+
+
+def edited_automerge(text: str, project: str | None, value: bool | None) -> str:
+    """The same for whether routine pushes merge without asking you."""
+    if "\r\n" in text and text.count("\r\n") == text.count("\n"):
+        return edited_automerge(text.replace("\r\n", "\n"), project, value).replace("\n", "\r\n")
+    want = copy.deepcopy(tomllib.loads(text))
+    own = want.setdefault("push", {}) if project is None else want["projects"][project]
+    own.pop("automerge", None)
+    if value is not None:
+        own["automerge"] = value
+    lines = text.split("\n")
+    end = lines.pop() if lines[-1] == "" else None
+    table = ("push",) if project is None else ("projects", project)
+    _put(lines, table, "automerge", value)
     return _joined(lines, end, want)
 
 

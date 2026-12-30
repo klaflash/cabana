@@ -29,11 +29,12 @@ from cabana.config import (
     agents_known,
     locked,
     save_all,
+    save_automerge,
     save_models,
 )
 from cabana.ops import Ops
 from cabana.runner.base import SessionStatus
-from cabana.store import Store, older_than
+from cabana.store import Store, automatic, older_than
 from cabana.supervisor import Supervisor
 from cabana.visuals import framed
 from cabana.web.steps import stage_of, steps_of
@@ -98,6 +99,11 @@ def failure(i) -> str | None:
     return "Merge failed" if p.get("local") else "Push failed"
 
 
+def needs_you(store: Store, task_id: int | None = None) -> list:
+    """The open items that need you."""
+    return [i for i in store.open_items(task_id) if not automatic(i)]
+
+
 def view_push(store: Store, i) -> dict | None:
     if i["kind"] != "push":
         return None
@@ -108,6 +114,7 @@ def view_push(store: Store, i) -> dict | None:
         "local": p.get("local"),
         "repo": p.get("repo"),
         "more": p.get("more", False),
+        "automatic": p.get("automatic", False),
         "error": p.get("error"),
         "before_merge": render(p["before_merge"]) if p.get("before_merge") else None,
     }
@@ -308,6 +315,8 @@ def task_status(store: Store, t, items: list, starting: bool) -> tuple[str, str]
         return t["state"], t["state"].capitalize() + reason
     if starting:
         return "working", "Starting"
+    if any(automatic(i) for i in store.open_items(t["id"])):
+        return "working", "Pushing"
     s = store.session(t["id"])
     if s is None:
         return "idle", "Not started"
@@ -331,7 +340,7 @@ def save_stages(ops: Ops, supervisor: Supervisor) -> None:
     for t in store.tasks():
         if not store.session(t["id"]):
             continue
-        items = sorted(store.open_items(t["id"]), key=lambda i: (RANK[i["kind"]], i["id"]))
+        items = sorted(needs_you(store, t["id"]), key=lambda i: (RANK[i["kind"]], i["id"]))
         agent = agent_status(store, t, items) if items else None
         line = (agent or task_status(store, t, items, starting=False))[1]
         steps = steps_of(ops, t, subagents_of(store, supervisor, t["id"]), line)
@@ -365,6 +374,7 @@ def view_task(ops: Ops, supervisor: Supervisor, t, line: str) -> dict:
         "body": typed.render(t["body"]),
         "workflow": t["workflow"],
         "workflow_by": t["workflow_by"],
+        "automerge": None if t["automerge"] is None else bool(t["automerge"]),
         "summary": render(t["summary"]) if t["summary"] else "",
         "links": [{"url": x["url"], "note": x["note"]} for x in store.links(t["id"])],
         "unsent": [m["body"] for m in store.notes(t["id"]) if not m["delivered_at"]],
@@ -421,6 +431,11 @@ def view_settings(now: Settings) -> dict:
         "agents": [{"id": k, "label": label} for k, label in names.items()],
         "quick": now.quick,  # of every project, by agent
         "cloud": now.cloud,  # by role, and "quick"
+        # Whether routine pushes merge without asking. A project without its own has null.
+        "automerge": {
+            "all": now.automerge,
+            "projects": {name: p.automerge for name, p in sorted(now.projects.items())},
+        },
         "all": {"agent": now.harness, "models": {r: now.models[r] for r in ROLES}},
         # The other agents, for tasks that you switch to one. null: not set yet.
         "others": {a: now.models_on(a) for a in names if a != now.harness},
@@ -444,7 +459,7 @@ def view(
     """The queue and the sidebar, plus one task's page when it is open."""
     store, now = ops.store, ops.cfg.now
     files = workflows.Catalog(ops.cfg.home)
-    items = sorted(store.open_items(), key=lambda i: (RANK[i["kind"]], i["id"]))
+    items = sorted(needs_you(store), key=lambda i: (RANK[i["kind"]], i["id"]))
     undelivered = []
     for m in store.pending():
         if m["error"] and m["kind"] != "followup":  # a follow-up shows its error in its own card
@@ -552,6 +567,7 @@ class NewTask(BaseModel):
     links: list[str] = []
     mockup: bool = False
     cloud: bool = False  # on Cursor's servers
+    automerge: bool | None = None  # None: as the settings say
     workflow: str | None = None  # None: the lead chooses
     lead: Lead | None = None  # None: the standard model
 
@@ -587,6 +603,11 @@ class AllModels(BaseModel):
     models: dict[str, dict[str, str]] = {}  # by agent, only those that change
     quick: dict[str, str] = {}  # the same
     cloud: dict[str, str] | None = None
+
+
+class Automerge(BaseModel):
+    project: str | None = None  # None: all projects
+    value: bool | None  # None: the project uses what all do
 
 
 class Repository(BaseModel):
@@ -812,6 +833,7 @@ def create_app(supervisor: Supervisor) -> FastAPI:
                     name=body.name,
                     workflow=body.workflow,
                     cloud=body.cloud,
+                    automerge=body.automerge,
                 )
                 for url in body.links:
                     ops.store.add_link(task_id, url)
@@ -925,6 +947,13 @@ def create_app(supervisor: Supervisor) -> FastAPI:
     @app.post("/api/settings")
     def save(body: AllModels, task: int | None = None):
         save_all(cfg.home, body.agent, body.models, body.quick, body.cloud)
+        cfg.reload()
+        with opened() as ops:
+            return shown(ops, task) | {"settings": view_settings(cfg.now)}
+
+    @app.post("/api/settings/automerge")
+    def set_automerge(body: Automerge, task: int | None = None):
+        save_automerge(cfg.home, body.project, body.value)
         cfg.reload()
         with opened() as ops:
             return shown(ops, task) | {"settings": view_settings(cfg.now)}

@@ -45,6 +45,7 @@ interface Ui {
     name?: string;
     mockup?: boolean;
     cloud?: boolean; // on Cursor's servers, which have their own models
+    merge?: 'auto' | 'ask'; // of routine pushes. Without it, as the settings say
     workflow?: string;
     agent?: string; // replaces the project's agent
     lead?: Lead; // counts only while the task is on the same agent. "cloud" is one here
@@ -310,6 +311,9 @@ export const saveModels = (all: { agent: string; models: Record<string, Setup['m
 /** Without a setup, the project goes back to what all projects use. */
 export const saveProject = (project: string, setup: Setup | null) =>
   post('settings', '/api/settings/project', { project, ...setup }, 'Saved');
+/** Whether routine pushes merge without asking. Without a project, in all of them. */
+export const saveAutomerge = (project: string | null, value: boolean | null) =>
+  post('settings', '/api/settings/automerge', { project, value }, 'Saved');
 
 const loading = new Set<string>();
 /** Ask for the models of an agent, or of "cloud". A list we already have stays if that fails. */

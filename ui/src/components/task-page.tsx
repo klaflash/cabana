@@ -238,6 +238,9 @@ export function TaskPage({ id, state }: { id: number; state: ServerState }) {
             </span>
           </Mute>
         )}
+        {d.automerge !== null && (
+          <Mute title="Your choice for this task">{d.automerge ? 'Automerge' : 'Asks before every push'}</Mute>
+        )}
         {d.chat && !items.length && <Mute>Chat {d.chat}</Mute>}
         {d.workflow && (
           <Mute title="Task workflow">

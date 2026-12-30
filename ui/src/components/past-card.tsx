@@ -15,6 +15,7 @@ import { age } from '@/format';
 export function PastCard({ card: i, open = false }: { card: Answered; open?: boolean }) {
   const picked = i.options.find((o) => o.key === i.picked);
   const pr = i.push && /^Approved\. (https:\S+)$/.exec(i.answer)?.[1];
+  const approved = i.push?.automatic ? 'Approved automatically' : 'Approved';
   const merged = !!i.push?.local && /^Merged into \S+ as [0-9a-f]+\.$/.test(i.answer);
   return (
     <Collapsible defaultOpen={open} className="my-1.5 rounded-4xl border border-card-border bg-card">
@@ -24,7 +25,7 @@ export function PastCard({ card: i, open = false }: { card: Answered; open?: boo
         </span>
         <span className="flex-1">
           <span className="block font-medium wrap-anywhere">{i.title}</span>
-          <Sub className="truncate">{pr ? 'Approved' : (picked?.label ?? i.answer)}</Sub>
+          <Sub className="truncate">{pr ? approved : (picked?.label ?? i.answer)}</Sub>
         </span>
         <Sub className="tabular-nums">{age(i.answered_at)}</Sub>
       </CollapsibleTrigger>
@@ -49,7 +50,7 @@ export function PastCard({ card: i, open = false }: { card: Answered; open?: boo
         )}
         {pr ? (
           <div className="mt-3 flex items-center gap-3">
-            <Tag tone="ok">Approved</Tag>
+            <Tag tone="ok">{approved}</Tag>
             <External href={pr} className={buttonVariants({ variant: 'outline' })}>
               View PR
             </External>

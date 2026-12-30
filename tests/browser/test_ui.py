@@ -395,7 +395,7 @@ def test_arrows_move_through_the_settings(w, ui):
     focused(page, dialog.get_by_role("combobox", name="Default agent"))
     press(page, "ArrowDown")
     focused(page, models_tab(dialog, "Cursor"))
-    press(page, "ArrowLeft", "ArrowDown", "Enter", "ArrowRight")
+    press(page, "ArrowLeft", "ArrowDown", "ArrowDown", "Enter", "ArrowRight")
     focused(page, dialog.get_by_role("group", name="Theme").locator("[aria-pressed=true]"))
 
 
@@ -5120,3 +5120,60 @@ def test_a_push_names_its_repository_and_says_if_more_follows(w, ui):
     )
     expect(main.get_by_text("Repository:")).to_have_count(0)
     expect(main.get_by_text("More follows after this")).to_have_count(0)
+
+
+@pytest.mark.parametrize(
+    ("command", "label", "says", "value"),
+    [("automerge", "Automerge", "Automerge", 1), ("ask", "Ask first", "Asks before every push", 0)],
+)
+def test_whether_one_task_asks_before_a_push(w, ui, command, label, says, value):
+    page = ui()
+    bar = composer(page)
+    page.keyboard.type(f"/{command}")
+    page.keyboard.press("Enter")
+    tagged(bar, label)
+    page.keyboard.type("Fix the footer @app")
+    page.keyboard.press("Enter")
+    page.keyboard.press("Enter")
+    expect(heading(page, "Fix the footer")).to_be_visible()
+    expect(page.get_by_title("Your choice for this task")).to_have_text(says)
+    [t] = w.store.tasks()
+    assert t["automerge"] == value
+
+
+@pytest.mark.parametrize(("said", "label"), [("auto merge", "Automerge"), ("ask", "Ask first")])
+def test_automerge_in_plain_words(w, ui, said, label):
+    page = ui()
+    bar = composer(page)
+    page.keyboard.insert_text(f"Fix the footer, slash {said}.")
+    page.keyboard.press("Enter")
+    tagged(bar, label)
+    expect(bar.get_by_label("Search or describe a task")).to_have_value("Fix the footer.")
+
+
+def test_automerge_in_the_settings(w, ui):
+    page = ui()
+    dialog = models_dialog(page)
+    button(dialog, "Pushes").click()
+    shared = dialog.get_by_role("group", name="Routine pushes", exact=True)
+    own = dialog.get_by_role("group", name="Routine pushes in app", exact=True)
+    expect(button(shared, "Ask me")).to_have_attribute("aria-pressed", "true")
+    expect(button(own, "Same as all")).to_have_attribute("aria-pressed", "true")
+    button(shared, "Automerge").click()
+    expect(button(shared, "Automerge")).to_have_attribute("aria-pressed", "true")
+    button(own, "Ask me").click()
+    expect(button(own, "Ask me")).to_have_attribute("aria-pressed", "true")
+    now = w.ops.cfg.now
+    assert (now.automerge, now.automerge_for("app")) == (True, False)
+
+
+def test_a_push_approved_by_itself_says_so(w, ui):
+    t = w.task()
+    w.request_push(t, automatic=True)
+    page = ui(f"#task/{t}")
+    main = page.get_by_role("main")
+    expect(main.get_by_text("Pushing", exact=True).first).to_be_visible()
+    expect(main.get_by_role("button", name="Approve and merge")).to_have_count(0)
+    w.ops.approve_routine()
+    main.get_by_role("button", name="Decisions 1").click()
+    expect(main.get_by_text("Approved automatically").first).to_be_visible()

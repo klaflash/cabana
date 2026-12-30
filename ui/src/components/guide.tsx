@@ -64,6 +64,7 @@ export function Guide({ toModels }: { toModels: () => void }) {
           <Command name="/name">Name a task</Command>
           <Command name="/mockup">Preview a design first</Command>
           <Command name="/cloud">Run on Cursor’s servers</Command>
+          <Command name="/automerge">Merge routine work without asking</Command>
           <Command name="/done">Search completed tasks</Command>
         </dl>
       </Part>
@@ -144,7 +145,7 @@ export function Guide({ toModels }: { toModels: () => void }) {
       <Part title="Queue">
         <ul>
           <Line mark={<Icon name="queue" className="size-4" />}>Everything that needs you. Answer, or ask first.</Line>
-          <Line mark={<Icon name="pr" className="size-4" />}>Nothing is pushed until you approve.</Line>
+          <Line mark={<Icon name="pr" className="size-4" />}>You approve each push, unless automerge is on.</Line>
           <Line mark={<Icon name="check" className="size-4" />}>Approved work merges once its checks pass.</Line>
         </ul>
       </Part>

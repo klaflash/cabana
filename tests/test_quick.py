@@ -224,13 +224,13 @@ def test_the_upgrade_turns_levels_into_workflows(tmp_path):
             "  workflow TEXT NOT NULL,\n  level TEXT CHECK (level IN ('simple','complex')),\n"
             "  level_by TEXT CHECK (level_by IN ('user','lead')),\n",
         )
-        .replace("  cloud INTEGER NOT NULL DEFAULT 0,\n", "")
+        .replace("  cloud INTEGER NOT NULL DEFAULT 0,\n  automerge INTEGER,\n", "")
         .replace(
             "  agent TEXT,\n  run_id TEXT,\n  rejected INTEGER NOT NULL DEFAULT 0,\n  cost REAL\n",
             "  agent TEXT\n",
         )
         .replace(MIGRATIONS[15][0] + ";\n", "")
-        .replace("user_version = 16", "user_version = 12")
+        .replace("user_version = 17", "user_version = 12")
     )
     for level in ("simple", "complex", None):
         db.execute(

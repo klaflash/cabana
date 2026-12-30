@@ -13,7 +13,7 @@ from cabana.config import CabanaError, lock, locked
 from cabana.notify import notify
 from cabana.ops import Ops
 from cabana.runner.base import FINISHED, Cost, SessionStatus, Subagent
-from cabana.store import Store, now, older_than
+from cabana.store import Store, automatic, now, older_than
 
 POLL_SECONDS = 5
 PR_SECONDS = 5  # between looks at a pull request that changed in the last FRESH_SECONDS
@@ -156,7 +156,7 @@ class Supervisor:
 
     def _notify(self) -> None:
         for i in self.store.open_items() if self.notify else []:
-            if i["notified_at"] is None:
+            if i["notified_at"] is None and not automatic(i):
                 self.store.set("item", i["id"], notified_at=now())  # first, so it never repeats
                 self.notify(i, self.store.task(i["task_id"]), self.ops.cfg.port)
 
@@ -216,6 +216,7 @@ def watch_loop(ops: Ops) -> None:
     look = 0.0
     while True:
         try:
+            ops.approve_routine()
             watch_prs(ops, seen, pace)
             ops.clear_branches()
             update.start(ops)

@@ -30,6 +30,7 @@ CREATE TABLE task (
   done_at TEXT,
   cancelled INTEGER NOT NULL DEFAULT 0,
   cloud INTEGER NOT NULL DEFAULT 0,
+  automerge INTEGER,
   summary TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -109,7 +110,7 @@ CREATE TABLE repo (
   created_at TEXT NOT NULL,
   UNIQUE (task_id, project)
 );
-PRAGMA user_version = 16;
+PRAGMA user_version = 17;
 """
 # One entry per version: MIGRATIONS[1] turns version 1 into 2.
 MIGRATIONS = {
@@ -185,8 +186,10 @@ MIGRATIONS = {
   UNIQUE (task_id, project)
 )"""
     ],
+    # 1: routine pushes merge without asking you. 0: they ask. NULL: as the settings say.
+    16: ["ALTER TABLE task ADD COLUMN automerge INTEGER"],
 }
-VERSION = 16
+VERSION = 17
 NAME_LIMIT = 28
 POINTS = {"risk": "R", "decided": "D"}  # event kinds that get a code on the cards
 
@@ -218,6 +221,11 @@ SHIPPED = (
     "kind = 'push' AND state = 'answered' "
     "AND (answer GLOB 'Approved. http*' OR answer GLOB 'Merged into * as *')"
 )
+
+
+def automatic(item) -> bool:
+    """A push request that cabana approves by itself, so it never waits for you."""
+    return item["kind"] == "push" and bool(json.loads(item["payload"] or "{}").get("automatic"))
 
 
 class Store:
@@ -286,6 +294,7 @@ class Store:
         name: str = "",
         workflow: str | None = None,
         cloud: bool = False,
+        automerge: bool | None = None,
     ) -> int:
         """Without a workflow, the lead chooses it. An empty project waits until you pick one."""
         if not title.strip():
@@ -300,6 +309,7 @@ class Store:
             workflow=workflow,
             workflow_by="user" if workflow else None,
             cloud=int(cloud),
+            automerge=None if automerge is None else int(automerge),
             created_at=t,
             updated_at=t,
         )

@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
@@ -15,7 +16,7 @@ from cabana import cloud, config, forge, local, projects, prompts, repos
 from cabana.config import FAST_MODE, CabanaError, Config, Project, agents_known, locked
 from cabana.runner.base import FINISHED, Runner, SessionLost, SessionStatus
 from cabana.runner.cursor_cloud import CursorCloud
-from cabana.store import Store, now, older_than
+from cabana.store import Store, automatic, now, older_than
 from cabana.visuals import chat_page
 from cabana.workflows import Catalog, checks_step
 from cabana.worktree import block_push, git, keep_fast, worktree_for
@@ -945,6 +946,34 @@ class Ops:
             self.store.event(task_id, "chat", f"Not closed after the push: {e}")
         return url
 
+    def approve_routine(self) -> None:
+        """Approve the push requests that need no look from you. One that fails becomes a card."""
+        for i in self.store.open_items():
+            if not automatic(i):
+                continue
+            try:
+                with locked(self.cfg.home, "work", shared=True):  # an update waits for it
+                    self.approve(i["id"])
+            except Exception as e:  # any failure must reach you
+                with self.store.tx():
+                    item = self.store.item(i["id"])
+                    if item["state"] == "open":
+                        p = json.loads(item["payload"])
+                        p.pop("automatic", None)
+                        p.setdefault("error", str(e))
+                        self.store.set("item", i["id"], payload=json.dumps(p))
+                if not isinstance(e, CabanaError):
+                    raise
+                print(f"T{i['task_id']}: not merged by itself: {e}", file=sys.stderr, flush=True)
+
+    def _routine(self, task_id: int, project: str, payload: dict, visual) -> bool:
+        """Whether a push request can go ahead without you."""
+        own = self.store.task(task_id)["automerge"]
+        on = self.cfg.now.automerge_for(project) if own is None else bool(own)
+        looks = payload["major"] or payload["before_merge"] or payload.get("local") or visual
+        # What you wrote to the agent while it worked would be lost with its chat.
+        return on and not looks and not self.store.pending(task_id)
+
     def _merge_local(self, item_id: int, project: Project, branch: str) -> str:
         """Merge the approved commit into the local base branch, and finish the task unless more is
         to follow."""
@@ -1700,6 +1729,8 @@ class Ops:
             self.store.set("task", task_id, summary=summary)
             self.store.end_turn(task_id)
             payload |= self._number(task_id, points)
+            if self._routine(task_id, name, payload, visual):
+                payload["automatic"] = True
             item_id = self.store.add_item(
                 task_id, "push", title.strip(), brief, payload=json.dumps(payload)
             )

@@ -282,6 +282,7 @@ def test_browser_shows_the_facts_and_approves(ops, task, tree, remote, host, sup
         "local": None,
         "repo": None,
         "more": False,
+        "automatic": False,
         "before_merge": None,
         "error": None,
     }
