@@ -96,6 +96,8 @@ class Project:
     setup: list[str] = field(default_factory=list)
     harness: str = ""  # empty uses the one in [runner]
     models: dict[str, str] = field(default_factory=dict)  # replaces [models], role by role
+    # How it finds other projects on this computer: by project, an environment variable or a hint.
+    finds: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -232,6 +234,8 @@ def parse(home: Path, text: str) -> Config:
         for p in projects.values():
             if not all(isinstance(m, str) for m in p.models.values()):
                 raise TypeError(f"{p.name}.models must be text")
+            if not all(isinstance(how, str) and how.strip() for how in p.finds.values()):
+                raise TypeError(f"{p.name}.finds must be text")
         port = raw.get("server", {}).get("port", 4317)
     # expanduser raises RuntimeError for a user that does not exist
     except (ValueError, KeyError, TypeError, AttributeError, RuntimeError) as e:
@@ -306,6 +310,7 @@ def append_project(home: Path, p: Project) -> None:
     del values["name"]
     # A new project starts on the global agent and models.
     del values["harness"], values["models"]
+    del values["finds"]  # you add this by hand
     # JSON strings and string arrays are also valid TOML, except for a bare DEL.
     lines = [
         f"{k} = {json.dumps(v, ensure_ascii=False)}".replace("\x7f", "\\u007F")

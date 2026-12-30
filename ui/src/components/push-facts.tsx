@@ -4,10 +4,11 @@ import { Md, Sub } from '@/components/text';
 
 /** What you approve: the checks and the size of the change. */
 export function PushFacts({ push }: { push: Push }) {
-  const { checks, files, added, removed, commit, error, before_merge, local } = push;
+  const { checks, files, added, removed, commit, error, before_merge, local, repo, more } = push;
   return (
     <>
       <div className="mt-3.5 flex flex-wrap gap-x-5 gap-y-1 text-sm">
+        {repo && <span className="font-label">Repository: {repo}</span>}
         {checks.map((c) => (
           <span key={c} className="flex items-center gap-1.5">
             <Icon name="ok" tone="ok" />
@@ -23,6 +24,7 @@ export function PushFacts({ push }: { push: Push }) {
         <span>{`${files} ${files === 1 ? 'file' : 'files'}, +${added} −${removed}`}</span>
         <span>{commit}</span>
         {local && <span>Merges into local {local}</span>}
+        {more && <span>More follows after this</span>}
       </div>
       {before_merge && (
         <div className="mt-8">

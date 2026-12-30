@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from cabana import cli, config
 from cabana.config import QUICK, CabanaError, check_cursor, has_cursor
-from cabana.store import SCHEMA, Store
+from cabana.store import MIGRATIONS, SCHEMA, Store
 from cabana.web.app import create_app
 from cabana.worktree import git, keep_fast
 
@@ -229,7 +229,8 @@ def test_the_upgrade_turns_levels_into_workflows(tmp_path):
             "  agent TEXT,\n  run_id TEXT,\n  rejected INTEGER NOT NULL DEFAULT 0,\n  cost REAL\n",
             "  agent TEXT\n",
         )
-        .replace("user_version = 15", "user_version = 12")
+        .replace(MIGRATIONS[15][0] + ";\n", "")
+        .replace("user_version = 16", "user_version = 12")
     )
     for level in ("simple", "complex", None):
         db.execute(

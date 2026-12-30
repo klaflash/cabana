@@ -28,6 +28,8 @@ export interface Push {
   commit: string;
   pushed: boolean;
   local: string | null; // without a remote, the branch it merges into
+  repo: string | null; // the project it is for, if the task changes several
+  more: boolean; // the agent goes on with the task after the merge
   error: string | null;
   before_merge: string | null; // HTML
 }
@@ -169,7 +171,7 @@ export interface Detail {
   branch: string | null;
   pr_url: string | null;
   merged: boolean; // its pull request
-  kept: string | null; // why a cancelled task's folder and branch are still there, and where
+  kept: string | null; // why folders and branches of a task that is over are still there, and where
   wake_at: string | null;
   waiting: string | null;
   chat: 'open' | 'closed' | null;

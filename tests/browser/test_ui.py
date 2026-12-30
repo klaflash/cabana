@@ -5084,3 +5084,19 @@ def test_the_cloud_in_the_settings(w, ui):
     expect(button(panel, "Connect: Cloud agents")).to_be_visible()
     expect(panel.get_by_text("composer-3")).to_be_visible()
     assert w.cloud.saved is None
+
+
+def test_a_push_names_its_repository_and_says_if_more_follows(w, ui):
+    t = w.task()
+    q = w.request_push(t, repo="app", more=True)
+    page = ui()
+    main = page.get_by_role("main")
+    expect(main.get_by_text("Repository: app", exact=True)).to_be_visible()
+    expect(main.get_by_text("More follows after this", exact=True)).to_be_visible()
+    w.store.set(
+        "item",
+        q,
+        payload=json.dumps(json.loads(w.store.item(q)["payload"]) | {"repo": None, "more": False}),
+    )
+    expect(main.get_by_text("Repository:")).to_have_count(0)
+    expect(main.get_by_text("More follows after this")).to_have_count(0)

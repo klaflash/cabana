@@ -54,8 +54,8 @@ These commands become extra fields of the report:
   your turn for it. It knows the task as it was when you started, so pass on later answers. List each one in
   `"helpers"`: `[{"role": "builder", "doing": "a few words"}]`, once, in the report of the turn it ran in.
   There is no `--worktree` here, so run sub-agents that change files one after another.
-- `cabana request-project`: not possible here. Use `ask` or `tell` to say which repository the user should add
-  with Add project in cabana.
+- `cabana repo` and `cabana request-project`: not possible here. This task changes one repository. If another must
+  change too, say so with `ask` or `tell`, so that the user can start a task for it on their computer.
 - `cabana step`, `cabana context` and `cabana answered`: leave them out.
 
 Work on the branch that is checked out. Never create or switch branches, never touch the base branch, never open

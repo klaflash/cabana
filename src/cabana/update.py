@@ -114,7 +114,7 @@ def start(ops: Ops) -> None:
         t["id"]
         for t in store.tasks(include_done=True)
         if t["state"] == "done"
-        and t["project"] in own
+        and own & {t["project"], *(r["project"] for r in store.repos(t["id"]))}
         and json.loads(t["pr"] or "{}").get("state") == "merged"
         and not store.events(t["id"], "update")
     ]

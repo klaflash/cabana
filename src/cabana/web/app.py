@@ -106,6 +106,8 @@ def view_push(store: Store, i) -> dict | None:
         "commit": p["commit"][:7],
         "pushed": p.get("pushed", False),
         "local": p.get("local"),
+        "repo": p.get("repo"),
+        "more": p.get("more", False),
         "error": p.get("error"),
         "before_merge": render(p["before_merge"]) if p.get("before_merge") else None,
     }
@@ -369,7 +371,7 @@ def view_task(ops: Ops, supervisor: Supervisor, t, line: str) -> dict:
         "decisions": [d for _, d in reversed(decisions)],  # newest first
         "branch": t["branch"],
         "pr_url": t["pr_url"],
-        "merged": json.loads(t["pr"] or "{}").get("state") == "merged",
+        "merged": ops.merged(t),
         "kept": kept[-1]["body"] if kept else None,
         "wake_at": t["wake_at"],
         "waiting": f"{t['state'].capitalize()}: {t['waiting_on'] or 'no reason given'}"

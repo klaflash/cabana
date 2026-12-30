@@ -182,7 +182,7 @@ def test_request_needs_clean_passing_work(ops, task, tree):
 def test_the_test_run_is_recorded_while_it_lasts(ops, task, tree, monkeypatch, passes):
     during = []
 
-    def check(tree, command):
+    def check(tree, command, env):
         during.append(ops.store.session(task)["checks_pid"])
         if not passes:
             raise CabanaError("failed")
@@ -280,6 +280,8 @@ def test_browser_shows_the_facts_and_approves(ops, task, tree, remote, host, sup
         "commit": commit,
         "pushed": False,
         "local": None,
+        "repo": None,
+        "more": False,
         "before_merge": None,
         "error": None,
     }

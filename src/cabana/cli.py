@@ -139,6 +139,7 @@ def parser() -> argparse.ArgumentParser:
     cmd("decided", "agent: record a decision made alone", "task", "text")
     cmd("request-push", "agent: ask to push or merge the committed work, JSON on stdin", "task")
     cmd("request-project", "agent: ask to add another repository, JSON on stdin", "task")
+    cmd("repo", "agent: open another project's repository for this task", "task", "project")
     cmd("worktree-setup", "ao: stop agents in this worktree from pushing")
     cmd("done-step", "agent: finished with nothing to push or merge, summary on stdin", "task")
     return p
@@ -175,8 +176,12 @@ def show_item(store: Store, i) -> None:
         if p.get("error"):
             what = "PR" if p.get("pushed") else "Merge" if p.get("local") else "Push"
             print(f"  {what} failed: {p['error']}")
+        if p.get("repo"):
+            print(f"  Repository: {p['repo']}")
         if p.get("local"):
             print(f"  Merges into local {p['local']}")
+        if p.get("more"):
+            print("  More follows after this merge")
         if p.get("before_merge"):
             when = "Do this before you approve" if p.get("local") else "Before merging"
             print(f"  {when}: {p['before_merge']}")
@@ -510,6 +515,7 @@ def run(a) -> None:
             "ask"
             | "request-push"
             | "request-project"
+            | "repo"
             | "done-step"
             | "decided"
             | "reply"
@@ -542,6 +548,8 @@ def agent(store: Store, ops: Ops, a) -> None:
     elif a.cmd == "request-project":
         item_id = ops.request_project(task_id, sys.stdin.read())
         print(f"Asked Q{item_id}. The user answers in cabana. End your turn now.")
+    elif a.cmd == "repo":
+        print(ops.open_repo(task_id, a.project))
     elif a.cmd == "done-step":
         print(f"Reported as Q{ops.done_step(task_id, sys.stdin.read())}. End your turn now.")
     elif a.cmd == "subagent":

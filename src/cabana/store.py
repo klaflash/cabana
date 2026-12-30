@@ -100,7 +100,16 @@ CREATE TABLE subagent (
   runner_id TEXT PRIMARY KEY,
   done_at TEXT NOT NULL
 );
-PRAGMA user_version = 15;
+CREATE TABLE repo (
+  id INTEGER PRIMARY KEY,
+  task_id INTEGER NOT NULL REFERENCES task(id),
+  project TEXT NOT NULL,
+  branch TEXT NOT NULL,
+  folder TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE (task_id, project)
+);
+PRAGMA user_version = 16;
 """
 # One entry per version: MIGRATIONS[1] turns version 1 into 2.
 MIGRATIONS = {
@@ -165,8 +174,19 @@ MIGRATIONS = {
         "ALTER TABLE session ADD COLUMN rejected INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE session ADD COLUMN cost REAL",
     ],
+    15: [  # the other repositories that a task changes. Its own is in `task`
+        """CREATE TABLE repo (
+  id INTEGER PRIMARY KEY,
+  task_id INTEGER NOT NULL REFERENCES task(id),
+  project TEXT NOT NULL,
+  branch TEXT NOT NULL,
+  folder TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE (task_id, project)
+)"""
+    ],
 }
-VERSION = 15
+VERSION = 16
 NAME_LIMIT = 28
 POINTS = {"risk": "R", "decided": "D"}  # event kinds that get a code on the cards
 
@@ -303,7 +323,7 @@ class Store:
 
     def delete_task(self, task_id: int) -> None:
         """Only for a task without a chat."""
-        for table in ("message", "item", "link", "event"):
+        for table in ("message", "item", "link", "event", "repo"):
             self.db.execute(f"DELETE FROM {table} WHERE task_id = ?", (task_id,))
         self.db.execute("DELETE FROM task WHERE id = ?", (task_id,))
 
@@ -367,6 +387,14 @@ class Store:
                 if since < p["at"] and (not until or p["at"] <= until)
             ],
         }
+
+    # other repositories
+    def add_repo(self, task_id: int, project: str, branch: str, folder: Path) -> None:
+        values = {"project": project, "branch": branch, "folder": str(folder)}
+        self._add("repo", task_id=task_id, created_at=now(), **values)
+
+    def repos(self, task_id: int) -> list[sqlite3.Row]:
+        return self.all("SELECT * FROM repo WHERE task_id = ? ORDER BY id", task_id)
 
     # sub-agents
     def subagent_done(self, runner_id: str, at: str) -> None:
@@ -530,12 +558,16 @@ class Store:
         )
 
     def pr_open(self, task_id: int) -> bool:
-        """The last thing that happened is that you approved a push, so its PR is what is left."""
+        """The last thing that happened is that you approved a push, so its PR is what is left. Not
+        if the task went on after it, which `over` says."""
         last = self.one(
             "SELECT * FROM item WHERE task_id = ? AND kind != 'reminder' ORDER BY id DESC", task_id
         )
         return bool(
-            last and last["kind"] == "push" and (last["answer"] or "").startswith("Approved. ")
+            last
+            and last["kind"] == "push"
+            and (last["answer"] or "").startswith("Approved. ")
+            and not json.loads(last["payload"] or "{}").get("over")
         )
 
     def pipeline_item(self, task_id: int) -> sqlite3.Row | None:

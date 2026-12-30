@@ -494,7 +494,7 @@ def test_an_agent_asks_to_add_a_repository(lead, runner, tmp_path):
     assert (p.setup, p.test, p.lint) == (["npm ci"], ["npm test", "echo `date`"], [])
     assert "api" in [name for name, _ in runner.registered]
     [m] = ops.store.pending(task)
-    assert "-p api" in m["body"] and "without `--start`" in m["body"]
+    assert f"`cabana repo T{task} api`" in m["body"]
 
 
 @pytest.mark.parametrize("said", ["b", "Yes, but not now", "a. Something else"])
@@ -528,7 +528,7 @@ def test_a_repository_that_cannot_be_added_keeps_the_card(lead, runner, tmp_path
     runner.down = False
     projects.add(ops.cfg, runner, tmp_path / "code/api", "backend", "trunk")  # by yourself
     ops.answer(q, "a")
-    assert "-p backend" in ops.store.pending(task)[0]["body"]
+    assert f"`cabana repo T{task} backend`" in ops.store.pending(task)[0]["body"]
 
 
 def test_the_page_adds_the_repository(lead, tmp_path):

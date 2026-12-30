@@ -134,11 +134,12 @@ Skip visuals when words are enough. Save the files outside the repository.
 
 ## When another repository must change too
 
-This task pushes only its own repository. Never change another one, and never tell the user to push it by hand.
+Never tell the user to push another repository by hand.
 
-- If it is already a project in `cabana`, save the change as its own task: `cabana new "..." -p NAME --name "..."
-  --body "..."`, without `--start`. Give the user its number in your next report.
-- If it is not, ask to add it. Find its commands in its README, package file and CI, and send `[]` for what it
+- If the task needs it, open it with `cabana repo T12 NAME`. The next section says how to go on.
+- If the other change is useful but this task works without it, save it as its own task: `cabana new "..." -p NAME
+  --name "..." --body "..."`, without `--start`. Give the user its number in your next report.
+- If it is not a project in `cabana` yet, ask to add it. Find its commands in its README, package file and CI, and send `[]` for what it
   does not have. The user sees exactly these commands, and `cabana` finds the base branch and remote itself.
 
 ```sh
@@ -156,6 +157,28 @@ EOF
 
 `why` is at most 40 words. `cabana` tells you what to do once the user answers. They answer this one in cabana,
 not in this chat. If the repository is not on this computer, ask the user to add it with Add project in cabana.
+
+## Change several repositories in one task
+
+```sh
+cabana repo T12 api
+```
+
+This gives you a folder and branch in that repository, sets it up and prints what you need to know about each one. Run it
+before your first push request. Running it again only prints. Commit in each folder separately. Sub-agents get
+the same list, but `--worktree` works only for the task's own repository.
+
+- Before you ask for any push, test the changes together on this computer: point one repository at your folder of the
+  other, as `cabana repo` says, and run its tests. If it does not say how, find out and tell the user what to add
+  under `finds` in `config.toml`.
+- Pushes run one after another. Choose the order so that nothing breaks in between: the first change must work with both
+  the old and the new version of the second.
+- Each push request also takes `"repo": "api"` and `"last"`. Send `"last": false` while more is to follow, also in the
+  same repository, and `true` only if the whole change is done once this one is merged. Then end your turn.
+- `cabana` wakes you when the pull request is merged and its pipeline has passed, or when a check failed. Go on from
+  there. If you learn only then that nothing is left, use `cabana done-step`.
+- If the second repository fails after the first is merged, the first is already live. Fix the second, or make the first
+  work with both. Only if neither is possible, prepare a revert of the first with `git revert` and request its push.
 
 ## When the user answers in this chat
 
@@ -216,6 +239,8 @@ Two optional fields:
 - `"before_merge": "..."`: the exact steps the user must do before the merge, such as applying a
   database migration. The merge then waits for them. Without a remote, the user does them before
   approving. The card shows them, so do not repeat them in the brief or risks. Use it only for such steps, not for "please test".
+
+If more pushes follow this one, or the task has several repositories, also send `"last"`, as described above.
 
 Do not commit after requesting.
 If the user approves in this chat, tell them to approve it in cabana.

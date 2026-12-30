@@ -61,6 +61,19 @@ Sub-agent roles are files in `~/.cabana/agents/`, with the keys `description`, `
 
 `cabana workflows` lists them and says what is wrong with a file. An update never replaces a file you changed: it tells you there is a newer version. Delete your copy and run `cabana sync` to get the original back.
 
+## Changes across several repositories
+
+One task can change several of your projects. The agent opens the others itself, each with its own folder and branch, and asks you to approve each push. The card names the repository. The pushes run one after another: once one is merged and its pipeline has passed, or if a check failed, the agent goes on by itself until the whole change is done. This does not work for tasks in the cloud.
+
+The agent tests the changes together on this computer first. For that, say in `~/.cabana/config.toml` how a project finds the other one:
+
+```toml
+[projects.web]
+finds = {api = "API_DIR"}
+```
+
+With the name of an environment variable, `cabana` sets it to the task's folder of that project, also when it runs the tests before a push. Any other text, such as `"the path in settings.json"`, is a hint for the agent.
+
 ## Later
 
 - Updates: `cabana` looks for a new release every hour and installs it once no agent is working. If you work on `cabana` itself, with a project for it, it updates after each merge instead. By hand: `git pull`, which runs `scripts/setup.sh` by itself.

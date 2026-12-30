@@ -163,9 +163,9 @@ def steps_of(ops: Ops, t, agents: list[dict], line: str) -> list[dict]:
         if not skipped:
             out.append(by_lead(n, s.name))
     if changing:
-        out.append(by_lead(end + FIX, "Make changes"))
-    project = ops.cfg.projects.get(t["project"])
-    if project and (project.test or project.lint):
+        landed = json.loads(pushes[-1]["payload"] or "{}").get("over")
+        out.append(by_lead(end + FIX, "Next part" if landed else "Make changes"))
+    if project := ops.checked(t):
         out.append(by_lead(end + TESTS, checks_step(project)))
     out.append(by_lead(end + APPROVAL, YOURS))
     return out

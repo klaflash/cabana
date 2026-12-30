@@ -288,7 +288,7 @@ export const act = {
       `/api/items/${i.id}/approve`,
       {},
       i.push?.local
-        ? `Merged into ${i.push.local}, task done`
+        ? `Merged into ${i.push.local}, ${i.push.more ? 'the agent goes on' : 'task done'}`
         : i.push?.before_merge
           ? 'Pushed, PR open'
           : 'Pushed, merges when checks pass',

@@ -11,7 +11,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from cabana import cloud, config, forge, local, projects, prompts
+from cabana import cloud, config, forge, local, projects, prompts, repos
 from cabana.config import FAST_MODE, CabanaError, Config, Project, agents_known, locked
 from cabana.runner.base import FINISHED, Runner, SessionLost, SessionStatus
 from cabana.runner.cursor_cloud import CursorCloud
@@ -37,13 +37,21 @@ MAX_MAJOR = 2  # more would stop standing out
 LOADED = {SessionStatus.WORKING, SessionStatus.IDLE, SessionStatus.NEEDS_RUNNER}
 
 
-def run_check(tree: Path, command: str) -> None:
-    """Run one of the project's own test or lint commands. Raises with the end of its output."""
+def run_check(
+    tree: Path,
+    command: str,
+    env: dict[str, str] | None = None,
+    what: str = "Push request rejected",
+    then: str = "Fix it, commit and retry.",
+) -> None:
+    """Run one of the project's own commands. Raises with the end of its output. `env` is added to
+    the current environment."""
     try:
         p = subprocess.run(
             command,
             shell=True,  # written by the user in config.toml
             cwd=tree,
+            env={**os.environ, **env} if env else None,
             check=False,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -53,14 +61,9 @@ def run_check(tree: Path, command: str) -> None:
             timeout=CHECK_SECONDS,
         )
     except subprocess.TimeoutExpired as e:
-        raise CabanaError(
-            f"Push request rejected: `{command}` ran over {CHECK_SECONDS // 60} minutes."
-        ) from e
+        raise CabanaError(f"{what}: `{command}` ran over {CHECK_SECONDS // 60} minutes.") from e
     if p.returncode:
-        raise CabanaError(
-            f"Push request rejected: `{command}` failed. Fix it, commit and retry.\n"
-            f"{p.stdout.strip()[-3000:]}"
-        )
+        raise CabanaError(f"{what}: `{command}` failed. {then}\n{p.stdout.strip()[-3000:]}")
 
 
 def card_problems(title: str, title_limit: int, brief: str, points: dict[str, list]) -> list[str]:
@@ -348,12 +351,14 @@ class Ops:
         text = None if quiet else prompts.resume(task_id)
         away = self.store.task(task_id)["cloud"]
         if broken := self.store.pipeline_item(task_id):
-            project = self.cfg.project(self.store.task(task_id)["project"])
+            t = self.store.task(task_id)
+            project = self._last_pushed(t)
+            place = self._place(t, project.name)
             if "conflict" in json.loads(broken["payload"]):
-                text = prompts.fix_conflict(task_id, project.base)
+                text = prompts.fix_conflict(task_id, project.base, place)
             else:
                 logs = self._failed_logs(project, broken, whole=away)
-                text = prompts.fix_pipeline(broken, project.base, logs, files=not away)
+                text = prompts.fix_pipeline(broken, project.base, logs, not away, place)
         if not away:
             self._reopen(task_id, text)
         with self.store.tx():
@@ -383,6 +388,197 @@ class Ops:
     def _approved(self, task_id: int):
         """The last push you approved."""
         return [i for i in self.store.answered(task_id) if i["kind"] == "push"][-1]
+
+    # several repositories
+    def _pushed_to(self, t, payload: dict) -> tuple[Project, str]:
+        """The project and branch of a push request."""
+        name = payload.get("repo") or t["project"]
+        branch = {r["project"]: r["branch"] for r in self.store.repos(t["id"])}.get(name)
+        return self.cfg.project(name), branch or t["branch"]
+
+    def _last_pushed(self, t) -> Project:
+        """The project of the last push you approved."""
+        push = self.store.shipped(t["id"])
+        return self._pushed_to(t, json.loads(push["payload"] or "{}") if push else {})[0]
+
+    def _folders(self, t) -> dict[str, Path]:
+        """The task's folder in each of its repositories, by project. Its own comes first."""
+        out = {}
+        if t["branch"] and not t["cloud"]:
+            own = worktree_for(self.cfg.project(t["project"]).path, t["branch"])
+            out = {t["project"]: own} if own else {}
+        return out | {r["project"]: Path(r["folder"]) for r in self.store.repos(t["id"])}
+
+    def _place(self, t, name: str) -> str:
+        """Which folder a message is about. Empty if the task has only one."""
+        folder = self._folders(t).get(name) if self.store.repos(t["id"]) else None
+        return f"{name}, in {folder}" if folder else ""
+
+    def checked(self, t) -> Project | None:
+        """The project whose commands name the step in which cabana runs the checks."""
+        names = [t["project"], *(r["project"] for r in self.store.repos(t["id"]))]
+        found = [p for n in names if (p := self.cfg.projects.get(n)) and (p.test or p.lint)]
+        return next((p for p in found if p.test), found[0] if found else None)
+
+    def open_repo(self, task_id: int, name: str) -> str:
+        """Give the lead a folder in another project's repository. Returns what it must know."""
+        t = self._named_task(task_id)
+        if t["cloud"]:
+            raise CabanaError("A task in the cloud changes one repository.")
+        own, project = self.cfg.project(t["project"]), self.cfg.project(name)
+        if name == own.name or project.path.resolve() == own.path.resolve():
+            raise CabanaError(f"{name} is this task's own repository. Work in your own folder.")
+        if name not in [r["project"] for r in self.store.repos(task_id)]:
+            branch = self.branch_name(t)
+            folder = self.cfg.home / "files" / f"T{task_id}" / "repos" / name
+            repos.create(project, branch, folder)
+            try:
+                for command in project.setup:
+                    run_check(folder, command, None, f"{name} was not opened", "Then retry.")
+                with self.store.tx():
+                    self._agent_task(task_id)  # you may have ended it during the setup
+                    self.store.add_repo(task_id, name, branch, folder)
+            except BaseException:
+                repos.undo(project, branch, folder)
+                raise
+        return prompts.opened(name, self._repo_lines(self.store.task(task_id)))
+
+    def _repo_lines(self, t) -> list[str]:
+        """What an agent must know about each repository of the task. Empty if there is only one."""
+        if not self.store.repos(t["id"]):
+            return []
+        folders = self._folders(t)
+        known = {n: self.cfg.project(n) for n in folders}
+        out = [prompts.repo_line(p, folders[n], repos.base_ref(p)) for n, p in known.items()]
+        ways = [
+            prompts.finds_line(p.name, other, how, folders[other], repos.is_variable(how))
+            for p in known.values()
+            for other, how in p.finds.items()
+            if other in folders and other != p.name
+        ]
+        return out + (ways or [prompts.FINDS_UNKNOWN])
+
+    def _merged_commits(self, t, name: str) -> set[str]:
+        """The approved commits that are in this repository's base branch, also after a squash."""
+        out, last = set(), self.store.shipped(t["id"]) if self.merged(t) else None
+        for i in self.store.answered(t["id"]):
+            if i["kind"] != "push":
+                continue
+            p = json.loads(i["payload"] or "{}")
+            # `landed` is also set right before a local merge, which can still fail.
+            landed = i["answer"].startswith("Merged into ")
+            landed = landed or p.get("over") or (last and i["id"] == last["id"])
+            if landed and (p.get("repo") or t["project"]) == name:
+                out.add(p["commit"])
+        return out
+
+    def _unfinished(self, t, besides: str) -> list[str]:
+        """The task's other repositories that hold work which is not merged yet."""
+        out = []
+        for name, folder in self._folders(t).items():
+            if name == besides or not folder.exists():
+                continue
+            project = self.cfg.project(name)
+            tip = git(folder, "rev-parse", "HEAD").strip()
+            new = tip not in self._merged_commits(t, name)
+            size = diff_size(folder, project.base, local.no_remote(project.path))
+            if git(folder, "status", "--porcelain").strip() or (new and size["files"]):
+                out.append(name)
+        return out
+
+    def _settle_other(self, t, name: str) -> None:
+        """Pull requests run in turn. Raises while one in another repository is not over."""
+        push = self.store.shipped(t["id"])
+        p = json.loads(push["payload"] or "{}") if push else {}
+        other = p.get("repo") or t["project"]
+        if not push or p.get("local") or p.get("over") or other == name:
+            return
+        state = forge.forge_for(self.cfg.project(other)).status(t["pr_url"]).state
+        if state == "closed":
+            return
+        if not p.get("more"):  # the lead has more to do after all, so its merge ends nothing
+            self.store.set("item", push["id"], payload=json.dumps(p | {"more": True}))
+        if state == "open":
+            raise CabanaError(
+                f"Push request rejected: the pull request in {other} is still open: {t['pr_url']}. "
+                "Finish that one first, or ask the user to merge or close it."
+            )
+        if self.watched(self.store.task(t["id"])):
+            raise CabanaError(
+                f"Push request rejected: the pipeline in {other} is not over yet. Say so with "
+                f"`cabana tell T{t['id']}`. cabana wakes you with its result."
+            )
+        # You merged it yourself while nothing watched it.
+        self.store.set("item", push["id"], payload=json.dumps(p | {"more": True, "over": True}))
+
+    def _wakes(self, task_id: int, payload: dict) -> bool:
+        """The lead hears how this push ended, without waiting for you."""
+        return bool(payload.get("more") or self.store.repos(task_id))
+
+    def _hand_back(self, task_id: int, push, pr) -> None:
+        """Tell the lead how its pull request or the pipeline after the merge ended, so that it goes
+        on by itself. Each new push still needs your approval."""
+        t = self.store.task(task_id)
+        p = json.loads(push["payload"])
+        project, branch = self._pushed_to(t, p)
+        merged, failed = pr.state == "merged", pr.checks == "failed"
+        # A lead at work could be changing that very folder.
+        fresh = merged and not self.store.busy(task_id)
+        fresh = fresh and repos.restart(project, branch, p["commit"])
+        place = self._place(t, project.name) or f"{project.name}, in your folder"
+        if failed:
+            names = "\n".join(f"- {n} {url}".rstrip() for n, url in pr.failed)
+            item = {"task_id": task_id, "payload": json.dumps({"failed": pr.failed})}
+            logs = self._failed_logs(project, item)
+            kind = "stopped" if merged else "reminder"
+            brief = names or "No failed check was named."
+            text = prompts.fix_pipeline(
+                {"kind": kind, "brief": brief}, project.base, logs, True, place, fresh
+            )
+        else:
+            text = prompts.next_part(task_id, place, project.base, t["pr_url"], pr.checks, fresh)
+        with self.store.tx():
+            current = self.store.task(task_id)
+            if current["pr_url"] != t["pr_url"] or not self.watched(current):
+                return  # you or the agent moved on during the requests
+            p = json.loads(self.store.item(push["id"])["payload"]) | {"auto": False}
+            self.store.set("item", push["id"], payload=json.dumps(p | {"over": merged}))
+            known = {"state": pr.state, "checks": pr.checks}
+            self.store.set("task", task_id, pr=json.dumps(known))
+            self.store.withdraw_ready(task_id)
+            self.store.add_message(task_id, "answer", text, push["id"])
+            self._activate(task_id)
+
+    def _clear_repos(self, task_id: int) -> list[str]:
+        """Delete the task's folders and branches in other repositories. Says what stays, and why."""
+        t, out = self.store.task(task_id), []
+        for r in self.store.repos(task_id):
+            name, branch, folder = r["project"], r["branch"], Path(r["folder"])
+            where = f"Folder: {folder}. Branch: {branch}."
+            try:
+                repo, ref = self.cfg.project(name).path, f"refs/heads/{branch}"
+                tip = git(repo, "for-each-ref", "--format=%(objectname)", ref).strip()
+                changes = ("status", "--porcelain", "--untracked-files=all")
+                if folder.exists() and git(folder, *changes).strip():
+                    out.append(f"{name} was kept, because it has uncommitted changes. {where}")
+                    continue
+                known = not tip or tip in self._merged_commits(t, name)
+                if not known and not self._saved(self.cfg.project(name), branch, tip):
+                    out.append(
+                        f"{name} was kept, because it has commits that are not merged. {where}"
+                    )
+                    continue
+                if worktree_for(repo, branch):
+                    git(repo, "worktree", "remove", str(folder), timeout=repos.ADD_SECONDS)
+                if tip:
+                    git(repo, "branch", "-D", branch)
+            except CabanaError as e:
+                out.append(f"{name} was not deleted: {forge.without_logins(str(e))} {where}")
+        return out
+
+    def _note_kept(self, task_id: int, kept: list[str]) -> None:
+        if kept:
+            self.store.event(task_id, "kept", " ".join(kept))
 
     def _log_folder(self, task_id: int) -> Path:
         return self.cfg.home / "files" / f"T{task_id}" / "logs"
@@ -467,6 +663,7 @@ class Ops:
         with self.store.tx():
             self._finish(task_id)
         self._delete_branch(task_id)
+        self._note_kept(task_id, self._clear_repos(task_id))
 
     def cancel(self, task_id: int) -> None:
         """Stop a started task and end it without counting it as completed. Its folder and branch
@@ -476,7 +673,7 @@ class Ops:
             raise CabanaError(f"T{task_id} is done.")
         if not self.store.session(task_id):
             raise CabanaError(f"T{task_id} has not started. Delete it instead.")
-        if json.loads(t["pr"] or "{}").get("state") == "merged":
+        if self.merged(t):
             raise CabanaError(f"T{task_id} is already merged. Mark it done instead.")
         self.close(task_id, force=True)
         with self.store.tx():
@@ -486,8 +683,15 @@ class Ops:
             kept = self._clear(task_id)
         except CabanaError as e:  # the task is cancelled either way
             kept = f"Its folder or branch could not be deleted: {forge.without_logins(str(e))}"
-        if kept:
-            self.store.event(task_id, "kept", kept)
+        self._note_kept(task_id, [*([kept] if kept else []), *self._clear_repos(task_id)])
+
+    def merged(self, t) -> bool:
+        """Its last pull request is merged, and nothing was to follow."""
+        if json.loads(t["pr"] or "{}").get("state") != "merged":
+            return False
+        push = self.store.shipped(t["id"])
+        p = json.loads(push["payload"] or "{}") if push else {}
+        return not (p.get("over") or p.get("local"))
 
     def _clear(self, task_id: int) -> str | None:
         """Delete a cancelled task's folder, branch and chat. If that could lose work, say what
@@ -532,20 +736,24 @@ class Ops:
         """Delete a merged pull request's branch here and on the server, unless it has commits you
         did not approve. The task is done either way, so a failure is only noted."""
         t = self.store.task(task_id)
-        if json.loads(t["pr"] or "{}").get("state") != "merged":
+        if not self.merged(t):
             return
-        branch, commit = t["branch"], json.loads(self._approved(task_id)["payload"])["commit"]
-        kept = []
+        p = json.loads((self.store.shipped(task_id) or self._approved(task_id))["payload"])
+        name, commit = p.get("repo") or t["project"], p["commit"]
+        others = {r["project"]: r["branch"] for r in self.store.repos(task_id)}
+        branch, kept = others.get(name, t["branch"]), []
         try:
-            repo = self.cfg.project(t["project"]).path
+            repo = self.cfg.project(name).path
             if not forge.delete_branch(repo, commit, branch):
                 kept.append("on the server: it has other commits")
         except CabanaError as e:
             kept.append(f"on the server: {forge.without_logins(str(e))}")
         try:
-            repo = self.cfg.project(t["project"]).path
+            repo = self.cfg.project(name).path
             tip = git(repo, "for-each-ref", "--format=%(objectname)", f"refs/heads/{branch}")
-            if tip.strip() == commit:
+            if name in others:
+                pass  # `_clear_repos` deletes it with its folder
+            elif tip.strip() == commit:
                 git(repo, "branch", "-D", branch)  # refuses while a worktree has it checked out
             elif tip:
                 kept.append("here: it has other commits")
@@ -614,15 +822,16 @@ class Ops:
         p = json.loads(item["payload"] or "{}")
         if not (p.get("local") and p.get("landed")):
             return None
-        repo = self.cfg.project(self.store.task(item["task_id"])["project"]).path
+        repo = self._pushed_to(self.store.task(item["task_id"]), p)[0].path
         try:
             return p["landed"] if local.contains(repo, p["local"], p["landed"]) else None
         except CabanaError:  # must not hold up your answer
             return None
 
     def _tell_landed(self, item, sha: str) -> None:
-        project = self.cfg.project(self.store.task(item["task_id"])["project"])
-        body = prompts.landed(item, project, sha)
+        t = self.store.task(item["task_id"])
+        project, _ = self._pushed_to(t, json.loads(item["payload"]))
+        body = prompts.landed(item, project, sha, self._place(t, project.name))
         if any(m["body"] == body for m in self.store.pending(item["task_id"])):
             return  # you answered between the merge and the check after it
         self.store.add_message(item["task_id"], "answer", body, item["id"])
@@ -635,7 +844,7 @@ class Ops:
             raise CabanaError(f"Q{item_id} is a {item['kind']} item. There is nothing to push.")
         task_id, p = item["task_id"], json.loads(item["payload"])
         t = self.store.task(task_id)
-        project, branch = self.cfg.project(t["project"]), t["branch"]
+        project, branch = self._pushed_to(t, p)
         if not p.get("pushed"):
             into = project.base if local.no_remote(project.path) else None
             if p.get("local") != into:
@@ -646,7 +855,7 @@ class Ops:
                     "Check the card and approve again."
                 )
             if into:
-                return self._merge_local(item_id, project)
+                return self._merge_local(item_id, project, branch)
         host = forge.forge_for(project)
         if not p.get("pushed"):
             if t["cloud"]:
@@ -691,15 +900,15 @@ class Ops:
             self.store.event(task_id, "chat", f"Not closed after the push: {e}")
         return url
 
-    def _merge_local(self, item_id: int, project: Project) -> str:
-        """Merge the approved commit into the local base branch and finish the task."""
+    def _merge_local(self, item_id: int, project: Project, branch: str) -> str:
+        """Merge the approved commit into the local base branch, and finish the task unless more is
+        to follow."""
         repo, base = project.path, project.base
         with locked(self.cfg.home, "merge"):  # two approvals at once run in turn
             item = self._open_item(item_id)
             task_id, p = item["task_id"], json.loads(item["payload"])
             # If cabana stopped right after an earlier merge, only the task is left to finish.
             if not (p.get("landed") and local.contains(repo, base, p["landed"])):
-                branch = self.store.task(task_id)["branch"]
                 tip = git(repo, "rev-parse", f"refs/heads/{branch}").strip()
                 if tip != p["commit"]:
                     moved = (
@@ -733,30 +942,45 @@ class Ops:
                             self.store.set("item", item_id, payload=json.dumps(p))
                     raise
             said = f"Merged into {base} as {p['landed'][:7]}."
+            more, told = p.get("more"), ""
+            if more and self.store.item(item_id)["state"] == "open":
+                place = self._place(self.store.task(task_id), project.name)
+                place = place or f"{project.name}, in your folder"
+                fresh = repos.restart(project, branch, p["commit"])
+                told = prompts.next_part(task_id, place, base, None, "none", fresh)
             with self.store.tx():
                 current = self.store.item(item_id)
                 late = current["state"] != "open"  # you did something else during the merge
                 if current["state"] == "answered":
                     self._tell_landed(current, p["landed"])
-                if not late:
+                if not late and more:
+                    self._answer_merged(item_id, p | {"over": True}, said)
+                    self.store.add_message(task_id, "answer", told, item_id)
+                    self._activate(task_id)
+                elif not late:
                     self._finish_merged(item_id, p, said)
             if late:
                 raise CabanaError(
                     f"{said} Q{item_id} was answered or closed meanwhile, and that still applies."
                 )
+        if more:
+            return said  # the chat goes on
         try:
             self.close(task_id, force=True)
         except CabanaError as e:  # the runner is down. Only the chat is left over
             self.store.event(task_id, "chat", f"Not closed after the merge: {e}")
+        self._note_kept(task_id, self._clear_repos(task_id))
         return said
 
-    def _finish_merged(self, item_id: int, p: dict, said: str) -> None:
+    def _answer_merged(self, item_id: int, p: dict, said: str) -> None:
         p.pop("error", None)
         values = {"answer": said, "answered_at": now(), "payload": json.dumps(p)}
         self.store.set("item", item_id, state="answered", **values)
-        task_id = self.store.item(item_id)["task_id"]
-        self.store.end_turn(task_id)
-        self._finish(task_id)
+        self.store.end_turn(self.store.item(item_id)["task_id"])
+
+    def _finish_merged(self, item_id: int, p: dict, said: str) -> None:
+        self._answer_merged(item_id, p, said)
+        self._finish(self.store.item(item_id)["task_id"])
 
     def merge(self, task_id: int) -> None:
         """Merge the pull request, but only the commit you approved. `watch_pr` does the rest."""
@@ -764,7 +988,8 @@ class Ops:
         if t["state"] == "done" or not self.store.pr_open(task_id):
             raise CabanaError(f"T{task_id} has no approved pull request to merge.")
         approved = self._approved(task_id)
-        host = forge.forge_for(self.cfg.project(t["project"]))
+        project, _ = self._pushed_to(t, json.loads(approved["payload"]))
+        host = forge.forge_for(project)
         pr = host.status(t["pr_url"])
         if pr.state == "closed":
             raise CabanaError("Not merged. The pull request was closed.")
@@ -791,8 +1016,7 @@ class Ops:
         except CabanaError:  # the next check tries again
             pass
         if conflict:
-            base = self.cfg.project(t["project"]).base
-            raise CabanaError(f"Not merged. The pull request conflicts with {base}.")
+            raise CabanaError(f"Not merged. The pull request conflicts with {project.base}.")
 
     def _conflicts(self, host, url: str) -> bool:
         """Whether a refused merge was a conflict the server had not reported before."""
@@ -803,9 +1027,9 @@ class Ops:
 
     def watch_pr(self, task_id: int) -> None:
         """Read the pull request and merge it if your approval said so. Once merged, finish the
-        task or report the failed pipeline."""
+        task, wake the lead if it has more to do, or report the failed pipeline."""
         t = self.store.task(task_id)
-        project = self.cfg.project(t["project"])
+        project, _ = self._pushed_to(t, json.loads(self._approved(task_id)["payload"]))
         host = forge.forge_for(project)
         pr = host.status(t["pr_url"])
         with self.store.tx():
@@ -845,7 +1069,9 @@ class Ops:
                 # Only a merge finds out about approvals, so until the next try the last one counts.
                 known["approval"] = said
             info = json.dumps(known)
-            if info != current["pr"]:
+            wakes = checks == "failed" and not conflict and "manual" not in known
+            wakes = wakes and pr.state != "closed" and self._wakes(task_id, approval)
+            if info != current["pr"] and not wakes:
                 self.store.set("task", task_id, pr=info)
                 self.store.withdraw_ready(task_id)
                 if conflict:
@@ -875,15 +1101,29 @@ class Ops:
                 and checks in ("passed", "none")
                 and bool(approval.get("auto"))
             )
-            if not merge and (pr.state != "merged" or checks == "running"):
+            if wakes and info == current["pr"]:
+                return  # it was told, and is at work on it
+            if not merge and not wakes and (pr.state != "merged" or checks == "running"):
                 return
-            if checks == "failed":
+            if checks == "failed" and not wakes:
                 if not self.store.pipeline_item(task_id):
                     title = "The pipeline failed after the merge"
                     self._report_failed(task_id, "stopped", "Pipeline failed", title, pr)
                 return
         if merge:
             self._auto_merge(task_id, push, host, t["pr_url"])
+            return
+        if wakes:
+            self._hand_back(task_id, push, pr)
+            return
+        if self._wakes(task_id, approval):
+            # What follows builds on this one, or the folders go, so do not miss a late check.
+            if not (pr.no_ci or pr.complete or age >= timedelta(seconds=LATE_SECONDS)):
+                return
+            if approval.get("more"):
+                self._hand_back(task_id, push, pr)
+            else:
+                self.done(task_id)
             return
         # On GitLab, one status covers all jobs. Anything else can still get a check.
         sure = project.forge == "gitlab" and pr.complete
@@ -981,7 +1221,7 @@ class Ops:
     def look_again(self, task_id: int) -> None:
         """Follow a check that appeared after the task was done. If it fails, reopen the task."""
         t = self.store.task(task_id)
-        pr = forge.forge_for(self.cfg.project(t["project"])).status(t["pr_url"])
+        pr = forge.forge_for(self._last_pushed(t)).status(t["pr_url"])
         age = datetime.now(UTC) - datetime.fromisoformat(pr.merged_at or t["done_at"])
         early = pr.checks != "failed" and age < timedelta(seconds=LATE_SECONDS)
         if pr.checks == "running" or early:
@@ -1248,7 +1488,8 @@ class Ops:
         folder = self.cfg.home / "files" / f"T{task_id}" / "work"
         folder.mkdir(parents=True, exist_ok=True)
         project = self._setup(t)
-        brief = prompts.subagent(self.store, task_id, does, project, folder, job, worktree)
+        others = [] if worktree else self._repo_lines(t)
+        brief = prompts.subagent(self.store, task_id, does, project, folder, job, worktree, others)
         model = project.models[does.model]
         self.runner.start_subagent(project, f"{does.label}: {doing}", brief, model, worktree)
 
@@ -1329,6 +1570,7 @@ class Ops:
             q = json.loads(raw)
             title, brief, summary = q["title"], q["brief"], q["summary"]
             try_it, before_merge = q["try_it"], q.get("before_merge") or ""
+            name, last = q.get("repo"), q.get("last")
             points = {n: q[n] for n in ("risks", "decided")} | {
                 "major_risks": q.get("major_risks", [])
             }
@@ -1353,7 +1595,16 @@ class Ops:
             raise CabanaError("Push request rejected: " + "; ".join(problems) + ".")
         visual = visual_path(q.get("visual"))
         t = self._named_task(task_id)
-        project = self.cfg.project(t["project"])
+        several = self._which_repo(t, name, last)
+        name, more = name or t["project"], last is False
+        project, _ = self._pushed_to(t, {"repo": name})
+        if several:
+            self._settle_other(t, name)
+            if not more and (left := self._unfinished(t, besides=name)):
+                raise CabanaError(
+                    f"Push request rejected: {', '.join(left)} still has work that is not merged. "
+                    'Send "last": false, or remove that work.'
+                )
         with self._tree(t, q) as tree:
             self._clean(tree, "Commit or remove it, then retry")
             commit = git(tree, "rev-parse", "HEAD").strip()
@@ -1367,13 +1618,15 @@ class Ops:
             session = self.store.session(task_id)
             if session and checks:
                 self.store.set("session", session["id"], checks_pid=os.getpid())  # shown as a step
-                self.store.stage(task_id, checks_step(project))  # may end before the next tick
+                step = checks_step(self.checked(t) or project)
+                self.store.stage(task_id, step)  # may end before the next tick
             try:
                 if t["cloud"]:  # the folder is new
                     for command in project.setup:
                         run_check(tree, command)
+                env = repos.variables(project, self._folders(t)) if several else None
                 for _, command in checks:
-                    run_check(tree, command)
+                    run_check(tree, command, env)
             finally:
                 if session:
                     self.store.set("session", session["id"], checks_pid=None)
@@ -1390,6 +1643,10 @@ class Ops:
             payload |= {"try_it": try_it.strip(), "before_merge": before_merge.strip()}
             if alone:
                 payload["local"] = project.base
+            if several:
+                payload["repo"] = name
+            if more:
+                payload["more"] = True
         with self.store.tx():
             self._agent_task(task_id)  # you may have marked it done during the tests
             self.store.withdraw(task_id, "finished", "decision", "push", "stopped")
@@ -1404,6 +1661,27 @@ class Ops:
             self.store.set("item", item_id, visual=self._keep(task_id, f"Q{item_id}", visual))
             return item_id
 
+    def _which_repo(self, t, name, last) -> bool:
+        """Whether the task has several repositories. Raises if the request does not say which one it
+        is for, or whether more follows."""
+        names = [t["project"], *(r["project"] for r in self.store.repos(t["id"]))]
+        if len(names) == 1:
+            if name not in (None, t["project"]):
+                raise CabanaError(
+                    f"Push request rejected: open {name} first, with `cabana repo T{t['id']} {name}`."
+                )
+            if last not in (None, True) and (last is not False or t["cloud"]):
+                raise CabanaError("Push request rejected: last must be true or left out.")
+            return False
+        if name not in names:
+            raise CabanaError(f"Push request rejected: repo must be one of {', '.join(names)}.")
+        if not isinstance(last, bool):
+            raise CabanaError(
+                "Push request rejected: last must be true if the whole change is done once this is "
+                "merged, else false."
+            )
+        return True
+
     @contextmanager
     def _tree(self, t, q: dict) -> Iterator[Path]:
         """The folder with the committed work: the agent's own, or a new one if it works elsewhere."""
@@ -1411,9 +1689,8 @@ class Ops:
             with cloud.tree(self, t, q["commit"]) as tree:
                 yield tree
             return
-        tree = (
-            worktree_for(self.cfg.project(t["project"]).path, t["branch"]) if t["branch"] else None
-        )
+        project, branch = self._pushed_to(t, {"repo": q.get("repo")})
+        tree = worktree_for(project.path, branch) if branch else None
         if tree is None:
             raise CabanaError(f"Push request rejected: no worktree has T{t['id']}'s branch.")
         yield tree

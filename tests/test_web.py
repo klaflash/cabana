@@ -11,7 +11,7 @@ from test_cabana import FIXTURES, ao, question  # noqa: F401
 from cabana import config
 from cabana.config import CabanaError
 from cabana.runner.base import Cost, RunnerError, SessionStatus, Subagent
-from cabana.store import SCHEMA, Store
+from cabana.store import MIGRATIONS, SCHEMA, Store
 from cabana.web.app import all_links, create_app, view
 
 HOST = "http://127.0.0.1:4317"
@@ -175,7 +175,8 @@ def test_old_database_is_upgraded(tmp_path):
             "  rejected INTEGER NOT NULL DEFAULT 0,\n  cost REAL\n",
             "  closed_at TEXT\n",
         )
-        .replace("user_version = 15", "user_version = 1")
+        .replace(MIGRATIONS[15][0] + ";\n", "")
+        .replace("user_version = 16", "user_version = 1")
     )
     db.execute(
         "INSERT INTO task (title, project, workflow, created_at, updated_at) "
