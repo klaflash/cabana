@@ -149,7 +149,7 @@ def steps_of(ops: Ops, t, agents: list[dict], line: str) -> list[dict]:
         if own and own[-1]["state"] != "failed":
             skipped = False
             if n == at and not waits:
-                if s.parts:  # that part is done, and the lead prepares the next one
+                if s.parts:  # those parts are done, and the lead joins them or prepares the next
                     out.append(by_lead(n, s.name))
                 else:
                     own[-1]["state"] = "now"

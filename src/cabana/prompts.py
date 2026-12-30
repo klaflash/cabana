@@ -49,12 +49,25 @@ def context(store: Store, task_id: int) -> str:
 
 
 def subagent(
-    store: Store, task_id: int, role: Role, project: Project, folder: Path, job: str
+    store: Store,
+    task_id: int,
+    role: Role,
+    project: Project,
+    folder: Path,
+    job: str,
+    worktree: bool = False,
 ) -> str:
     """The whole brief. A subagent knows nothing else about the task."""
     checks = ", ".join(f"`{c}`" for c in [*project.test, *project.lint]) or "none configured"
+    place = (
+        "in your own worktree and branch, while others may change other parts in theirs. Commit "
+        "only there, and never touch another worktree or branch. End your last message with your "
+        "worktree's path, your branch and your commits, oldest first"
+        if worktree
+        else "in its folder"
+    )
     rules = (
-        "You work for a lead agent in its folder. Never run `cabana`, never push, and never start "
+        f"You work for a lead agent {place}. Never run `cabana`, never push, and never start "
         "agents of your own. Your last message goes to the lead, not to the user."
     )
     try:

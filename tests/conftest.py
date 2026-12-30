@@ -29,6 +29,7 @@ class FakeRunner:
         self.sessions, self.sent, self.started = {}, [], []
         self.lost, self.down, self.net = set(), False, True
         self.helpers, self.shown, self.briefs = [], [], []
+        self.worktrees = []  # for each brief: did it get its own
         self.agents, self.registered = [], []  # what each chat and sub-agent was started on
         self.catalog = {}  # by agent
         self.spent = {}  # each chat's Cost
@@ -69,8 +70,9 @@ class FakeRunner:
     def costs(self):
         return self.spent
 
-    def start_subagent(self, project, name, brief, model):
+    def start_subagent(self, project, name, brief, model, worktree=False):
         self._up()
+        self.worktrees.append(worktree)
         self.briefs.append((name, brief, model))
         self.agents.append((project.harness, model))
 
