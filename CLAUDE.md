@@ -6,6 +6,7 @@
 
 ## Git
 
+- Make every change in a worktree, never in the main checkout. The `cabana` command and its service run straight from there, so unfinished code breaks them.
 - Commit, push and merge finished work to `main` without asking, once the tests pass. Then delete its branch and worktree.
 
 ## UI
