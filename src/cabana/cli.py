@@ -1,6 +1,7 @@
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -328,10 +329,14 @@ def doctor(cfg: config.Config) -> bool:
     if new and cursor and not shutil.which("cursor-agent"):
         check(False, "an agent (choose one on the page)", later=True)
         cursor = False
-    versions = [("ao", ["version"]), *([("cursor-agent", ["--version"])] if cursor else [])]
-    for tool, args in versions:
-        found = run(tool, *args).strip()
-        check(found.startswith(pinned[tool]), f"{tool} {pinned[tool]} (found {found[:40]})")
+    found = run("ao", "version").strip()
+    check(found.startswith(pinned["ao"]), f"ao {pinned['ao']} (found {found[:40]})")
+    if cursor:  # it updates itself almost daily, so another version is only worth a note
+        found = run("cursor-agent", "--version").strip()
+        tested = pinned["cursor-agent"]
+        note = "" if found.startswith(tested) else f" (last tested: {tested})"
+        works = re.match(r"\d+(\.\d+)+", found) is not None
+        check(works, f"cursor-agent {found[:40] or 'printed no version'}{note}")
     said = run("cursor-agent", "--list-models") if cursor else ""
     listed = {line.split(" - ")[0] for line in said.splitlines()}
     if cursor and cfg.harness == "cursor":

@@ -21,7 +21,7 @@ Left to you:
 - To get `cabana` as an app in the Dock, open its page in Safari and pick File > Add to Dock.
 - In the Orchestrator app's settings, turn off "Share usage analytics" (General) and "Automatic updates" (Updates). The setup page has a button that opens the app.
 - Once `cabana` is running, press ⌘K, type `/guide` and press Enter to see how it works. `/setup` opens the setup page again.
-- Homebrew installs the newest versions. If the check reports another version of `ao` or `cursor-agent` than the one in `versions.toml`, that version is untested.
+- Homebrew installs the newest versions. If the check fails on the version of `ao`, that version is untested. Cursor updates itself, so another version of `cursor-agent` than the last tested one is only a note.
 
 ## Tasks in the cloud
 

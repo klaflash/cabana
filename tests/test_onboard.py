@@ -220,3 +220,22 @@ def test_doctor_leaves_the_rest_to_the_page(cfg, monkeypatch, capsys):
     cli.doctor(cfg)
     said = capsys.readouterr().out
     assert "todo  an agent (choose one on the page)" in said and "cursor-agent" not in said
+
+
+@pytest.mark.parametrize(
+    ("script", "line"),
+    [
+        ("echo 2026.12.23-045d656", "ok    cursor-agent 2026.12.23-045d656\n"),
+        ("echo 2099.01.02-abc", "ok    cursor-agent 2099.01.02-abc (last tested: 2026.12.23)\n"),
+        ("echo broken >&2; exit 1", "FAIL  cursor-agent broken (last tested: 2026.12.23)\n"),
+        ("exit 1", "FAIL  cursor-agent printed no version (last tested: 2026.12.23)\n"),
+    ],
+)
+def test_doctor_only_notes_another_version_of_cursor(cfg, fakes, monkeypatch, capsys, script, line):
+    monkeypatch.setattr(cli.service, "loaded", lambda: False)
+    monkeypatch.setattr(cli.tomllib, "loads", lambda _: {"ao": "1", "cursor-agent": "2026.12.23"})
+    tool = fakes / "bin/cursor-agent"
+    tool.write_text(f'#!/bin/sh\n[ "$1" != --version ] || {{ {script}; }}\n')
+    tool.chmod(0o755)
+    cli.doctor(cfg)
+    assert line in capsys.readouterr().out
