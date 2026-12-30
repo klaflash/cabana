@@ -144,7 +144,8 @@ export function App() {
         className="group/app grid h-full grid-cols-[300px_1fr] grid-rows-1 max-lg:grid-cols-[244px_1fr] max-md:grid-cols-1 dock:grid-cols-[60px_1fr]"
       >
         <Sidebar state={server} />
-        <main id="main" className={cn('flex h-full flex-col overflow-y-auto', dots)}>
+        {/* Relative, so hidden labels inside scroll with it instead of making the window longer. */}
+        <main id="main" className={cn('relative flex h-full flex-col overflow-y-auto', dots)}>
           <div>
             <Banners />
           </div>

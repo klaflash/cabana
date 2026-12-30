@@ -1254,6 +1254,16 @@ def test_sections_and_steps(w, ui):
     expect(bar.get_by_role("link", name="Login")).to_have_text("Login<1mWriting it")
 
 
+def test_only_the_page_scrolls_not_the_window(w, ui):
+    t = w.task(workflow="complex")
+    w.store.set("task", t, summary="\n\n".join(["Half done."] * 60))
+    page = ui(f"#task/{t}")
+    expect(page.get_by_role("main").get_by_text("Half done.").first).to_be_visible()
+    page.evaluate("document.querySelector('#main').scrollTo(0, 1e6)")
+    assert page.evaluate("document.querySelector('#main').scrollTop") > 1000
+    assert page.evaluate("document.documentElement.scrollHeight - innerHeight") == 0
+
+
 def test_cost_by_subagent(w, ui):
     t = w.task()
     w.helper(t, "Planner: the plan", "claude-opus-5-6@medium")
