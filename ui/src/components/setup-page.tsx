@@ -317,7 +317,9 @@ export function SetupPage({ state }: { state: ServerState }) {
           goTo('queue');
           set({ fresh: { project } });
           // Once the dialog is gone, which gives the focus back when it closes.
-          setTimeout(() => byId('bar')?.focus({ preventScroll: true }), 250);
+          const toBar = () => setTimeout(() => byId('bar')?.focus({ preventScroll: true }), 250);
+          if (first) set({ dialog: { kind: 'settings', at: 'Guide', closed: toBar } });
+          else toBar();
         },
       },
     });

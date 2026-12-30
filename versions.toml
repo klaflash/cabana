@@ -1,4 +1,4 @@
-# Tested versions. `cabana doctor` fails on another ao, but only notes another cursor-agent.
+# Tested versions. `cabana doctor` only notes another one.
 ao = "0.16.2"
 cursor-agent = "2026.12.23"
 glab = "1.115.0"

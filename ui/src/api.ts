@@ -52,6 +52,7 @@ export interface Item {
   visual: string | null;
   options: Option[];
   push: Push | null;
+  adds: boolean; // a question that adds a project
   undo: string | null; // HTML: the cost of choosing wrong, on questions
   risks: Point[] | null; // null: this kind of card has no such list
   decided: Point[] | null;

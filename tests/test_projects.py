@@ -1,5 +1,7 @@
 """Adding a project: what `origin` says, which repositories are offered, and what is refused."""
 
+import io
+import json
 import os
 import threading
 from pathlib import Path
@@ -447,3 +449,126 @@ def test_the_command_is_not_for_agents(cabana, runner, tmp_path, monkeypatch):
     with pytest.raises(CabanaError, match="for the user"):
         cabana("app", make(tmp_path / "app"))
     assert runner.registered == []
+
+
+# an agent asks for one
+
+
+@pytest.fixture
+def lead(cfg, runner, tmp_path):
+    """A task in a project, and a repository beside it that is not one."""
+    projects.add(cfg, runner, make(tmp_path / "code/app"), "app", "main")
+    make(tmp_path / "code/api", "https://github.com/me/api.git", branch="trunk")
+    ops = Ops(cfg, Store(cfg.home / "cabana.db"), runner)
+    task = ops.store.new_task("Show streaks", "app", name="Streaks")
+    ops.start(task)
+    return ops, task
+
+
+def wanted(tmp_path, **changes) -> str:
+    q = {
+        "path": str(tmp_path / "code/api"),
+        "why": "The API must return the streak.",
+        "setup": ["npm ci"],
+        "test": ["npm test", "echo `date`"],
+        "lint": [],
+        "summary": "Cards are ready.",
+    }
+    return json.dumps(q | changes)
+
+
+def test_an_agent_asks_to_add_a_repository(lead, runner, tmp_path):
+    ops, task = lead
+    q = ops.request_project(task, wanted(tmp_path))
+    item = ops.store.item(q)
+    assert (item["kind"], item["title"]) == ("decision", "Add api to cabana?")
+    assert item["brief"].startswith("The API must return the streak.\n\n- Folder: `")
+    assert "- Base branch: `trunk`\n- Remote: GitHub on github.com\n" in item["brief"]
+    assert (
+        "- Setup: `npm ci`\n- Tests: `npm test`, `` echo `date` ``\n- Lint: None" in item["brief"]
+    )
+    assert "api" not in ops.cfg.projects  # nothing happens until you answer
+    ops.answer(q, "a")
+    p = ops.cfg.project("api")
+    assert (p.base, p.forge_host) == ("trunk", "github.com")
+    assert (p.setup, p.test, p.lint) == (["npm ci"], ["npm test", "echo `date`"], [])
+    assert "api" in [name for name, _ in runner.registered]
+    [m] = ops.store.pending(task)
+    assert "-p api" in m["body"] and "without `--start`" in m["body"]
+
+
+@pytest.mark.parametrize("said", ["b", "Yes, but not now", "a. Something else"])
+def test_only_the_add_option_adds_the_repository(lead, tmp_path, said):
+    ops, task = lead
+    q = ops.request_project(task, wanted(tmp_path))
+    ops.answer(q, said)
+    assert "api" not in ops.cfg.projects
+    assert "is now the project" not in ops.store.pending(task)[0]["body"]
+
+
+def test_an_agent_cannot_approve_its_own_repository(lead, tmp_path, monkeypatch, capsys):
+    ops, task = lead
+    monkeypatch.setenv("AO_SESSION_ID", ops.store.session(task)["runner_id"])
+    monkeypatch.setattr("sys.stdin", io.StringIO(wanted(tmp_path)))
+    cli.run(cli.parser().parse_args(["request-project", f"T{task}"]))
+    assert "Asked Q1" in capsys.readouterr().out
+    for command in ("answer", "answered"):
+        with pytest.raises(CabanaError, match="for the user|answer it in cabana"):
+            cli.run(cli.parser().parse_args([command, "Q1", "a"]))
+    assert ops.store.item(1)["state"] == "open" and "[projects.api]" not in saved(ops.cfg)
+
+
+def test_a_repository_that_cannot_be_added_keeps_the_card(lead, runner, tmp_path):
+    ops, task = lead
+    q = ops.request_project(task, wanted(tmp_path))
+    runner.down = True
+    with pytest.raises(CabanaError, match="ao is down"):
+        ops.answer(q, "a")
+    assert ops.store.item(q)["state"] == "open" and not ops.store.pending(task)
+    runner.down = False
+    projects.add(ops.cfg, runner, tmp_path / "code/api", "backend", "trunk")  # by yourself
+    ops.answer(q, "a")
+    assert "-p backend" in ops.store.pending(task)[0]["body"]
+
+
+def test_the_page_adds_the_repository(lead, tmp_path):
+    ops, task = lead
+    q = ops.request_project(task, wanted(tmp_path))
+    page = TestClient(create_app(Supervisor(ops)), base_url=HOST, headers={"Origin": HOST})
+    out = page.post(f"/api/items/{q}/answer", json={"option": "a", "text": "Go"})
+    assert out.status_code == 200 and "api" in out.json()["projects"]
+    assert "Go" in ops.store.item(q)["answer"]
+
+
+@pytest.mark.parametrize(
+    "changes, why",
+    [
+        ({"path": "code/api"}, "full path"),
+        ({"path": "/nope"}, "not a Git repository"),
+        ({"why": "word " * 41}, "41 words"),
+        ({"why": "a\u202eb"}, "plain text"),
+        ({"test": "npm test"}, "list of one-line commands"),
+        ({"test": ["true\nrm x"]}, "list of one-line commands"),
+        ({"setup": None}, "list of one-line commands"),
+        ({"summary": " "}, "summary is empty"),
+        ({"name": "app"}, "Another project is called app"),
+        ({"name": "a b"}, "letters, digits"),
+    ],
+)
+def test_a_bad_request_for_a_repository_saves_nothing(lead, tmp_path, changes, why):
+    ops, task = lead
+    with pytest.raises(CabanaError, match=why):
+        ops.request_project(task, wanted(tmp_path, **changes))
+    assert ops.store.open_items() == []
+
+
+def test_a_request_needs_a_repository_that_cabana_can_push(lead, tmp_path):
+    ops, task = lead
+    with pytest.raises(CabanaError, match="Already added as app"):
+        ops.request_project(task, wanted(tmp_path, path=str(tmp_path / "code/app")))
+    odd = make(tmp_path / "code/odd", "https://git.example.org/me/odd.git")
+    with pytest.raises(CabanaError, match="Ask the user to add"):
+        ops.request_project(task, wanted(tmp_path, path=str(odd)))
+    ops.request_project(task, wanted(tmp_path))
+    with pytest.raises(CabanaError, match="already has an open question"):
+        ops.request_project(task, wanted(tmp_path))

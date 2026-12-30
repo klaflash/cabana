@@ -138,6 +138,7 @@ def parser() -> argparse.ArgumentParser:
     cmd("step", "agent: begin a step of the workflow that you do yourself", "task", "name")
     cmd("decided", "agent: record a decision made alone", "task", "text")
     cmd("request-push", "agent: ask to push or merge the committed work, JSON on stdin", "task")
+    cmd("request-project", "agent: ask to add another repository, JSON on stdin", "task")
     cmd("worktree-setup", "ao: stop agents in this worktree from pushing")
     cmd("done-step", "agent: finished with nothing to push or merge, summary on stdin", "task")
     return p
@@ -330,14 +331,13 @@ def doctor(cfg: config.Config) -> bool:
     if new and cursor and not shutil.which("cursor-agent"):
         check(False, "an agent (choose one on the page)", later=True)
         cursor = False
-    found = run("ao", "version").strip()
-    check(found.startswith(pinned["ao"]), f"ao {pinned['ao']} (found {found[:40]})")
-    if cursor:  # it updates itself almost daily, so another version is only worth a note
-        found = run("cursor-agent", "--version").strip()
-        tested = pinned["cursor-agent"]
-        note = "" if found.startswith(tested) else f" (last tested: {tested})"
+    # Both update often, so another version than the tested one is only worth a note.
+    versions = [("ao", "version"), *([("cursor-agent", "--version")] if cursor else [])]
+    for tool, arg in versions:
+        found = run(tool, arg).strip()
+        note = "" if found.startswith(pinned[tool]) else f" (last tested: {pinned[tool]})"
         works = re.match(r"\d+(\.\d+)+", found) is not None
-        check(works, f"cursor-agent {found[:40] or 'printed no version'}{note}")
+        check(works, f"{tool} {found[:40] or 'printed no version'}{note}")
     said = run("cursor-agent", "--list-models") if cursor else ""
     listed = {line.split(" - ")[0] for line in said.splitlines()}
     if cursor and cfg.harness == "cursor":
@@ -509,6 +509,7 @@ def run(a) -> None:
         case (
             "ask"
             | "request-push"
+            | "request-project"
             | "done-step"
             | "decided"
             | "reply"
@@ -538,6 +539,9 @@ def agent(store: Store, ops: Ops, a) -> None:
         does = "merges" if json.loads(store.item(item_id)["payload"]).get("local") else "pushes"
         print(point_lines(store, store.item(item_id)))
         print(f"Requested as Q{item_id}. The user approves and cabana {does}. End your turn now.")
+    elif a.cmd == "request-project":
+        item_id = ops.request_project(task_id, sys.stdin.read())
+        print(f"Asked Q{item_id}. The user answers in cabana. End your turn now.")
     elif a.cmd == "done-step":
         print(f"Reported as Q{ops.done_step(task_id, sys.stdin.read())}. End your turn now.")
     elif a.cmd == "subagent":

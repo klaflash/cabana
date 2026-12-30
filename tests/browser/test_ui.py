@@ -4601,6 +4601,24 @@ def test_enter_takes_the_path_you_typed(w, ui):
     expect(dialog.get_by_label("Name")).to_have_value(f"{w.repo.name}-site")
 
 
+def test_an_agent_asks_to_add_a_repository(w, ui):
+    path = w.beside("api", "https://github.com/me/api.git")
+    t = w.task()
+    q = {"path": str(path), "why": "The API must return the streak.", "summary": "Half done."}
+    w.ops.request_project(
+        t, json.dumps(q | {"setup": ["npm ci"], "test": ["npm test"], "lint": []})
+    )
+    page = ui()
+    main = page.get_by_role("main")
+    expect(main.get_by_text("Add api to cabana?")).to_be_visible()
+    expect(main.get_by_text("Remote: GitHub on github.com")).to_be_visible()
+    expect(main.get_by_text("npm ci")).to_be_visible()
+    expect(button(page, "Show me a mockup")).to_have_count(0)
+    button(page, "Go with Add project").click()
+    expect(page.get_by_text("Answer saved")).to_be_visible()
+    assert w.ops.cfg.project("api").test == ["npm test"]
+
+
 def test_a_slow_add_does_not_close_another_dialog(w, ui, monkeypatch):
     w.beside("scratch")
     add, go_on = web.projects.add, threading.Event()
@@ -4687,6 +4705,10 @@ def test_set_up_a_new_computer_to_the_first_task(fresh):
     pick_repository(page, dialog, "recipes", "recipes")
     expect(dialog.get_by_text("GitHub on github.com")).to_be_visible(timeout=8000)
     button(dialog, "Add project").click()
+    guide = page.get_by_role("dialog", name="Settings", exact=True)
+    expect(heading(guide, "Guide")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(guide).to_be_hidden()
     text = page.get_by_label("Search or describe a task")
     focused(page, text)
     page.keyboard.type("Scale a recipe")
@@ -4696,6 +4718,14 @@ def test_set_up_a_new_computer_to_the_first_task(fresh):
     assert (t["project"], w.ops.cfg.now.harness) == ("recipes", "claude-code")
     assert (folder / "me/Repos/recipes/.git").is_dir()
     assert (folder / "opened").read_text() == "-a Agent Orchestrator\n"
+    # The guide opens only after the first project.
+    w.beside("scratch")
+    page.goto(f"{w.url}#setup")
+    button(page, "Add another repository").click()
+    pick_repository(page, dialog, str(w.folder / "scratch"))
+    button(dialog, "Add project").click()
+    focused(page, text)
+    expect(guide).to_have_count(0)
 
 
 def test_setup_logins_can_fail_or_be_cancelled(fresh):

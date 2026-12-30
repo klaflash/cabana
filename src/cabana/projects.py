@@ -14,6 +14,7 @@ from cabana.worktree import git
 
 # Where to look before there is a project to look beside.
 USUAL = ("Repos", "repos", "Projects", "Code", "code", "src", "dev", "Developer")
+COMMANDS = ("setup", "test", "lint")
 MOST_ENTRIES = 1000  # per folder
 CLONE_SECONDS = 10 * 60
 
@@ -74,6 +75,15 @@ def nearby(cfg: Config) -> list[dict]:
     return sorted(found.values(), key=lambda r: (r["name"].lower(), r["path"]))
 
 
+def added_as(cfg: Config, path: Path) -> str | None:
+    """The project that has this repository."""
+    here = git_dir(path)
+    for name, p in cfg.projects.items():
+        if here and (d := git_dir(p.path)) and _same(d, here):
+            return name
+    return None
+
+
 def _folder(cfg: Config, given: str | Path) -> Path:
     """The repository's full path, if it can be added."""
     try:
@@ -93,12 +103,10 @@ def _folder(cfg: Config, given: str | Path) -> Path:
         if re.search(r"\w:/|@[^/]*:", str(given)):
             raise CabanaError("Give a folder on this computer. cabana does not clone.") from None
         raise CabanaError(f"{given} is not a Git repository.") from e
-    here = git_dir(path)
-    if here is None:
+    if git_dir(path) is None:
         raise CabanaError(f"Git cannot read {path}. Run `git status` there to see why.")
-    for name, p in cfg.projects.items():
-        if (d := git_dir(p.path)) and _same(d, here):
-            raise CabanaError(f"Already added as {name}.")
+    if name := added_as(cfg, path):
+        raise CabanaError(f"Already added as {name}.")
     return path
 
 
