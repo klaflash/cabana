@@ -32,7 +32,7 @@ ENDED = {SessionStatus.IDLE, SessionStatus.STOPPED, SessionStatus.GONE}
 
 class Supervisor:
     def __init__(self, ops: Ops, notify: Callable | None = None):
-        self.notify = notify  # called with an item, its task and the port
+        self.notify = notify  # called with an item, its task, the port and the sound
         self.ops, self.store, self.runner = ops, ops.store, ops.runner
         self.error: str | None = None  # why the last status check failed, shown in the UI
         self.checked_at: str | None = None
@@ -158,7 +158,8 @@ class Supervisor:
         for i in self.store.open_items() if self.notify else []:
             if i["notified_at"] is None:
                 self.store.set("item", i["id"], notified_at=now())  # first, so it never repeats
-                self.notify(i, self.store.task(i["task_id"]), self.ops.cfg.port)
+                cfg = self.ops.cfg
+                self.notify(i, self.store.task(i["task_id"]), cfg.port, cfg.sound)
 
     def _reminders(self) -> None:
         for t in self.store.tasks():

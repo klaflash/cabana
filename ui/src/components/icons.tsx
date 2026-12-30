@@ -83,6 +83,7 @@ const SHAPES = {
 const THIN = {
   plus: <path d="M10 3.5v13M3.5 10h13" />,
   bell: <path d="M4 14h12l-1.5-2.5V8a4.5 4.5 0 0 0-9 0v3.5ZM8.2 16.5a2 2 0 0 0 3.6 0" />,
+  sound: <path d="M2.5 7.5v5h3l4.5 4v-13l-4.5 4ZM13 7.5a3.5 3.5 0 0 1 0 5M15.25 5a7 7 0 0 1 0 10" />,
   completed: (
     <>
       <circle cx="10" cy="10" r="7.5" />

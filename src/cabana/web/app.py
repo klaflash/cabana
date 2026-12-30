@@ -57,7 +57,7 @@ TYPES = {".html": "text/html; charset=utf-8", ".png": "image/png", ".svg": "imag
 # Images may come from any site, for the icons of saved links.
 PAGE_CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-    "img-src 'self' https: http:; font-src 'self'; connect-src 'self'; manifest-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
+    "img-src 'self' https: http:; font-src 'self'; media-src 'self'; connect-src 'self'; manifest-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
     "form-action 'none'"
 )
 # An agent wrote this file. The sandbox gives it no origin, so it cannot call our API even when
@@ -421,6 +421,8 @@ def view_settings(now: Settings) -> dict:
         "agents": [{"id": k, "label": label} for k, label in names.items()],
         "quick": now.quick,  # of every project, by agent
         "cloud": now.cloud,  # by role, and "quick"
+        "sound": now.sound,
+        "sounds": [{"id": k, "label": label} for k, label in config.SOUNDS.items()],
         "all": {"agent": now.harness, "models": {r: now.models[r] for r in ROLES}},
         # The other agents, for tasks that you switch to one. null: not set yet.
         "others": {a: now.models_on(a) for a in names if a != now.harness},
@@ -587,6 +589,10 @@ class AllModels(BaseModel):
     models: dict[str, dict[str, str]] = {}  # by agent, only those that change
     quick: dict[str, str] = {}  # the same
     cloud: dict[str, str] | None = None
+
+
+class Sound(BaseModel):
+    sound: str
 
 
 class Repository(BaseModel):
@@ -932,6 +938,13 @@ def create_app(supervisor: Supervisor) -> FastAPI:
     @app.post("/api/settings/project")
     def save_project(body: ProjectModels, task: int | None = None):
         save_models(cfg.home, body.project, body.agent, body.models)
+        cfg.reload()
+        with opened() as ops:
+            return shown(ops, task) | {"settings": view_settings(cfg.now)}
+
+    @app.post("/api/settings/sound")
+    def save_sound(body: Sound, task: int | None = None):
+        config.save_sound(cfg.home, body.sound)
         cfg.reload()
         with opened() as ops:
             return shown(ops, task) | {"settings": view_settings(cfg.now)}

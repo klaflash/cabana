@@ -311,6 +311,8 @@ export const saveModels = (all: { agent: string; models: Record<string, Setup['m
 export const saveProject = (project: string, setup: Setup | null) =>
   post('settings', '/api/settings/project', { project, ...setup }, 'Saved');
 
+export const saveSound = (sound: string) => post('settings', '/api/settings/sound', { sound });
+
 const loading = new Set<string>();
 /** Ask for the models of an agent, or of "cloud". A list we already have stays if that fails. */
 export function loadModels(agent: string): void {
