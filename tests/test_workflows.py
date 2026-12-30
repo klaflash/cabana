@@ -40,10 +40,14 @@ def audit(ops):
 def test_what_cabana_ships_is_valid():
     files = Catalog(REPO)
     assert files.problems == []
-    assert list(files.workflows) == ["quick", "simple", "complex"]
-    assert [w.name for w in files.for_lead()] == ["simple", "complex"]
+    assert list(files.workflows) == ["quick", "simple", "complex", "split"]
+    assert [w.name for w in files.for_lead()] == ["simple", "complex", "split"]
     assert files.workflows["quick"].model == "quick"
     assert files.workflows["complex"].steps[0] == Step("Plan", "planner", ask=True, optional=True)
+    assert files.workflows["split"].steps[:2] == (
+        Step("Plan", "planner", ask=True),
+        Step("Build", "builder", parts=True),
+    )
     assert [r.name for r in files.roles.values() if r.edits] == ["builder"]
 
 
@@ -125,6 +129,7 @@ def test_only_one_editing_role_at_a_time(ops, task):
         ("mine", "---\ndescription: x\nmodel: gpt\n---\nDo", "model must be one of"),
         ("mine", "---\ndescription: x\nauto: maybe\n---\nDo", "auto must be true or false"),
         ("mine", "---\ndescription: x\nsteps:\n  - A (painter)\n---\nDo", "agents/: painter"),
+        ("mine", "---\ndescription: x\nsteps:\n  - A (parts)\n---\nDo", "parts but no role"),
         ("mine", "---\ndescription: x\nsteps:\n  - A\n  - A\n---\nDo", "same name"),
         ("save", "---\ndescription: x\n---\nDo", "another command"),
         ("My One", "---\ndescription: x\n---\nDo", "lowercase"),
@@ -133,7 +138,7 @@ def test_only_one_editing_role_at_a_time(ops, task):
 def test_a_bad_file_says_why_and_stops_nothing(ops, sup, name, text, problem):  # noqa: F811
     put(ops.cfg.home, f"workflows/{name}.md", text)
     state = view(ops, sup)
-    assert [w["name"] for w in state["workflows"]] == ["quick", "simple", "complex"]
+    assert [w["name"] for w in state["workflows"]] == ["quick", "simple", "complex", "split"]
     [said] = state["workflow_problems"]
     assert said.startswith(f"workflows/{name}.md") and problem in said
 

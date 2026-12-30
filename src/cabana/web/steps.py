@@ -51,6 +51,8 @@ def where(store: Store, t, steps: tuple[Step, ...], agents: list[dict]) -> int:
     last = ran[reached]
     if progress(last) != "done":
         return max(told, reached)  # it runs, or the lead tries again
+    if steps[reached].parts:
+        return max(told, reached)  # only the lead knows if another part follows
     if steps[reached].ask and not any(
         i["kind"] == "decision" and i["answered_at"] > (last["started_at"] or "")
         for i in store.answered(t["id"])
@@ -147,7 +149,10 @@ def steps_of(ops: Ops, t, agents: list[dict], line: str) -> list[dict]:
         if own and own[-1]["state"] != "failed":
             skipped = False
             if n == at and not waits:
-                own[-1]["state"] = "now"
+                if s.parts:  # that part is done, and the lead prepares the next one
+                    out.append(by_lead(n, s.name))
+                else:
+                    own[-1]["state"] = "now"
             continue
         seen = own or n >= at or s.name in said
         # What the lead does after a skipped step, like fixing what a review found, went with it.

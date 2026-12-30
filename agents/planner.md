@@ -10,6 +10,15 @@ You are the planner. Decide how to do the task, so a builder can do it without c
 - Choose the smallest change that meets the task. Reuse what is there. Add nothing for later.
 - Save `plan.md` in the task folder: goal, files to change and how, tests to add, what stays out.
   At most one page.
+- If your job asks for parts, one new builder does each part, in order, and sees only `plan.md` and its own part:
+  - `plan.md` holds what all parts share: goal, design, names and interfaces between parts, what stays out, and
+    the list of parts in order.
+  - Save each part as `part-1.md`, `part-2.md` and so on: files to change and how, tests to add, what it needs from
+    earlier parts, and how to tell it is done. At most one page each.
+  - Size a part so a builder reads and changes it with room to spare: one topic, about 10 files or fewer. Use no more
+    parts than that needs.
+  - After each part the project works, its related tests pass, and it can be committed.
+  - Leave no choice open. Name each one that is the user's in your last message.
 - For UI work, also save a mockup of the result as one self-contained .html file per option in the
   task folder. Inline everything, because network access is blocked. Copy the app's real colors, fonts
   and spacing. Design for 220 px wide and at most 320 px high per option, or up to 900 px wide if
