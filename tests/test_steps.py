@@ -82,6 +82,26 @@ def test_a_complex_task_from_start_to_approval(ops, task, seen):
     assert seen() == f"{done}, +Fix review findings, +Run tests, >Your approval"
 
 
+def test_a_build_in_parts_lasts_until_the_review(ops, task, seen):
+    begin(ops, task, "split")
+    planner, built = ("Planner", "done"), ("Builder", "done")
+    seen(planner)
+    ops.answer(ops.ask(task, question()), "a")
+    end = "-Fix review findings, -Run tests, -Your approval"
+    assert seen(planner) == f"+Plan, >Build, -Review, {end}"
+    assert seen(planner, ("Builder", "working")) == f"+Plan, >Build, -Review, {end}"
+    assert seen(planner, built) == f"+Plan, +Build, >Build, -Review, {end}"  # between two parts
+    second = seen(planner, built, ("Builder", "working"))
+    assert second == f"+Plan, +Build, >Build, -Review, {end}"
+    failed = seen(planner, built, ("Builder", "failed"))
+    assert failed == f"+Plan, +Build, !Build, >Build, -Review, {end}"
+    review = seen(planner, built, built, ("Reviewer", "working"))
+    assert review == f"+Plan, +Build, +Build, >Review, {end}"
+    seen(planner, built, built)
+    push(ops, task)
+    assert seen() == "+Plan, +Build, +Build, +Run tests, >Your approval"  # without a review
+
+
 def test_a_simple_task(ops, task, seen):
     begin(ops, task, "simple")
     assert seen() == ">Build, -Run tests, -Your approval"

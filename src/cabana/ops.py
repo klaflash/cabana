@@ -1226,8 +1226,11 @@ class Ops:
             return item["brief"]
         return f"{item['brief']}\n\nRisks:\n" + "\n".join(f"- {r['text']}" for r in risks)
 
-    def subagent(self, task_id: int, role: str, doing: str, job: str, parent: str) -> None:
-        """Start a helper for the lead's chat, on the model configured for its role."""
+    def subagent(
+        self, task_id: int, role: str, doing: str, job: str, parent: str, worktree: bool = False
+    ) -> None:
+        """Start a helper for the lead's chat, on the model configured for its role. In its own
+        worktree it can edit beside others, and the lead brings its commits over."""
         files = self.files(task_id)
         does = files.role(role)
         editors = {r.label for r in files.roles.values() if r.edits}
@@ -1240,14 +1243,14 @@ class Ops:
                 raise CabanaError("Only the lead starts sub-agents. Do this work yourself.")
             busy = a.parent == parent and a.state not in FINISHED
             other = a.name.partition(": ")[0]
-            if busy and does.edits and other in editors:
+            if busy and does.edits and other in editors and not worktree:
                 raise CabanaError(f"{other} is already running. End your turn and wait for it.")
         folder = self.cfg.home / "files" / f"T{task_id}" / "work"
         folder.mkdir(parents=True, exist_ok=True)
         project = self._setup(t)
-        brief = prompts.subagent(self.store, task_id, does, project, folder, job)
+        brief = prompts.subagent(self.store, task_id, does, project, folder, job, worktree)
         model = project.models[does.model]
-        self.runner.start_subagent(project, f"{does.label}: {doing}", brief, model)
+        self.runner.start_subagent(project, f"{does.label}: {doing}", brief, model, worktree)
 
     def show(self, item_id: int) -> str:
         """Put a question's visuals in the agent's own chat. Returns what to tell the agent."""

@@ -126,6 +126,7 @@ def parser() -> argparse.ArgumentParser:
     c = cmd("subagent", "agent: start a helper, its job on stdin", "task")
     c.add_argument("role")
     c.add_argument("doing", help="a few words, shown to the user")
+    c.add_argument("--worktree", action="store_true", help="in its own copy, beside other builders")
     c = cmd("reply", "agent: answer a follow-up, text on stdin", "item")
     c.add_argument("--visual", help="a picture to show with it: .html, .png or .svg")
     cmd("tell", "agent: answer a message that needs no work, text on stdin", "task")
@@ -546,7 +547,7 @@ def agent(store: Store, ops: Ops, a) -> None:
     elif a.cmd == "subagent":
         if not runner_id:
             raise CabanaError("`cabana subagent` only works inside a task's chat.")
-        ops.subagent(task_id, a.role, a.doing, sys.stdin.read(), runner_id)
+        ops.subagent(task_id, a.role, a.doing, sys.stdin.read(), runner_id, a.worktree)
         print(
             "Started. Start others that can run beside it, or end your turn. "
             "You are woken with the result."

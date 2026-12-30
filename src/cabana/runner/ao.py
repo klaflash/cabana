@@ -168,10 +168,14 @@ class AoRunner:
         except (OSError, HTTPException, ValueError, KeyError, TypeError, AttributeError) as e:
             raise RunnerError(f"ao usage: {type(e).__name__}: {e}") from e
 
-    def start_subagent(self, project: Project, name: str, brief: str, model: str) -> None:
+    def start_subagent(
+        self, project: Project, name: str, brief: str, model: str, worktree: bool = False
+    ) -> None:
         # Without --session, ao takes the parent from AO_SESSION_ID and wakes it with the result.
         agent = f"--agent={project.harness or self.cfg.harness}"
         args = (f"--name={name[:100]}", agent, *model_args(model))
+        if worktree:
+            args += ("--worktree",)
         self._ao("subagent", "start", *args, "--", brief)
 
     def stop(self, runner_id: str) -> None:

@@ -14,12 +14,13 @@ from pathlib import Path
 from cabana.config import REPO, ROLES, CabanaError
 
 KINDS = ("workflows", "agents")
-ORDER = ("quick", "simple", "complex")  # then your own, by name
+ORDER = ("quick", "simple", "complex", "split")  # then your own, by name
 # Other commands in the bar, and "auto", which means that the lead chooses.
 TAKEN = {
     *("auto", "cloud", "mockup", "model", "name", "save", "done", "guide"),
     *("claude", "cursor", "codex", "completed"),
 }
+MARKS = ("ask", "optional", "parts")  # what a step can have besides its role
 STEP = re.compile(r"([^()]+?)(?:\s*\(([^()]*)\))?")
 
 
@@ -29,6 +30,7 @@ class Step:
     role: str | None = None  # the sub-agent that does it. None: the lead
     ask: bool = False  # it lasts until you have answered the lead's question about it
     optional: bool = False  # it does not show if the lead skipped it
+    parts: bool = False  # several sub-agents do it: it lasts until the lead goes on
 
 
 def checks_step(project) -> str:
@@ -58,7 +60,7 @@ class Role:
     description: str
     model: str
     step: str  # what its work is called on the task page
-    edits: bool  # it changes the repository, so only one such sub-agent runs at a time
+    edits: bool  # it changes the repository, so only one such runs in the lead's folder
     text: str
 
     @property
@@ -141,12 +143,14 @@ class Header:
 def step_of(text: str) -> Step:
     m = STEP.fullmatch(text)
     if not m:
-        raise CabanaError(f"has a step that is not `Name (role, ask, optional)`: {text}")
+        raise CabanaError(f"has a step that is not `Name (role, ask, optional, parts)`: {text}")
     marks = [x.strip() for x in (m[2] or "").split(",") if x.strip()]
-    roles = [x for x in marks if x not in ("ask", "optional")]
+    roles = [x for x in marks if x not in MARKS]
     if len(roles) > 1:
         raise CabanaError(f"has a step with several roles: {text}")
-    return Step(m[1].strip(), roles[0] if roles else None, "ask" in marks, "optional" in marks)
+    if "parts" in marks and not roles:
+        raise CabanaError(f"has a step with parts but no role: {text}")
+    return Step(m[1].strip(), roles[0] if roles else None, **{x: x in marks for x in MARKS})
 
 
 def role_of(path: Path) -> Role:

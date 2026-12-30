@@ -75,7 +75,9 @@ export function Guide({ toModels }: { toModels: () => void }) {
       <Part title="Workflows" icon={<Icon name="models" className="size-4" />}>
         <dl>
           <Command name="Auto">
-            {auto.length === 2 ? `The lead picks ${auto.join(' or ')}` : 'The lead picks'}
+            {auto.length === 2 || auto.length === 3
+              ? `The lead picks ${auto.slice(0, -1).join(', ')} or ${auto.at(-1)}`
+              : 'The lead picks'}
           </Command>
           {workflows.map((w) => (
             <Command key={w.name} name={`/${w.name}`}>

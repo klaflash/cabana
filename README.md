@@ -53,11 +53,11 @@ Start an auditor, then ask the user which findings to fix. Report with `cabana d
 - `description`: shown in the bar. The only key you need.
 - `when`: what the lead goes by when it chooses. Without it, the description. `auto: false` means that only you can choose it.
 - `model`: which model under "Models" the lead runs on: `lead` (the default), `cheap`, `strong`, `review` or `quick`. A workflow on `quick` runs on Cursor, or if Cursor is missing or logged out, on the project's agent. You can also pick Codex for it, which then runs in fast mode. It ends if you pick another model, or Claude Code while you have Cursor.
-- `steps`: what the task page shows, before the tests and your approval. In brackets: the sub-agent that does it, `ask` if it lasts until you answer the lead's question about it, and `optional` if it is hidden when skipped.
+- `steps`: what the task page shows, before the tests and your approval. In brackets: the sub-agent that does it, `ask` if it lasts until you answer the lead's question about it, `optional` if it is hidden when skipped, and `parts` if several sub-agents do it, one after another or at once.
 - `skills: false`: the lead loads no `cabana` skill first. Only for a file that explains everything itself, like `quick.md`.
 - `TASK` in the text becomes the task's ID.
 
-Sub-agent roles are files in `~/.cabana/agents/`, with the keys `description`, `model`, `step` (what its work is called) and `edits: true` if it changes the repository. Only one of those runs at a time.
+Sub-agent roles are files in `~/.cabana/agents/`, with the keys `description`, `model`, `step` (what its work is called) and `edits: true` if it changes the repository. Only one of those runs at a time in the task's folder. More can run beside it with `cabana subagent --worktree`, each in its own copy of the repository.
 
 `cabana workflows` lists them and says what is wrong with a file. An update never replaces a file you changed: it tells you there is a newer version. Delete your copy and run `cabana sync` to get the original back.
 

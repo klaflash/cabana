@@ -41,6 +41,15 @@ def test_one_builder_at_a_time(ops, task):
     assert len(ops.runner.briefs) == 2
 
 
+def test_builders_in_their_own_worktrees_run_together(ops, task):
+    ops.start(task)
+    ops.runner.helpers = [helper("b1")]
+    ops.subagent(task, "builder", "part 2", "Job", "s1", worktree=True)
+    assert ops.runner.worktrees == [True]
+    [(_, brief, _)] = ops.runner.briefs
+    assert "in your own worktree and branch" in brief and "in its folder" not in brief
+
+
 def test_a_subagent_cannot_start_another(ops, task):
     ops.start(task)
     ops.runner.helpers = [helper("b1")]
@@ -104,6 +113,12 @@ def test_start_arguments(ao, ops):  # noqa: F811
         *("--model=m-strong", "--"),
         "-- not a flag",
     ]
+
+
+def test_start_in_its_own_worktree(ao, ops):  # noqa: F811
+    app = ops.cfg.projects["app"]
+    ao("spawn").start_subagent(app, "Builder: x", "Job", "m-strong", worktree=True)
+    assert ao.args()[-4:] == ["--model=m-strong", "--worktree", "--", "Job"]
 
 
 def test_new_tasks_use_the_feature_workflow(ops, task):

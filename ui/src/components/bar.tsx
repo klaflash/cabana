@@ -50,6 +50,7 @@ const taskHints = (agents: string[], workflows: string[]) => [
     ['quick', 'Type /quick for a small task, done as fast as possible'],
     ['simple', 'Type /simple to have the lead do it alone'],
     ['complex', 'Type /complex to plan, build and review'],
+    ['split', 'Type /split to build a very large task in parallel parts'],
   ].flatMap(([name, says]) => (workflows.includes(name) ? [says] : [])),
   'Type /model to pick the lead model',
   ...(agents.length > 1 ? [`Type ${agents.map((a) => `/${commandOf(a)}`).sort().join(' or ')} to switch agents`] : []),
