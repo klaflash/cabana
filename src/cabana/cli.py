@@ -329,14 +329,13 @@ def doctor(cfg: config.Config) -> bool:
     if new and cursor and not shutil.which("cursor-agent"):
         check(False, "an agent (choose one on the page)", later=True)
         cursor = False
-    found = run("ao", "version").strip()
-    check(found.startswith(pinned["ao"]), f"ao {pinned['ao']} (found {found[:40]})")
-    if cursor:  # it updates itself almost daily, so another version is only worth a note
-        found = run("cursor-agent", "--version").strip()
-        tested = pinned["cursor-agent"]
-        note = "" if found.startswith(tested) else f" (last tested: {tested})"
+    # Both update often, so another version than the tested one is only worth a note.
+    versions = [("ao", "version"), *([("cursor-agent", "--version")] if cursor else [])]
+    for tool, arg in versions:
+        found = run(tool, arg).strip()
+        note = "" if found.startswith(pinned[tool]) else f" (last tested: {pinned[tool]})"
         works = re.match(r"\d+(\.\d+)+", found) is not None
-        check(works, f"cursor-agent {found[:40] or 'printed no version'}{note}")
+        check(works, f"{tool} {found[:40] or 'printed no version'}{note}")
     said = run("cursor-agent", "--list-models") if cursor else ""
     listed = {line.split(" - ")[0] for line in said.splitlines()}
     if cursor and cfg.harness == "cursor":

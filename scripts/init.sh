@@ -43,7 +43,7 @@ scripts/setup.sh || done=
 
 port=$(sed -n 's/^port *= *\([0-9]*\).*/\1/p' "${CABANA_HOME:-$HOME/.cabana}/config.toml" 2>/dev/null || true)
 page="http://127.0.0.1:${port:-4317}"
-# Homebrew installs the newest versions, so the check can fail on one that is only untested.
+# The check can fail on something that the page helps to fix.
 curl -fs -o /dev/null "$page" || stop "setup did not finish. Fix what it names above, then run this again."
 step "Finish on the page"
 [ -n "$done" ] || echo "cabana runs, but the check found the problems above."
