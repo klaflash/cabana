@@ -3807,6 +3807,16 @@ def test_sidebar_and_page_fill_the_window(w, ui, tasks):
         assert (box["y"], box["height"]) == (0, page.viewport_size["height"])
 
 
+@pytest.mark.parametrize("logo", [".fill-robot", "[aria-label=Cabana]"])
+def test_the_logo_opens_the_queue(w, ui, logo):
+    w.ask(w.task())
+    page = ui("#links")
+    side(page).hover()
+    side(page).locator(logo).click()
+    expect(page).to_have_url(re.compile("#queue$"))
+    expect(side(page).get_by_role("link", name="Queue")).to_have_attribute("aria-current", "page")
+
+
 def test_the_sidebar_opens_under_the_pointer_or_focus(w, ui):
     w.ask(w.task())
     page = ui()

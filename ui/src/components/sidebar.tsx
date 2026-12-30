@@ -22,9 +22,12 @@ const FADE = 'transition-opacity delay-80 ease-out rail:opacity-0 rail:transitio
 
 function SidebarHeader() {
   return (
-    <header className="flex shrink-0 items-center gap-3 px-5 py-3.5 [@media(max-height:580px)]:py-2">
-      <Robot className="h-7.5 shrink-0" />
-      <Wordmark className={cn('h-6', FADE)} />
+    <header className="flex shrink-0 px-2.5 py-2 [@media(max-height:580px)]:py-0.5">
+      {/* The Queue link below does the same from the keyboard. */}
+      <a href="#queue" tabIndex={-1} className="flex items-center gap-3 rounded-lg px-2.5 py-1.5">
+        <Robot className="h-7.5 shrink-0" />
+        <Wordmark className={cn('h-6', FADE)} />
+      </a>
     </header>
   );
 }
