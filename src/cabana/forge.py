@@ -4,6 +4,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -14,8 +15,12 @@ from urllib.parse import quote
 from cabana.config import CabanaError, Project
 
 
+class NotYet(CabanaError):
+    """The server is still working something out. Trying the merge again later can help."""
+
+
 def run(cwd: Path, *args: str, timeout: int = 120, env: dict[str, str] | None = None) -> str:
-    quiet = {"GIT_TERMINAL_PROMPT": "0", "GH_PROMPT_DISABLED": "1", "NO_PROMPT": "1"}
+    quiet = {"GIT_TERMINAL_PROMPT": "0", "GH_PROMPT_DISABLED": "1", "GLAB_NO_PROMPT": "1"}
     env = {**os.environ, **quiet, **(env or {})}
     try:
         p = subprocess.run(
@@ -274,6 +279,23 @@ NO_PIPELINE = (
 )
 
 
+# Reasons GitLab gives for not merging. These pass by themselves.
+GITLAB_BUSY = ("unchecked", "checking", "preparing", "approvals_syncing", "ci_still_running")
+GITLAB_BLOCKED = {
+    "ci_must_pass": "its pipeline must pass first",
+    "commits_status": "its branch is gone or has no commits",
+    "conflict": "it has conflicts",
+    "discussions_not_resolved": "it has unresolved threads",
+    "draft_status": "it is a draft",
+    "merge_request_blocked": "another merge request blocks it",
+    "need_rebase": "it must be rebased first",
+    "not_approved": "it still needs an approval",
+    "requested_changes": "a reviewer asked for changes",
+    "status_checks_must_pass": "its external status checks must pass first",
+}
+MERGE_TRIES, MERGE_WAIT_SECONDS = 6, 2
+
+
 def gitlab_status(
     mr: dict,
     pipeline: dict | None,
@@ -431,7 +453,42 @@ class GitLab:
         except (ValueError, KeyError, TypeError, AttributeError) as e:
             raise CabanaError(f"glab api: cannot read the state of {url}.") from e
 
+    def _approve(self, mr: str, commit: str) -> None:
+        """Give your approval if GitLab takes it. Raises if someone else must approve too."""
+        given = self._api(f"{mr}/approvals")
+        if given.get("user_can_approve") and not given.get("user_has_approved"):
+            try:
+                self._api("--method=POST", f"{mr}/approve", "-f", f"sha={commit}")
+            except CabanaError as e:
+                raise CabanaError(
+                    f"GitLab did not take your approval. Approve it there.\n\n{e}"
+                ) from e
+            given = self._api(f"{mr}/approvals")
+        if left := given.get("approvals_left"):
+            count = "1 more approval" if left == 1 else f"{left} more approvals"
+            yours = "You approved it" if given.get("user_has_approved") else "You cannot approve it"
+            raise CabanaError(f"{yours}, and it needs {count} from someone else.")
+
+    def _unblock(self, mr: str, commit: str) -> None:
+        """Return once GitLab would merge it. Raises with the reason if it would not."""
+        for tried in range(MERGE_TRIES):
+            if tried:
+                time.sleep(MERGE_WAIT_SECONDS)
+            # Older versions do not have this field. The merge then says what is wrong.
+            status = self._api(mr).get("detailed_merge_status") or "mergeable"
+            if status == "mergeable":
+                return
+            if status == "not_approved":
+                self._approve(mr, commit)  # GitLab takes a moment to count it
+            elif status not in GITLAB_BUSY:
+                break
+        if status in GITLAB_BUSY:
+            raise NotYet("GitLab is still checking the merge request. Try again in a moment.")
+        reason = GITLAB_BLOCKED.get(status, status.replace("_", " "))
+        raise CabanaError(f"GitLab does not allow the merge: {reason}.")
+
     def merge(self, url: str, commit: str) -> None:
+        self._unblock(self._mr(url), commit)
         squash = str(self.method == "squash").lower()  # GitLab's project settings decide the rest
         fields = ("-f", f"sha={commit}", "-F", f"squash={squash}")
         run(self.path, "glab", "api", "--method=PUT", f"{self._mr(url)}/merge", *fields)

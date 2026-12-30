@@ -898,6 +898,10 @@ class Ops:
         p = json.loads(push["payload"])
         try:
             host.merge(url, p["commit"])
+        except forge.NotYet:  # the next check tries again
+            waiting = json.dumps({"state": "open", "checks": "running", "waiting": True})
+            self.store.set("task", task_id, pr=waiting)
+            return
         except CabanaError as e:  # trying again by itself would not help
             if self._conflicts(host, url):
                 self.watch_pr(task_id)

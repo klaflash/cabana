@@ -429,8 +429,89 @@ def test_merge_arguments(ops, tool):
     forge.forge_for(replace(project, forge="gitlab")).merge(PR, "c1")
     assert calls() == [
         f"pr merge {PR} --squash --match-head-commit=c1",
+        "api projects/:id/merge_requests/7",
         "api --method=PUT projects/:id/merge_requests/7/merge -f sha=c1 -F squash=true",
     ]
+
+
+@pytest.fixture
+def gitlab(ops, tool, tmp_path, monkeypatch):
+    """A merge request with these statuses, one after the other, and approvals before and after
+    yours."""
+    monkeypatch.setattr(forge, "MERGE_WAIT_SECONDS", 0)
+
+    def install(statuses, before=None, after=None, approve="touch"):
+        for i, s in enumerate(statuses):
+            (tmp_path / f"mr{i}").write_text(json.dumps({"detailed_merge_status": s}))
+        (tmp_path / "before").write_text(json.dumps(before or {}))
+        (tmp_path / "after").write_text(json.dumps(after or {}))
+        calls = tool(
+            "glab",
+            f"""cd '{tmp_path}'
+            case "$*" in
+            *PUT*) echo '{{}}' ;;
+            *POST*) {approve} approved && echo '{{}}' ;;
+            *approvals) if [ -e approved ]; then cat after; else cat before; fi ;;
+            *) n=$(cat n 2>/dev/null || echo 0)
+               cat mr$n; [ $n -lt {len(statuses) - 1} ] && echo $((n + 1)) > n; true ;;
+            esac""",
+        )
+        return forge.forge_for(replace(ops.cfg.projects["app"], forge="gitlab")), calls
+
+    return install
+
+
+CAN = {"user_can_approve": True, "user_has_approved": False, "approvals_left": 1}
+DID = {"user_can_approve": False, "user_has_approved": True, "approvals_left": 0}
+
+
+def test_gitlab_merge_gives_your_approval_first(gitlab):
+    host, calls = gitlab(["not_approved", "approvals_syncing", "mergeable"], CAN, DID)
+    host.merge(PR, "c1")
+    writes = [c for c in calls() if "--method" in c]
+    assert writes == [
+        "api --method=POST projects/:id/merge_requests/7/approve -f sha=c1",
+        "api --method=PUT projects/:id/merge_requests/7/merge -f sha=c1 -F squash=true",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "approves", "said"),
+    [
+        (CAN | {"user_can_approve": False}, None, False, "cannot approve it, and it needs 1 more"),
+        (CAN | {"approvals_left": 3}, DID | {"approvals_left": 2}, True, "2 more approvals from"),
+        (DID | {"approvals_left": 1}, None, False, "You approved it, and it needs 1 more"),
+    ],
+)
+def test_gitlab_merge_needs_someone_else(gitlab, before, after, approves, said):
+    host, calls = gitlab(["not_approved"], before, after)
+    with pytest.raises(CabanaError, match=said):
+        host.merge(PR, "c1")
+    assert any("POST" in c for c in calls()) is approves
+    assert not any("PUT" in c for c in calls())
+
+
+def test_gitlab_refuses_your_approval(gitlab):
+    host, calls = gitlab(["not_approved"], CAN, approve="echo 401 >&2; false")
+    with pytest.raises(CabanaError, match="did not take your approval"):
+        host.merge(PR, "c1")
+    assert not any("PUT" in c for c in calls())
+
+
+@pytest.mark.parametrize(
+    ("status", "said", "later"),
+    [
+        ("draft_status", "it is a draft", False),
+        ("locked_paths", "locked paths", False),
+        ("checking", "still checking", True),
+    ],
+)
+def test_gitlab_says_why_it_does_not_merge(gitlab, status, said, later):
+    host, calls = gitlab([status])
+    with pytest.raises(CabanaError, match=said) as e:
+        host.merge(PR, "c1")
+    assert isinstance(e.value, forge.NotYet) is later
+    assert not any("--method" in c for c in calls())
 
 
 def test_gitlab_reads_the_pipeline_of_the_merge_commit(ops, tool):
@@ -789,6 +870,21 @@ def test_failed_merge_reaches_the_queue_and_is_not_repeated(ops, auto, host):
         watch_prs(ops, {})
     [item] = ops.store.open_items()
     assert "conflicts" in item["brief"] and len(tries) == 1
+
+
+def test_an_automatic_merge_that_is_too_early_is_tried_again(ops, auto, host, sup):
+    merge = host.merge
+
+    def early(url, commit):
+        raise forge.NotYet("still checking")
+
+    host.merge = early
+    for _ in range(2):
+        watch_prs(ops, {})
+        assert ops.store.open_items() == [] and line(ops, sup) == ("working", "Waiting for checks")
+    host.merge = merge
+    watch_prs(ops, {})
+    assert host.merged == [(PR, "c1")]
 
 
 def test_failed_pr_checks_reach_the_queue_and_the_agent_can_fix_them(ops, auto, host, sup):
