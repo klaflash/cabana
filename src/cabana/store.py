@@ -8,7 +8,9 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from cabana import config
 from cabana.config import CabanaError
+from cabana.worktree import git
 
 SCHEMA = """
 CREATE TABLE task (
@@ -228,6 +230,27 @@ def automatic(item) -> bool:
     return item["kind"] == "push" and bool(json.loads(item["payload"] or "{}").get("automatic"))
 
 
+def check_merged(path: Path) -> None:
+    """Refuse to upgrade your own database with code that is not merged. `cabana` runs straight from
+    its folder, so any command would do it, and the running service cannot read the result."""
+    if path.parent.resolve() != (Path.home() / ".cabana").resolve():
+        return  # a test, or a folder set with CABANA_HOME
+    if not (config.REPO / ".git").exists():
+        return
+    file = "src/cabana/store.py"
+    here = git(config.REPO, "hash-object", file)
+    for branch in ("main", "release", "origin/main", "origin/release"):
+        try:
+            if git(config.REPO, "rev-parse", "--verify", f"{branch}:{file}") == here:
+                return
+        except CabanaError:
+            pass  # not every copy has all of these
+    raise CabanaError(
+        f"{config.REPO} has database changes that are not merged, so cabana did not upgrade {path}. "
+        "Merge them, or move them to a worktree. To try them, set CABANA_HOME to another folder."
+    )
+
+
 class Store:
     def __init__(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -250,7 +273,8 @@ class Store:
                 self.db.execute(statement)
         elif version > VERSION:
             raise CabanaError(f"{path} was made by a newer cabana (version {version}).")
-        else:
+        elif version < VERSION:
+            check_merged(path)
             for v in range(version, VERSION):
                 for statement in MIGRATIONS[v]:
                     self.db.execute(statement)
