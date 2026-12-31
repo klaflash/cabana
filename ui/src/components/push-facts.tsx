@@ -4,7 +4,7 @@ import { Md, Sub } from '@/components/text';
 
 /** What you approve: the checks and the size of the change. */
 export function PushFacts({ push }: { push: Push }) {
-  const { checks, files, added, removed, commit, error, before_merge, local, repo, more } = push;
+  const { checks, files, added, removed, commit, error, before_merge, local, repo, more, ruling } = push;
   return (
     <>
       <div className="mt-3.5 flex flex-wrap gap-x-5 gap-y-1 text-sm">
@@ -26,6 +26,11 @@ export function PushFacts({ push }: { push: Push }) {
         {local && <span>Merges into local {local}</span>}
         {more && <span>More follows after this</span>}
       </div>
+      {ruling && (
+        <p className="mt-3.5 text-sm wrap-anywhere">
+          <span className="font-label">Your automerge rule says {ruling.says}:</span> {ruling.why}
+        </p>
+      )}
       {before_merge && (
         <div className="mt-8">
           <Sub className="mb-1.5 text-sm/5 font-label">{local ? 'Do this before you approve' : 'Do this before merging'}</Sub>

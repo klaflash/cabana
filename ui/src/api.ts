@@ -33,6 +33,7 @@ export interface Push {
   automatic: boolean; // cabana approved it by itself
   error: string | null;
   before_merge: string | null; // HTML
+  ruling?: { says: 'ask' | 'merge'; why: string } | null; // your own automerge rule that applied
   undone?: boolean; // you took your approval back before it merged
 }
 
@@ -260,7 +261,8 @@ export interface Settings {
   automerge: {
     all: boolean;
     projects: Record<string, boolean | null>; // null: as `all`
-    asks: string[]; // what still asks you, by ~/.cabana/automerge.toml
+    asks: string[]; // what still asks you, by the header of ~/.cabana/automerge.md
+    own: boolean; // the file also has rules in your own words
     problem: string | null; // of that file
   };
   others: Record<string, Setup['models'] | null>; // agents that are not the one in `all`

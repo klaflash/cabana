@@ -11,10 +11,10 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-from cabana import automerge
 from cabana.config import REPO, ROLES, CabanaError
 
 KINDS = ("workflows", "agents")
+AUTOMERGE = "automerge.md"  # copied like them (automerge.py)
 ORDER = ("quick", "simple", "complex", "epic")  # then your own, by name
 # Other commands in the bar, and "auto", which means that the lead chooses.
 TAKEN = {
@@ -70,8 +70,8 @@ class Role:
         return self.name.capitalize()
 
 
-def read(path: Path) -> tuple[dict[str, str | list[str]], str]:
-    """The header, one `key: value` or a list per key, and the text under it."""
+def read(path: Path, bare: bool = False) -> tuple[dict[str, str | list[str]], str]:
+    """The header, one `key: value` or a list per key, and the text under it. `bare`: it needs none."""
     try:
         text = path.read_text()
     except (OSError, ValueError) as e:
@@ -79,7 +79,7 @@ def read(path: Path) -> tuple[dict[str, str | list[str]], str]:
     m = re.match(r"---[ \t]*\n(.*?)\n---[ \t]*(?:\n|$)(.*)", text, re.DOTALL)
     if not m:
         raise CabanaError("needs a header between two lines of ---.")
-    if not m[2].strip():
+    if not bare and not m[2].strip():
         raise CabanaError("has no instructions under its header.")
     header: dict[str, str | list[str]] = {}
     key = ""
@@ -90,7 +90,7 @@ def read(path: Path) -> tuple[dict[str, str | list[str]], str]:
             if not isinstance(header.get(key), list):
                 raise CabanaError(f"has a list item without a key: {line.strip()}")
             header[key].append(unquoted(item[1]))
-        elif pair := re.fullmatch(r"([a-z]+):\s*(.*?)\s*", line):
+        elif pair := re.fullmatch(r"([a-z_]+):\s*(.*?)\s*", line):
             key = pair[1]
             if key in header:
                 raise CabanaError(f"has {key} twice.")
@@ -276,8 +276,8 @@ def digest(path: Path) -> str:
 
 def shipped() -> dict[str, Path]:
     files = {f"{k}/{p.name}": p for k in KINDS for p in sorted((REPO / k).glob("*.md"))}
-    rules = REPO / automerge.FILE
-    return files | ({automerge.FILE: rules} if rules.exists() else {})
+    rules = REPO / AUTOMERGE
+    return files | ({AUTOMERGE: rules} if rules.exists() else {})
 
 
 def record(home: Path) -> dict[str, str]:
@@ -295,6 +295,12 @@ def _save(home: Path, known: dict[str, str]) -> None:
 def install(home: Path) -> list[str]:
     """Copy the shipped files, or their new versions, over copies that you did not change."""
     known, done = record(home), []
+    old = (
+        home / "automerge.toml"
+    )  # now AUTOMERGE. One that you changed stays, and the settings say so
+    if old.exists() and digest(old) == known.get(old.name):
+        old.unlink()
+    known.pop(old.name, None)
     for name, source in shipped().items():
         mine, new = home / name, digest(source)
         mine.parent.mkdir(parents=True, exist_ok=True)

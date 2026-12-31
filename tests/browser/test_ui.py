@@ -5274,6 +5274,19 @@ def test_automerge_in_the_settings(w, ui):
     expect(own).to_be_visible()
 
 
+def test_your_own_automerge_rules_show(w, ui):
+    (w.ops.cfg.home / "automerge.md").write_text("---\nvisual: merge\n---\nAsk about billing.")
+    t = w.task()
+    w.request_push(t, ruling={"says": "ask", "why": "It mentions billing."})
+    page = ui(f"#task/{t}")
+    main = page.get_by_role("main")
+    expect(main.get_by_text("Your automerge rule says ask: It mentions billing.")).to_be_visible()
+    dialog = models_dialog(page)
+    button(dialog, "Pushes").click()
+    expect(dialog.get_by_text("Your own rules can change that.")).to_be_visible()
+    expect(dialog.get_by_text("a picture or mockup")).to_have_count(0)
+
+
 def test_a_push_approved_by_itself_says_so(w, ui):
     t = w.task()
     w.request_push(t, automatic=True)

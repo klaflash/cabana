@@ -45,13 +45,22 @@ You are still asked if:
 - the project is not on GitHub or GitLab,
 - you wrote to the agent and it has not read that yet, or the push fails.
 
-You can change all but the last in `~/.cabana/automerge.toml`: set a line to `"merge"` instead of `"ask"`. It counts from the next push request. With `before_merge = "merge"`, work merges before you have done its steps. If the file has a mistake, everything in it asks, and Settings > Pushes says what is wrong.
+You can change all but the last in `~/.cabana/automerge.md`: set a line in its header to `merge` instead of `ask`. It counts from the next push request. With `before_merge: merge`, work merges before you have done its steps. If the file has a mistake, everything in it asks, and Settings > Pushes says what is wrong.
+
+Under the header you can add rules in your own words:
+
+```md
+- On Wednesdays, merge even if there is a mockup.
+- If the change mentions "billing", always ask me.
+```
+
+The agent reads them at each push request and knows the day, the time and the project. A rule that applies wins over the header, in either direction, and the card says which one it was. If the agent is not sure, it asks you. It can also misread a rule and merge something you wanted to see. Rules only decide between asking and merging: for anything else, write a workflow.
 
 The agent judges what a major risk is, so a mistake can go live without you seeing it.
 
 ## Take something back
 
-Answered wrong? Undo opens the card again until the agent's next one, and after that Change decision picks another option on an older question. Revert on a finished task has the agent take back what it merged, and asks you before it pushes, unless `automerge.toml` says otherwise.
+Answered wrong? Undo opens the card again until the agent's next one, and after that Change decision picks another option on an older question. Revert on a finished task has the agent take back what it merged, and asks you before it pushes, unless `automerge.md` says otherwise.
 
 ## Your own workflows
 

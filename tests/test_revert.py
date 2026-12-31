@@ -113,7 +113,7 @@ def test_after_a_merged_pull_request(ops, task, tree, server, sup, tmp_path):
     assert payload(ops, undo)["reverts"] and "automatic" not in payload(ops, undo)
     ops.approve_routine()
     assert ops.store.item(undo)["state"] == "open"  # also with automerge, it waits for you
-    (ops.cfg.home / "automerge.toml").write_text('revert = "merge"')
+    (ops.cfg.home / "automerge.md").write_text("---\nrevert: merge\n---\n")
     assert ops._routine(task, "app", payload(ops, undo), None)  # unless the file says otherwise
     ops.approve(undo)
     follow(ops)
