@@ -1,3 +1,4 @@
+import { Menu } from '@base-ui/react/menu';
 import type { ReactNode } from 'react';
 import type { Detail, Doing, Item, ServerState, Step, Task } from '@/api';
 import { Card } from '@/components/card';
@@ -13,7 +14,7 @@ import { Working } from '@/components/working';
 import { Column, Empty, External, Md, StepName, Sub, Tag, Title } from '@/components/text';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { ITEM, POPUP, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { age, agentLineOf, clockTime, doingLine, dollars, grouped, isOver, labelOf, lineOf, partCount, projectOf, roundsOf, standardsOf, stateOf, STATUS, stepCount, stepLine, stepTime, totalOf, worked } from '@/format';
 import { cn } from '@/lib/utils';
 import { endHandoff, getUi, set, task, toggled, useUi } from '@/state';
@@ -73,6 +74,56 @@ function DoingNow({ x }: { x: Doing }) {
   );
 }
 
+const closeChat = (t: Task, d: Detail) => set({ dialog: { kind: 'close', task: t.id, working: d.working } });
+const cancelTask = (t: Task, d: Detail) =>
+  set({ dialog: { kind: 'cancel', task: t.id, working: d.working, pr: !!d.pr_url } });
+
+function ReviewMenu({ t, d, commit }: { t: Task; d: Detail; commit: string }) {
+  const { copied, copy } = useCopy();
+  const off = useUi().busy.has(`T${t.id}`) || t.line === 'Starting';
+  const item = cn(ITEM, 'focus-visible:outline-solid focus-visible:-outline-offset-2');
+  return (
+    <Menu.Root>
+      <Menu.Trigger
+        aria-label="More task actions"
+        title="More task actions"
+        className={cn(buttonVariants({ variant: 'ghost' }), '-my-2.5 flex size-10 items-center justify-center aria-expanded:bg-accent')}
+      >
+        <Icon name="more" />
+      </Menu.Trigger>
+      <Menu.Portal>
+        <Menu.Positioner align="end" sideOffset={6} className="z-50">
+          <Menu.Popup className={cn(POPUP, 'max-h-(--available-height) w-64 max-w-(--available-width) overflow-y-auto')}>
+            <Sub className="px-2.5 py-2 text-sm">Commit {commit}</Sub>
+            <Menu.Separator className="m-1 border-t" />
+            {d.chat_url && (
+              <Menu.LinkItem className={item} href={d.chat_url} target={t.cloud ? '_blank' : undefined} rel="noreferrer" closeOnClick>
+                {t.cloud ? 'Open in Cursor' : 'Open in Orchestrator'}
+              </Menu.LinkItem>
+            )}
+            {d.chat_path && (
+              <Menu.Item className={item} closeOnClick={false} onClick={() => void copy(d.chat_path!)}>
+                {copied ? 'Copied' : 'Copy chat path'}
+              </Menu.Item>
+            )}
+            {d.chat === 'open' && (
+              <Menu.Item className={item} disabled={off} onClick={() => closeChat(t, d)}>Close chat</Menu.Item>
+            )}
+            {!isOver(t) && d.chat && !d.merged && (
+              <>
+                <Menu.Separator className="m-1 border-t" />
+                <Menu.Item className={cn(item, 'text-destructive')} disabled={off} onClick={() => cancelTask(t, d)}>
+                  Cancel task
+                </Menu.Item>
+              </>
+            )}
+          </Menu.Popup>
+        </Menu.Positioner>
+      </Menu.Portal>
+    </Menu.Root>
+  );
+}
+
 function Acts({ t, d, items, state }: { t: Task; d: Detail; items: Item[]; state: ServerState }) {
   const { projects } = state;
   const standards = standardsOf(state, t.project, d.workflow);
@@ -87,6 +138,7 @@ function Acts({ t, d, items, state }: { t: Task; d: Detail; items: Item[]; state
     !items.some((i) => ['stopped', 'reminder'].includes(i.kind) && !i.ready && !i.reply);
   // Under a card these must not compete with its own buttons.
   const under = items.length > 0;
+  const inMenu = items.some((i) => i.push);
   const variant = under ? 'quiet' : 'outline';
   const link = cn(buttonVariants({ variant }));
   return (
@@ -131,26 +183,26 @@ function Acts({ t, d, items, state }: { t: Task; d: Detail; items: Item[]; state
           Resume chat
         </Button>
       )}
-      {d.chat === 'open' && (
+      {!inMenu && d.chat === 'open' && (
         <Button
           variant={variant}
           disabled={off}
-          onClick={() => set({ dialog: { kind: 'close', task: t.id, working: d.working } })}
+          onClick={() => closeChat(t, d)}
         >
           Close chat
         </Button>
       )}
-      {d.chat_url && t.cloud && (
+      {!inMenu && d.chat_url && t.cloud && (
         <External className={link} href={d.chat_url}>
           Open in Cursor
         </External>
       )}
-      {d.chat_url && !t.cloud && (
+      {!inMenu && d.chat_url && !t.cloud && (
         <a className={link} href={d.chat_url}>
           Open in Orchestrator
         </a>
       )}
-      {d.chat_path && (
+      {!inMenu && d.chat_path && (
         <Button variant={variant} onClick={() => void copy(d.chat_path!)}>
           {copied ? 'Copied' : 'Copy chat path'}
         </Button>
@@ -165,11 +217,11 @@ function Acts({ t, d, items, state }: { t: Task; d: Detail; items: Item[]; state
           Mark done
         </Button>
       )}
-      {!done && d.chat && !d.merged && (
+      {!inMenu && !done && d.chat && !d.merged && (
         <Button
           variant={variant}
           disabled={off}
-          onClick={() => set({ dialog: { kind: 'cancel', task: t.id, working: d.working, pr: !!d.pr_url } })}
+          onClick={() => cancelTask(t, d)}
         >
           Cancel task
         </Button>
@@ -303,6 +355,7 @@ export function TaskPage({ id, state }: { id: number; state: ServerState }) {
   if (d?.id !== id) return <Column />; // its stream is connecting
   const { tone, icon } = STATUS[t.status];
   const items = state.items.filter((i) => i.task === id);
+  const review = items.find((i) => i.push)?.push;
   const wrote = items.filter(
     (i, n) => i.model && items.findIndex((x) => x.model === i.model && x.agent === i.agent) === n,
   );
@@ -327,7 +380,7 @@ export function TaskPage({ id, state }: { id: number; state: ServerState }) {
   return (
     <Column>
       {items.map((i) => (
-        <Card key={i.id} item={i} page />
+        <Card key={i.id} item={i} page menu={i.push && <ReviewMenu t={t} d={d} commit={i.push.commit} />} />
       ))}
       {!items.length && (
         <>
@@ -394,8 +447,10 @@ export function TaskPage({ id, state }: { id: number; state: ServerState }) {
             </span>
           </Mute>
         )}
-        {d.automerge !== null && (
-          <Mute title="Your choice for this task">{d.automerge ? 'Automerge' : 'Asks before every push'}</Mute>
+        {(d.automerge !== null || review?.automerge) && (
+          <Mute title={d.automerge === null ? 'Project setting' : 'Your choice for this task'}>
+            {d.automerge ?? review?.automerge ? 'Automerge' : 'Asks before every push'}
+          </Mute>
         )}
         {d.chat && !items.length && <Mute>Chat {d.chat}</Mute>}
         {d.workflow && (

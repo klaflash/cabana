@@ -273,6 +273,9 @@ def test_browser_shows_the_facts_and_approves(ops, task, tree, remote, host, sup
     assert item["title"] == "feat: add login"
     commit = out("git", "rev-parse", "HEAD", cwd=tree)[:7]
     assert item["push"] == {
+        "base": "main",
+        "automerge": False,
+        "review_reason": None,
         "checks": ["Tests", "Lint"],
         "files": 1,
         "added": 2,

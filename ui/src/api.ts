@@ -28,6 +28,9 @@ export interface Push {
   commit: string;
   pushed: boolean;
   local: string | null; // without a remote, the branch it merges into
+  base: string | null;
+  automerge: boolean;
+  review_reason: string | null;
   repo: string | null; // the project it is for, if the task changes several
   more: boolean; // the agent goes on with the task after the merge
   automatic: boolean; // cabana approved it by itself

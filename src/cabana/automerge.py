@@ -92,10 +92,17 @@ def verdict(text: str, project: str, given: object) -> dict[str, str]:
     return {"says": says, "why": " ".join(why.split())}
 
 
-def merges(rules: Rules, judged: str, said: dict[str, str] | None, found: dict) -> bool:
-    """Whether a push goes ahead without you. `judged` is the text of the rules that `said` is about."""
-    if rules.problem or rules.text != judged or (rules.text and not said):
-        return False  # you changed them meanwhile
+def review_reason(
+    rules: Rules, judged: str, said: dict[str, str] | None, found: dict
+) -> str | None:
+    """Why automerge asks you, or None when it can go ahead. Use the rules the agent read."""
+    if rules.problem:
+        return rules.problem
+    if rules.text != judged or (rules.text and not said):
+        return "Your automerge rules changed while checks were running."
     if said and said["says"] != "none":
-        return said["says"] == "merge"
-    return not any(found[rule] for rule in rules.asks)
+        return None if said["says"] == "merge" else said["why"]
+    for rule, label in RULES.items():
+        if rule in rules.asks and found[rule]:
+            return f"Your automerge rules require review for {label}."
+    return None

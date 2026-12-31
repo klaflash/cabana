@@ -63,7 +63,9 @@ def test_these_still_ask(ops, task, tree, remote, host, tmp_path, changes):
 def test_without_a_remote_it_asks(ops, task, tree, repo, host):
     turn_on(ops, task)
     sh("git", "remote", "remove", "origin", cwd=repo)
-    assert not automatic(ops.store.item(ops.request_push(task, request())))
+    item = ops.store.item(ops.request_push(task, request()))
+    assert not automatic(item)
+    assert "without GitHub or GitLab" in json.loads(item["payload"])["review_reason"]
 
 
 def rules(ops, header="", text=""):
@@ -177,7 +179,9 @@ def test_a_rule_of_your_own_wins_over_the_header(ops, task, tree, host, says, ch
     rules(ops, "", OWN)
     item = ops.store.item(judged(ops, task, says, **changes))
     assert automatic(item) is want
-    seen = view_push(ops.store, item)["ruling"]
+    push = view_push(ops.cfg.now, ops.store.task(task), json.loads(item["payload"]))
+    seen = push["ruling"]
+    assert (push["review_reason"] is None) == want
     assert seen == (None if says == "none" else {"says": says, "why": "Rule 1 applies."})
 
 

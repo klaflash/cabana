@@ -4,7 +4,7 @@ import { Chevron, Icon } from '@/components/icons';
 import { DraftBox, Queued, Yours } from '@/components/message-box';
 import { Options } from '@/components/options';
 import { CardPoints } from '@/components/points';
-import { PushFacts } from '@/components/push-facts';
+import { Checks, PushFacts } from '@/components/push-facts';
 import { External, Md, Sub, Tag, Title } from '@/components/text';
 import { Selectable } from '@/components/selection';
 import { Button, buttonVariants } from '@/components/ui/button';
@@ -31,13 +31,22 @@ function Acts({ item: i, page }: { item: Item; page: boolean }) {
   const ui = useUi();
   const busy = ui.busy.has(i.id);
   const typed = !!draftOf(i.id);
+  const review = page && i.push;
   const plain = (label: string, run: () => void, off = false) => (
     <Button key={label} variant="outline" disabled={off || busy} onClick={run}>
       {label}
     </Button>
   );
   const main = (label: string, run: () => void, off = false, why?: string) => (
-    <Button data-main className="ml-auto max-sm:w-full max-sm:max-w-none max-sm:text-center" disabled={off || busy} title={off ? why : undefined} onClick={run}>
+    <Button
+      data-main
+      className={review
+        ? 'ml-auto max-w-[min(20rem,100%)] text-center whitespace-normal wrap-anywhere @max-[340px]:w-full'
+        : 'ml-auto max-sm:w-full max-sm:max-w-none max-sm:text-center'}
+      disabled={off || busy}
+      title={off ? why : undefined}
+      onClick={run}
+    >
       {label}
     </Button>
   );
@@ -122,20 +131,36 @@ function Acts({ item: i, page }: { item: Item; page: boolean }) {
             {i.kind !== 'decision' && plain('Request changes', () => act.changes(i))}
           </>
         ) : (
-          quick.map((q) => plain(q, () => act.quick(i, q)))
+          quick.map((q) => plain(review ? 'Request preview' : q, () => act.quick(i, q)))
         )}
         {i.kind === 'finished' && main('Mark done', () => act.finish(i))}
         {i.push && chat}
-        {i.push && main(busy ? 'Working' : approveLabel(i), () => act.approve(i), typed, 'Clear your draft to approve')}
+        {review && (
+          <div className="flex grow basis-32 flex-wrap items-center justify-end gap-x-4 gap-y-1 text-sm/5 text-muted-foreground @max-[600px]:order-first @max-[600px]:mb-1.5 @max-[600px]:basis-full @max-[600px]:justify-start">
+            <Checks push={review} />
+          </div>
+        )}
+        {i.push && main(busy ? 'Working' : approveLabel(i, page), () => act.approve(i), typed, 'Clear your draft to approve')}
         {i.kind === 'decision' && main(answerLabel(i), () => act.answer(i))}
       </>
+    );
+  }
+  if (review) {
+    return (
+      <div className="@container mt-5">
+        <div data-row className="flex flex-wrap items-center gap-x-4 gap-y-2 @max-[600px]:gap-x-2">{buttons}</div>
+      </div>
     );
   }
   return <div data-row className="mt-5 flex flex-wrap items-center gap-2 px-2">{buttons}</div>;
 }
 
-function approveLabel(i: Item): string {
+function approveLabel(i: Item, page: boolean): string {
   if (i.push?.pushed) return 'Retry PR';
+  if (page && i.push && !i.failed) {
+    if (!i.push.local && i.push.before_merge) return 'Push and open PR';
+    return i.push.base ? `Merge into ${i.push.base}` : 'Merge';
+  }
   if (i.push?.local) return i.failed ? 'Retry merge' : 'Approve and merge';
   if (i.failed) return 'Retry push';
   return i.push?.before_merge ? 'Approve and push' : 'Approve and merge';
@@ -147,7 +172,8 @@ function answerLabel(i: Item): string {
 }
 
 function Body({ item: i, page }: { item: Item; page: boolean }) {
-  const ask = i.kind === 'decision' ? 'Ask or write your own answer' : 'Ask, or describe a change';
+  const ask = i.kind === 'decision' ? 'Ask or write your own answer'
+    : page && i.push ? 'Ask a question or request changes' : 'Ask, or describe a change';
   // The kinds you can ask a question about.
   const asks = ['decision', 'push', 'finished'].includes(i.kind) && !i.reply && !i.ready && !i.pipeline;
   const wrote = (html: string, className: string, key?: number) => {
@@ -167,7 +193,7 @@ function Body({ item: i, page }: { item: Item; page: boolean }) {
     <div className={cn(!page && PAD, !page && 'pb-3.5')}>
       {/* On a question or push request this is a subtitle. Otherwise it is what there is to read. */}
       {wrote(i.brief, i.kind === 'decision' || i.push ? 'font-sans text-lead text-muted-foreground' : '')}
-      {i.push && <PushFacts push={i.push} />}
+      {i.push && <PushFacts push={i.push} review={page} />}
       {i.visual && (
         <div className="mt-5">
           <Visual key={i.visual} url={i.visual} title={i.title} />
@@ -212,11 +238,11 @@ function Body({ item: i, page }: { item: Item; page: boolean }) {
 }
 
 /** One thing that needs you. In the queue its title opens and closes it. */
-export function Card({ item: i, page = false }: { item: Item; page?: boolean }) {
+export function Card({ item: i, page = false, menu }: { item: Item; page?: boolean; menu?: ReactNode }) {
   const on = useUi().open === i.id || page;
   const [tone, label]: [Tone, string] = i.push?.undone ? ['need', 'Merge stopped'] : kindOf(i);
   // A plain question or push request shows what it is by its title and buttons.
-  const special = !['decision', 'push'].includes(i.kind) || i.failed || i.ready || i.push?.local || i.push?.undone;
+  const special = !['decision', 'push'].includes(i.kind) || i.failed || i.ready || (!page && i.push?.local) || i.push?.undone;
   const title = i.title.replace(/^(Finished|Reminder): /, '');
   return (
     <section id={`item${i.id}`} className={cn('scroll-mt-18', !page && 'mb-4 rounded-4xl border border-card-border bg-card')}>
@@ -224,6 +250,7 @@ export function Card({ item: i, page = false }: { item: Item; page?: boolean }) 
         {page ? (
           <span className="mr-auto wrap-anywhere">
             {projectOf(i)} / {i.name}
+            {i.push && <span className="whitespace-nowrap"> · T{i.task}</span>}
           </span>
         ) : (
           <a data-up href={`#task/${i.task}`} title="View full task" className="group mr-auto flex items-center gap-1">
@@ -241,8 +268,9 @@ export function Card({ item: i, page = false }: { item: Item; page?: boolean }) 
             <Tag tone={tone}>{label}</Tag>
           </span>
         )}
-        {page && <span>T{i.task}</span>}
+        {page && !i.push && <span>T{i.task}</span>}
         <span className="tabular-nums">{age(i.created_at)}</span>
+        {menu}
       </div>
       {page ? (
         <div className="pt-2.5 pb-2">

@@ -129,11 +129,22 @@ def needs_you(store: Store, task_id: int | None = None) -> list:
     return [i for i in store.open_items(task_id) if not automatic(i)]
 
 
-def view_push(store: Store, i) -> dict | None:
-    if i["kind"] != "push":
-        return None
-    p = json.loads(i["payload"])
+def view_push(now: Settings, t, p: dict) -> dict:
+    name = p.get("repo") or t["project"]
+    project = now.projects.get(name)
+    enabled = (
+        bool(t["automerge"])
+        if t["automerge"] is not None
+        else bool(project and now.automerge_for(name))
+    )
+    reason = p.get("review_reason")
+    # Older requests recorded only the agent's ruling.
+    if not reason and (rule := p.get("ruling")) and rule["says"] == "ask":
+        reason = rule["why"]
     return {k: p[k] for k in ("checks", "files", "added", "removed")} | {
+        "base": p.get("local") or (project.base if project else None),
+        "automerge": enabled,
+        "review_reason": reason if enabled and not p.get("automatic") else None,
         "commit": p["commit"][:7],
         "pushed": p.get("pushed", False),
         "local": p.get("local"),
@@ -181,7 +192,7 @@ def view_item(ops: Ops, i) -> dict:
         "options": [
             {**o, "visual": visual_url(t["id"], o.get("visual"))} for o in json.loads(i["options"])
         ],
-        "push": view_push(store, i),
+        "push": view_push(ops.cfg.now, t, payload) if i["kind"] == "push" else None,
         "adds": "project" in payload,
         "undo": markdown.renderInline(json.loads(i["payload"] or "{}").get("undo") or "") or None,
         **{name: view_points(points) for name, points in store.card_points(i).items()},

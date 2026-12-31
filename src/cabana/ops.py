@@ -1135,8 +1135,11 @@ class Ops:
     def _routine(self, task_id: int, project: str, payload: dict, visual, judged: str = "") -> bool:
         """Whether a push request can go ahead without you. `judged`: your own rules, as the agent
         read them."""
+        if not self._automerges(task_id, project):
+            return False
         # What you wrote to the agent while it worked would be lost with its chat.
-        if not self._automerges(task_id, project) or self.store.pending(task_id):
+        if self.store.pending(task_id):
+            payload["review_reason"] = "The agent has not read your latest message yet."
             return False
         found = {
             "major_risk": payload["major"],
@@ -1146,7 +1149,10 @@ class Ops:
             "no_remote": payload.get("local"),
         }
         rules = automerge.load(self.cfg.home)
-        return automerge.merges(rules, judged, payload.get("ruling"), found)
+        reason = automerge.review_reason(rules, judged, payload.get("ruling"), found)
+        if reason is not None:
+            payload["review_reason"] = reason
+        return reason is None
 
     def _merge_local(self, item_id: int, project: Project, branch: str) -> str:
         """Merge the approved commit into the local base branch, and finish the task unless more is

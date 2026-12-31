@@ -266,7 +266,7 @@ function onKey(e: KeyboardEvent): void {
   }
   if (!/^Arrow(Up|Down|Left|Right)$/.test(e.key) || !getUi().server) return;
   // An open menu has its own arrow keys.
-  if (from?.closest('[data-slot=select-content], [data-slot=combobox-content]')) return;
+  if (from?.closest('[data-slot=select-content], [data-slot=combobox-content], [role=menu]')) return;
   if (from?.matches('[aria-haspopup][aria-expanded=true]')) return;
   if (getUi().dialog?.kind === 'bar') {
     if (from?.closest('form') && inBar(from, e.key)) done();

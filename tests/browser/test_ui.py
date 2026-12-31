@@ -8,6 +8,7 @@ import plistlib
 import re
 import subprocess
 import threading
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -684,6 +685,70 @@ def test_push_facts_and_approve(w, ui):
     button(page, "Approve and merge").click()
     expect(page.get_by_text("Pushed, merges when checks pass")).to_be_visible()
     assert w.store.task(t)["pr_url"] == PR
+
+
+def test_merge_review_on_the_task_page(w, ui):
+    t = w.task(automerge=False)
+    w.request_push(t, local="release/next", before_merge="Check the local build.")
+    page = ui(f"#task/{t}")
+    main = page.get_by_role("main")
+    expect(main.get_by_text(f"app / Login · T{t}")).to_be_visible()
+    expect(main.get_by_text("Reason for review")).to_have_count(0)
+    expect(main.get_by_text("Check the local build.")).to_be_visible()
+    expect(main.get_by_text("Merges into local", exact=False)).to_have_count(0)
+    merge = button(main, "Merge into release/next")
+    expect(merge).to_be_visible()
+    row = main.locator("[data-row]").filter(has_text="Merge into release/next")
+    expect(row.get_by_text("Tests passed")).to_be_visible()
+    expect(row.get_by_text("3 files, +40 −2")).to_be_visible()
+    expect(button(main, "Request preview")).to_be_visible()
+    draft = main.get_by_label("Your message")
+    height = draft.bounding_box()["height"]
+    draft.fill("First line\nSecond line\nThird line")
+    expect(merge).to_be_disabled()
+    assert draft.bounding_box()["height"] > height
+    expect(button(main, "Request changes")).to_be_visible()
+    draft.fill("")
+    expect(merge).to_be_enabled()
+
+
+def test_merge_review_menu(w, ui):
+    t = w.task()
+    projects = w.ops.cfg.projects
+    projects["website"] = replace(projects["website"], base="release/next")
+    w.request_push(t, repo="website")
+    page = ui(f"#task/{t}")
+    expect(button(page, "Merge into release/next")).to_be_visible()
+    trigger = button(page, "More task actions")
+    trigger.focus()
+    press(page, "Enter")
+    menu = page.get_by_role("menu")
+    expect(menu.get_by_text(re.compile("^Commit "))).to_be_visible()
+    first = menu.get_by_role("menuitem", name="Open in Orchestrator")
+    expect(first).to_have_attribute("href", "ao://sessions/app/s1")
+    focused(page, first)
+    press(page, "End")
+    cancel = menu.get_by_role("menuitem", name="Cancel task")
+    focused(page, cancel)
+    expect(cancel).to_have_css("outline-style", "solid")
+    expect(cancel).to_have_css("outline-width", "2px")
+    press(page, "ArrowUp")
+    focused(page, menu.get_by_role("menuitem", name="Close chat"))
+    press(page, "Escape")
+    focused(page, trigger)
+    trigger.click()
+    cancel.click()
+    expect(button(page.get_by_role("dialog"), "Cancel task")).to_be_visible()
+
+
+def test_merge_review_with_remote_steps(w, ui):
+    t = w.task()
+    w.request_push(t, before_merge="Run the migration.", checks=[])
+    page = ui(f"#task/{t}")
+    expect(page.get_by_text("No tests configured")).to_be_visible()
+    expect(page.get_by_text("Run the migration.")).to_be_visible()
+    button(page, "Push and open PR").click()
+    expect(page.get_by_text("Pushed, PR open")).to_be_visible()
 
 
 def test_only_the_decided_list_is_hidden_when_empty(w, ui):
@@ -5350,11 +5415,13 @@ def test_automerge_in_the_settings(w, ui):
 
 def test_your_own_automerge_rules_show(w, ui):
     (w.ops.cfg.home / "automerge.md").write_text("---\nvisual: merge\n---\nAsk about billing.")
-    t = w.task()
+    t = w.task(automerge=True)
     w.request_push(t, ruling={"says": "ask", "why": "It mentions billing."})
     page = ui(f"#task/{t}")
     main = page.get_by_role("main")
-    expect(main.get_by_text("Your automerge rule says ask: It mentions billing.")).to_be_visible()
+    expect(main.get_by_text("Reason for review")).to_be_visible()
+    expect(main.get_by_text("It mentions billing.")).to_be_visible()
+    expect(button(main, "Merge into main")).to_be_visible()
     dialog = models_dialog(page)
     button(dialog, "Pushes").click()
     expect(dialog.get_by_text("Your own rules can change that.")).to_be_visible()
@@ -5367,7 +5434,7 @@ def test_a_push_approved_by_itself_says_so(w, ui):
     page = ui(f"#task/{t}")
     main = page.get_by_role("main")
     expect(main.get_by_text("Pushing", exact=True).first).to_be_visible()
-    expect(main.get_by_role("button", name="Approve and merge")).to_have_count(0)
+    expect(button(main, "Merge into main")).to_have_count(0)
     w.ops.approve_routine()
     main.get_by_role("button", name="Decisions 1").click()
     expect(main.get_by_text("Approved automatically").first).to_be_visible()
