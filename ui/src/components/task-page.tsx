@@ -248,11 +248,11 @@ function SplitStep({ rows, t }: { rows: Step[]; t: Task }) {
   const { flippedSections } = useUi();
   const state = stateOf(rows);
   const key = `T${t.id} ${rows[0].name} ${state === 'done'}`;
-  const whole: Step = { name: rows[0].name, state, agent: null, time: null, part: null };
+  const whole: Step = { name: rows[0].name, state, agent: null, time: null, part: null, note: null };
   const line = stepLine(whole, t);
   const words = (s: Step) => {
-    const text = stepLine(s, t).text;
-    return text ? text[0].toUpperCase() + text.slice(1) : 'Lead, between the parts';
+    const text = stepLine({ ...s, note: null }, t).text || 'Lead, between the parts';
+    return [text[0].toUpperCase() + text.slice(1), s.state !== 'next' && s.note].filter(Boolean).join(', ');
   };
   return (
     <Collapsible

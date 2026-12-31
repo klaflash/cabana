@@ -3,16 +3,23 @@ import { Icon } from '@/components/icons';
 import { Proof } from '@/components/proof';
 import { Md, Sub } from '@/components/text';
 
-export function Checks({ push: { checks, files, added, removed } }: { push: Push }) {
+export function Checks({ push: { checks, steps_checked, skipped, files, added, removed } }: { push: Push }) {
+  const passed = [...checks, ...steps_checked];
   return (
     <>
-      {checks.map((c) => (
-        <span key={c} className="flex items-center gap-1.5">
+      {passed.map((c, n) => (
+        <span key={n} className="flex items-center gap-1.5">
           <Icon name="ok" tone="ok" />
           {c} passed
         </span>
       ))}
-      {!checks.length && (
+      {skipped.map((c) => (
+        <span key={c} className="flex items-center gap-1.5 text-need">
+          <Icon name="bad" tone="need" />
+          {c} skipped
+        </span>
+      ))}
+      {!passed.length && (
         <span className="flex items-center gap-1.5">
           <Icon name="bad" tone="bad" />
           No tests configured
@@ -23,9 +30,11 @@ export function Checks({ push: { checks, files, added, removed } }: { push: Push
   );
 }
 
+const FEW = 5; // changed tests shown
+
 /** On the task page the checks sit next to Merge and the commit is in the task menu. */
 export function PushFacts({ push, review = false }: { push: Push; review?: boolean }) {
-  const { commit, error, before_merge, local, repo, more, ruling, review_reason, proof } = push;
+  const { commit, error, before_merge, local, repo, more, ruling, review_reason, proof, tests_changed: tests } = push;
   return (
     <>
       {review && review_reason && (
@@ -49,6 +58,17 @@ export function PushFacts({ push, review = false }: { push: Push; review?: boole
         </p>
       )}
       {proof && <Proof proof={proof} />}
+      {tests.length > 0 && (
+        <div className="mt-8">
+          <Sub className="mb-1.5 text-sm/5 font-label">Tests changed</Sub>
+          <div className="font-mono text-xs">
+            {tests.slice(0, FEW).map((path) => (
+              <div key={path} className="wrap-anywhere">{path}</div>
+            ))}
+            {tests.length > FEW && <div>and {tests.length - FEW} more</div>}
+          </div>
+        </div>
+      )}
       {before_merge && (
         <div className="mt-8">
           <Sub className="mb-1.5 text-sm/5 font-label">{local && !review ? 'Do this before you approve' : 'Do this before merging'}</Sub>

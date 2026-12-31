@@ -39,6 +39,9 @@ export interface Push {
   ruling?: { says: 'ask' | 'merge'; why: string } | null; // your own automerge rule that applied
   proof?: Proof | null; // null: the workflow has no verifier
   undone?: boolean; // you took your approval back before it merged
+  steps_checked: string[]; // steps of the workflow whose check passed at this commit
+  skipped: string[]; // and those whose check you skipped
+  tests_changed: string[]; // tests that it changes or deletes, if the workflow has a check
 }
 
 /** What a second agent found when it tested the change against your request. */
@@ -87,6 +90,7 @@ export interface Item {
   options: Option[];
   push: Push | null;
   adds: boolean; // a question that adds a project
+  check: string | null; // the step whose check failed too often
   undo: string | null; // HTML: the cost of choosing wrong, on questions
   risks: Point[] | null; // null: this kind of card has no such list
   decided: Point[] | null;
@@ -142,6 +146,7 @@ export interface Step {
   agent: Subagent | null; // null: the lead or you do it
   time: StepTime | null; // of a step without a sub-agent. null: not recorded, or not started
   part: { number: number; round: number; name: string } | null; // of a step that the lead split
+  note: string | null; // about its check, like "try 2 of 3"
 }
 
 export interface Task {
@@ -196,6 +201,7 @@ export interface Workflow {
   description: string;
   auto: boolean; // the lead may choose it
   model: Role | 'quick'; // the setting that says what the lead runs on
+  projects: string[]; // the ones it is for. Empty: all
 }
 
 /** What an agent does right now. */
@@ -272,6 +278,7 @@ export interface ServerState {
   detail: Detail | null;
   links: Link[]; // of every task, the newest first
   created?: number; // only after creating a task
+  dropped?: string | null; // only after giving a task its project: the workflow that is not for it
   settings?: Settings; // only after saving them
 }
 

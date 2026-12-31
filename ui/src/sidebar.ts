@@ -79,6 +79,7 @@ const DOING: Record<string, string> = {
   'Make changes': 'Making changes',
   'Run tests': 'Running tests',
   'Run lint': 'Running lint',
+  'Run checks': 'Running checks',
 };
 
 /** What a working agent does: in its sub-agent's words, or else the step it is at. */

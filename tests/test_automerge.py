@@ -11,7 +11,7 @@ from conftest import sh
 from fastapi.testclient import TestClient
 from test_push import HOST, PR, configure, host, pushed, remote, request, tree  # noqa: F401
 
-from cabana import automerge, cli, config, workflows
+from cabana import automerge, cli, config, gate, workflows
 from cabana import ops as ops_module
 from cabana.config import CabanaError
 from cabana.store import automatic
@@ -352,3 +352,51 @@ def test_what_is_not_confirmed_asks(ops, task, tree, remote, host, result, rule)
     assert automatic(ops.store.item(q)) is (result == "pass")
     why = "1 of 2 items is not confirmed." if result else "did not finish"
     assert result == "pass" or why in p["review_reason"]
+
+
+def test_a_skipped_check_always_asks(ops, task, tree, repo, remote, host):
+    path = ops._kept_files(task) / "workflows" / "ship.md"
+    steps = "  - Verify (check: false, tries: 1)\n  - Smoke (check: test ! -e broken, tries: 1)\n"
+    path.write_text(f"---\ndescription: x\nsteps:\n{steps}---\nDo it.\n")
+    ops.store.set("task", task, workflow="ship")
+    turn_on(ops, task)
+    everything = ("major_risk", "before_merge", "visual", "revert", "no_remote")
+    rules(ops, "\n".join(f"{x}: merge" for x in everything), "Always merge.")
+
+    def skip(name):
+        with pytest.raises(gate.CheckFailed) as e:
+            ops.check(task, name)
+        ops.answer(e.value.item, "b")
+        for m in ops.store.pending(task):  # the agent has read it
+            ops.store.set("message", m["id"], delivered_at="t")
+
+    def reason():
+        ruling = {"rules": automerge.code("Always merge.", datetime.now())}
+        ruling |= {"says": "merge", "why": "You always merge."}
+        item = ops.store.item(ops.request_push(task, request(automerge=ruling)))
+        assert not automatic(item)
+        return json.loads(item["payload"])["review_reason"]
+
+    skip("Verify")
+    assert reason() == "You skipped Verify."
+    (tree / "broken").write_text("x")
+    sh("git", "add", ".", cwd=tree)
+    sh("git", "commit", "-m", "broken", cwd=tree)
+    skip("Smoke")
+    assert reason() == "You skipped Verify and Smoke."
+
+
+def test_changed_tests_alone_do_not_ask(ops, task, tree, repo, remote, host):
+    path = ops._kept_files(task) / "workflows" / "ship.md"
+    path.write_text("---\ndescription: x\nsteps:\n  - Verify (check: true)\n---\nDo it.\n")
+    ops.store.set("task", task, workflow="ship")
+    turn_on(ops, task)
+    (repo / "test_a.py").write_text("x")
+    sh("git", "add", ".", cwd=repo)
+    sh("git", "commit", "-m", "test", cwd=repo)
+    sh("git", "push", "origin", "main", cwd=repo)
+    sh("git", "merge", "main", cwd=tree)
+    (tree / "test_a.py").write_text("y")
+    sh("git", "commit", "-am", "weaker", cwd=tree)
+    item = ops.store.item(ops.request_push(task, request()))
+    assert json.loads(item["payload"])["tests_changed"] == ["test_a.py"] and automatic(item)

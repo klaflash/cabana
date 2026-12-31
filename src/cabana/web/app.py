@@ -156,6 +156,8 @@ def view_push(now: Settings, t, p: dict) -> dict:
         "undone": p.get("undone", False),
         "before_merge": render(p["before_merge"]) if p.get("before_merge") else None,
         "proof": view_proof(t["id"], p.get("proof")),
+        # Older requests have none of these.
+        **{k: p.get(k) or [] for k in ("steps_checked", "skipped", "tests_changed")},
     }
 
 

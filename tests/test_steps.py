@@ -7,10 +7,24 @@ import pytest
 from test_cabana import question
 from test_push import configure
 
+from cabana import prompts
 from cabana.config import CabanaError
 from cabana.runner.base import SessionStatus, Subagent
 from cabana.supervisor import Supervisor
 from cabana.web.app import view
+from cabana.workflows import Step
+
+
+def put(home, name, text):
+    path = home / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+def listed(*lines):
+    steps = "".join(f"  - {x}\n" for x in lines)
+    return f"---\ndescription: x\nsteps:\n{steps}---\nDo it.\n"
+
 
 AFTER_BUILD = ["Review", "Fix review findings", "Run tests", "Your approval"]
 
@@ -352,3 +366,147 @@ def test_a_verified_task_with_a_recheck(ops, task, seen):
     again = f"+Build, +Verify, >Verify, -Fix what failed, {end}"
     assert seen(first, ("Verifier", "working")) == again
     assert seen(first, first) == f"+Build, +Verify, +Verify, >Fix what failed, {end}"
+
+
+# Steps with a check
+
+
+@pytest.fixture
+def ship(ops, task):
+    """Starts the task on a workflow with these steps, whose checks pass as the test says."""
+
+    def use(*lines):
+        put(ops.cfg.home, "workflows/ship.md", listed(*lines))
+        begin(ops, task, "ship")
+
+    return use
+
+
+def ran(ops, task, passed, step="Verify", command="x", commit="c1"):
+    body = {"step": step, "command": command, "passed": passed, "commits": {"app": commit}}
+    ops.store.event(task, "check", json.dumps(body | {"output": ""}))
+
+
+def ask_about(ops, task, step="Verify", command="x"):
+    return ops.store.add_item(
+        *(task, "decision", "Failed", "b"),
+        payload=json.dumps({"check": {"step": step, "command": command}}),
+        options=prompts.check_options(Step(step, check=command)),
+    )
+
+
+@pytest.fixture
+def notes(ops, sup, task):
+    def read():
+        steps = view(ops, sup, task)["detail"]["steps"]
+        return {s["name"]: s["note"] for s in steps if s["note"]}
+
+    return read
+
+
+def test_the_page_stays_at_a_check_until_it_passes(ops, task, seen, notes, ship):
+    ship("Build (builder)", "Verify (check: x)", "Report")
+    built = ("Builder", "done")
+    end = "-Report, -Run tests, -Your approval"
+    assert seen(("Builder", "working")) == f">Build, -Verify, {end}"
+    assert seen(built) == f"+Build, >Verify, {end}" and notes() == {}
+    ops.store.event(task, "step", "Report")  # whatever it said
+    assert seen(built) == f"+Build, >Verify, {end}"
+    ran(ops, task, False)
+    assert notes() == {"Verify": "try 2 of 3"}
+    ran(ops, task, False)
+    assert notes() == {"Verify": "try 3 of 3"}
+    ran(ops, task, False)
+    q = ask_about(ops, task)
+    assert notes() == {"Verify": "failed 3 times"} and seen(built) == f"+Build, >Verify, {end}"
+    ops.answer(q, "a")
+    assert notes() == {}
+    ran(ops, task, False)
+    assert notes() == {"Verify": "try 2 of 3"}
+    ran(ops, task, True)
+    assert notes() == {}
+    past = "+Build, +Verify, >Report, -Run tests, -Your approval"
+    assert seen(built) == past
+    ran(ops, task, False, commit="c2")  # it passed before
+    assert seen(built) == past and notes() == {}
+
+
+def test_a_skipped_check_is_noted(ops, task, seen, notes, ship):
+    ship("Build", "Verify (check: x, tries: 1)", "Report")
+    ops.store.event(task, "step", "Report")
+    ran(ops, task, False)
+    q = ask_about(ops, task)
+    assert notes() == {"Verify": "failed"}
+    ops.answer(q, "b")
+    assert seen() == "+Build, +Verify, >Report, -Run tests, -Your approval"
+    assert notes() == {"Verify": "skipped"}
+
+
+def test_a_step_that_asks_is_checked_first(ops, task, seen, notes, ship):
+    ship("Plan (planner, ask, check: x)", "Build")
+    planned = ("Planner", "done")
+    rest = "-Build, -Run tests, -Your approval"
+    q = ask_about(ops, task, "Plan")
+    ops.answer(q, "a")  # not the answer about the plan
+    assert seen(planned) == f">Plan, {rest}"
+    ran(ops, task, False, "Plan")
+    assert notes() == {"Plan": "try 2 of 3"}
+    ran(ops, task, True, "Plan")
+    assert seen(planned) == f">Plan, {rest}"
+    ops.answer(ops.ask(task, question()), "a")
+    assert seen(planned) == "+Plan, >Build, -Run tests, -Your approval"
+
+
+def test_the_first_of_two_checks_holds(ops, task, seen, ship):
+    ship("Build", "Lint (check: l)", "Verify (check: x)")
+    ops.store.event(task, "step", "Verify")
+    ran(ops, task, True)
+    assert seen().startswith("+Build, >Lint, -Verify")
+    ran(ops, task, True, "Lint", "l")
+    assert seen().startswith("+Build, +Lint, >Verify")
+
+
+def test_a_check_after_a_skipped_step_still_shows(ops, task, seen, ship):
+    ship("Build (builder)", "Review (reviewer, optional)", "Verify (check: x)", "Report")
+    ran(ops, task, True)
+    ops.store.event(task, "step", "Report")
+    end = "-Run tests, -Your approval"
+    assert seen(("Builder", "done")) == f"+Build, +Verify, >Report, {end}"
+
+
+@pytest.mark.parametrize(
+    ("tests", "check", "row"), [(["true"], "x", "Run tests"), ([], "x", "Run checks"), ([], "", "")]
+)
+def test_the_checks_before_the_push_card(ops, task, seen, ship, tests, check, row):
+    ship("Build", f"Verify (check: {check})" if check else "Verify")
+    configure(ops, test=tests, lint=[])
+    ops.store.set("session", 1, checks_pid=os.getpid())
+    rows = f", >{row}" if row else ""
+    assert seen() == f"+Build, +Verify{rows}, -Your approval"
+
+
+def test_the_time_goes_on_while_the_note_changes(ops, task, clock, minutes, notes, ship):
+    ship("Verify (check: x)")
+    clock(4)
+    ran(ops, task, False)
+    clock(5)
+    assert notes() == {"Verify": "try 2 of 3"}
+    push(ops, task)
+    clock(1)
+    assert minutes()["Verify"] == 9
+
+
+def test_a_revert_waits_for_no_check(ops, task, seen, notes, ship):
+    ship("Build", "Verify (check: x)", "Report")
+    ran(ops, task, False)
+    ops.store.event(task, "step", "Report")
+    ops.store.event(task, "revert", "{}")
+    assert "+Verify, >Report" in seen() and notes() == {}
+
+
+def test_only_the_last_row_of_a_step_has_the_note(ops, sup, task, seen, ship):
+    ship("Build (builder, check: x)", "Report")
+    ran(ops, task, False, "Build")
+    seen(("Builder", "done"), ("Builder", "done"))
+    rows = view(ops, sup, task)["detail"]["steps"]
+    assert [s["note"] for s in rows if s["name"] == "Build"] == [None, "try 2 of 3"]

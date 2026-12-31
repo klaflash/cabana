@@ -320,6 +320,9 @@ def test_browser_shows_the_facts_and_approves(ops, task, tree, remote, host, sup
         "ruling": None,
         "proof": None,
         "undone": False,
+        "steps_checked": [],
+        "skipped": [],
+        "tests_changed": [],
     }
     assert item["decided"] == [{"code": "D1", "html": "Kept it simple"}]
     assert item["risks"] == [{"code": "R1", "html": "Not tried on a <code>phone</code>"}]
@@ -685,3 +688,61 @@ def test_a_project_without_tests_shows_its_checks(ops, task, tree, gated):
     add(tree, "fixed")
     ops.request_push(task, request())
     assert [e["body"] for e in ops.store.events(task, "stage")] == ["Run checks"]
+
+
+def facts(ops, task):
+    q = ops.request_push(task, request())
+    p = json.loads(ops.store.item(q)["payload"])
+    return q, {k: p.get(k) for k in ("steps_checked", "skipped", "tests_changed")}
+
+
+def skip_verify(ops, task):
+    for _ in range(2):
+        with pytest.raises(gate.CheckFailed):
+            ops.check(task, "Verify")
+    ops.answer(gate.waiting(ops.store, task)["id"], "b")
+
+
+def test_the_card_says_what_passed_and_what_you_skipped(ops, task, tree, gated, sup, capsys):
+    gated("Smoke (check: true)", "Verify (check: test -e fixed, tries: 2)")
+    skip_verify(ops, task)
+    q, found = facts(ops, task)
+    assert found == {"steps_checked": ["Smoke"], "skipped": ["Verify"], "tests_changed": []}
+    [card] = view(ops, sup)["items"]
+    assert (card["push"]["steps_checked"], card["push"]["skipped"]) == (["Smoke"], ["Verify"])
+    cli.show_item(ops.store, ops.store.item(q))
+    said = capsys.readouterr().out
+    assert "  Tests passed, Lint passed, Smoke passed. 1 files" in said
+    assert "\n  Skipped: Verify\n" in said and "Tests changed" not in said
+
+
+def test_a_workflow_without_checks_has_no_such_facts(ops, task, tree):
+    ops.store.set("task", task, workflow="simple")
+    assert facts(ops, task)[1] == dict.fromkeys(("steps_checked", "skipped", "tests_changed"))
+
+
+@pytest.mark.parametrize("alone", [False, True])
+def test_the_card_lists_changed_tests_but_not_new_ones(ops, task, tree, repo, gated, alone, capsys):
+    old = ("tests/a b.py", "tests/größe.py", "src/__tests__/x.ts", "ui/pay.spec.ts", "conftest.py")
+    gone = ("pkg/test_gone.py", "pkg/moved_test.go")
+    other = ("src/contests/a.py", "src/latest.py")
+    for name in (*old, *gone, *other):
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(f"{name}\n" * 9)
+    sh("git", "add", ".", cwd=repo)
+    sh("git", "commit", "-m", "tests", cwd=repo)
+    if alone:
+        sh("git", "remote", "remove", "origin", cwd=repo)
+    else:
+        sh("git", "push", "origin", "main", cwd=repo)
+    sh("git", "merge", "main", cwd=tree)
+    for name in (*old, *other):
+        (tree / name).write_text("changed")
+    sh("git", "rm", "-q", gone[0], cwd=tree)
+    sh("git", "mv", gone[1], "pkg/renamed_test.go", cwd=tree)
+    add(tree, "tests/new.py")
+    add(tree, "fixed")
+    q, found = facts(ops, task)
+    assert found["tests_changed"] == sorted([*old, *gone])
+    cli.show_item(ops.store, ops.store.item(q))
+    assert "  Tests changed: conftest.py, pkg/moved_test.go" in capsys.readouterr().out

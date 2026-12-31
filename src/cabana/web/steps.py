@@ -10,6 +10,7 @@ import re
 from datetime import datetime
 from itertools import zip_longest
 
+from cabana import gate, revert
 from cabana.ops import Ops
 from cabana.store import Store, automatic
 from cabana.workflows import Catalog, Step
@@ -43,7 +44,16 @@ def running_checks(session) -> bool:
 
 def where(store: Store, t, steps: tuple[Step, ...], agents: list[dict]) -> int:
     """The workflow's step the lead is at, or waits at while a sub-agent runs. After the last one,
-    the number of steps."""
+    the number of steps. Never past a check that has not passed or been skipped, whatever it says."""
+    reached = _reached(store, t, steps, agents)
+    for n, s in enumerate(steps[:reached]):
+        # A pass at an older commit counts, or the page would jump back after each commit.
+        if s.check and not gate.settled(store, t["id"], s) and not revert.running(store, t):
+            return n
+    return reached
+
+
+def _reached(store: Store, t, steps: tuple[Step, ...], agents: list[dict]) -> int:
     names = [s.name for s in steps]
     said = [e["body"] for e in store.events(t["id"], "step") if e["body"] in names]
     told = names.index(said[-1]) if said else 0
@@ -93,6 +103,19 @@ def times(store: Store, task_id: int) -> dict[str, dict]:
     return out
 
 
+def note_of(store: Store, task_id: int, step: Step, at: bool) -> str | None:
+    """What to add about the step's check. `at`: the lead is at this step, else it is past it."""
+    if not at:
+        return "skipped" if gate.skipped(store, task_id, step) else None
+    if gate.settled(store, task_id, step):
+        return None
+    failed = gate.failures(store, task_id, step)
+    card = gate.waiting(store, task_id)
+    if card and card["id"] in [i["id"] for i in gate.cards(store, task_id, step)]:
+        return f"failed {failed} times" if failed > 1 else "failed"
+    return f"try {failed + 1} of {step.tries}" if 0 < failed < step.tries else None
+
+
 def part_of(agent: dict) -> int:
     """The number of the part it builds. The lead names it "part 2: the settings page"."""
     m = re.match(r"part (\d+)\b", agent["doing"], re.IGNORECASE)
@@ -102,6 +125,7 @@ def part_of(agent: dict) -> int:
 def steps_of(ops: Ops, t, agents: list[dict], line: str) -> list[dict]:
     """Each step's name, state (done, now, next, failed or cancelled) and the sub-agent that does it, and
     the part of the plan it is, if the lead split the step. No sub-agent: nobody has begun that part.
+    The note is about its check. It is not in the name, by which the times are saved.
     A step without one has its own time, or None if cabana did not record it."""
     store = ops.store
     session = store.session(t["id"])
@@ -112,7 +136,8 @@ def steps_of(ops: Ops, t, agents: list[dict], line: str) -> list[dict]:
 
     def step(name: str, state: str, agent: dict | None = None) -> dict:
         time = None if agent or state == "next" else timed.get(name)
-        return {"name": name, "state": state, "agent": agent, "time": time, "part": None}
+        out = {"name": name, "state": state, "agent": agent, "time": time}
+        return out | {"part": None, "note": None}
 
     def of_agent(a: dict, name: str | None = None) -> dict:
         role = files.roles.get(a["role"].lower())
@@ -161,6 +186,11 @@ def steps_of(ops: Ops, t, agents: list[dict], line: str) -> list[dict]:
         number: {"number": number, **part}
         for number, part in enumerate(json.loads(split[-1]["body"]) if split else [], 1)
     }
+    notes = {}
+    if any(s.check for s in steps) and not revert.running(store, t):
+        for n, s in enumerate(steps[: at + 1]):
+            if s.check and (note := note_of(store, t["id"], s, n == at)):
+                notes[s.name] = note
     skipped = False  # the last step before this one
     for n, s in enumerate(steps):
         own = [of_agent(a, s.name) for a in agents if s.role == a["role"].lower()]
@@ -189,7 +219,7 @@ def steps_of(ops: Ops, t, agents: list[dict], line: str) -> list[dict]:
                 out += between
             out += to_come
             continue
-        seen = own or n >= at or s.name in said
+        seen = own or n >= at or s.name in said or s.check  # which cannot be skipped unseen
         # What the lead does after a skipped step, like fixing what a review found, went with it.
         skipped = not seen and (s.optional or (skipped and not s.role))
         lead = by_lead(n, s.name)
@@ -198,6 +228,10 @@ def steps_of(ops: Ops, t, agents: list[dict], line: str) -> list[dict]:
         elif not skipped and not (to_come and lead["state"] == "next"):
             out.append(lead)
         out += to_come
+    for name, note in notes.items():
+        rows = [x for x in out if x["name"] == name and x["state"] != "next"]
+        if rows:
+            rows[-1]["note"] = note
     if changing:
         landed = json.loads(pushes[-1]["payload"] or "{}").get("over")
         out.append(by_lead(end + FIX, "Next part" if landed else "Make changes"))

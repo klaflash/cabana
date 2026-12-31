@@ -216,9 +216,13 @@ def show_item(store: Store, i) -> None:
         print(f"Error: {problem}")
     if i["kind"] == "push":
         p = json.loads(i["payload"])
-        passed = ", ".join(f"{c} passed" for c in p["checks"]) or "No tests configured"
+        ran = [*p["checks"], *(p.get("steps_checked") or [])]
+        passed = ", ".join(f"{c} passed" for c in ran) or "No tests configured"
         size = f"{p['files']} files, +{p['added']} -{p['removed']}"
         print(f"  {passed}. {size}. Commit {p['commit'][:7]}")
+        for name, label in (("skipped", "Skipped"), ("tests_changed", "Tests changed")):
+            if p.get(name):
+                print(f"  {label}: {', '.join(p[name])}")
         if proof := p.get("proof"):
             confirmed = sum(x["result"] == "pass" for x in proof["items"])
             print(f"  {proof.get('problem') or f'{confirmed} of {len(proof["items"])} confirmed'}")

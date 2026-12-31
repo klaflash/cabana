@@ -41,12 +41,13 @@ By default, nothing is pushed until you approve. Under Settings > Pushes you can
 You are still asked if:
 
 - something you asked for failed its test, could not be tested or needs your eye (only in workflows that test it, like `verified`),
+- you skipped a failed check,
 - the agent names a major risk, shows a picture or mockup, or lists steps to do before merging,
 - it takes back what a finished task merged,
 - the project is not on GitHub or GitLab,
 - you wrote to the agent and it has not read that yet, or the push fails.
 
-You can change all but the first and the last in `~/.cabana/automerge.md`: set a line in its header to `merge` instead of `ask`. It counts from the next push request. With `before_merge: merge`, work merges before you have done its steps. If the file has a mistake, everything in it asks, and Settings > Pushes says what is wrong.
+You can change all but the first two and the last in `~/.cabana/automerge.md`: set a line in its header to `merge` instead of `ask`. It counts from the next push request. With `before_merge: merge`, work merges before you have done its steps. If the file has a mistake, everything in it asks, and Settings > Pushes says what is wrong.
 
 Under the header you can add rules in your own words:
 

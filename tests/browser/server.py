@@ -21,7 +21,7 @@ import uvicorn
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import FakeRunner, sh
 
-from cabana import cloud, config, forge, onboard, robot
+from cabana import cloud, config, forge, onboard, prompts, robot
 from cabana.config import CabanaError
 from cabana.ops import Ops
 from cabana.runner.base import Cost, Model, SessionStatus, Subagent
@@ -29,6 +29,7 @@ from cabana.runner.cursor_cloud import CursorCloud, KeyRefused
 from cabana.store import Store
 from cabana.supervisor import Supervisor
 from cabana.web import app as web
+from cabana.workflows import Step
 
 DEV_PORT = 4399  # ui/vite.config.ts sends its API requests here
 PR = "https://example.com/pull/7"
@@ -334,6 +335,35 @@ class World:
             title,
             "Adds a login page.",
             payload=json.dumps(facts | {"removed": 2, "before_merge": ""} | payload),
+        )
+
+    def workflow(self, name: str, *steps: str, projects=(), text="Check the lock files") -> None:
+        """A workflow file of your own. Write it before the page opens or the task starts."""
+        folder = self.ops.cfg.home / "workflows"
+        folder.mkdir(exist_ok=True)
+        lines = [f"description: {text}"]
+        for key, values in (("projects", projects), ("steps", steps)):
+            lines += [f"{key}:", *(f"  - {v}" for v in values)] if values else []
+        header = "\n".join(lines)
+        (folder / f"{name}.md").write_text(f"---\n{header}\n---\nDo it.\n")
+
+    def ran(self, task: int, step: str, command: str, passed: bool) -> None:
+        """Like `cabana check`, without a worktree and the command."""
+        run = {"step": step, "command": command, "passed": passed, "commits": {}, "output": ""}
+        self.store.event(task, "check", json.dumps(run))
+
+    def failed_check(self, task: int, step: str, command: str, output: str) -> int:
+        """The card after the last of three tries."""
+        for _ in range(3):
+            self.ran(task, step, command, False)
+        self.store.end_turn(task)
+        return self.store.add_item(
+            task,
+            "decision",
+            f"{step} failed 3 times",
+            prompts.check_brief(command, output),
+            payload=json.dumps({"check": {"step": step, "command": command}}),
+            options=prompts.check_options(Step(step, check=command)),
         )
 
     def ready(self, task: int, before_merge="Run the migration.") -> None:

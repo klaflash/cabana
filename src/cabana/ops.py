@@ -11,6 +11,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 from cabana import (
@@ -41,7 +42,7 @@ from cabana.runner.base import (
 from cabana.runner.cursor_cloud import CursorCloud
 from cabana.store import Store, automatic, now, older_than
 from cabana.visuals import chat_page
-from cabana.workflows import Catalog, Step, Workflow
+from cabana.workflows import Catalog, Step, Workflow, listed
 from cabana.worktree import block_push, git, keep_fast, worktree_for
 
 VISUALS = (".html", ".png", ".svg")
@@ -118,20 +119,44 @@ def card_problems(title: str, title_limit: int, brief: str, points: dict[str, li
     return problems
 
 
-def diff_size(tree: Path, base: str, alone: bool = False) -> dict[str, int]:
-    """What the branch adds to the base branch, the local one if there is no remote."""
+def _since(tree: Path, base: str, alone: bool) -> str:
+    """The branch's own changes, as Git names them: since the base branch, or the local one if there
+    is no remote."""
     try:
         if not alone:
             git(tree, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{base}")
             base = f"origin/{base}"
     except CabanaError:
         pass
-    text = git(tree, "diff", "--shortstat", f"{base}...HEAD")
+    return f"{base}...HEAD"
+
+
+def diff_size(tree: Path, base: str, alone: bool = False) -> dict[str, int]:
+    """What the branch adds to the base branch."""
+    text = git(tree, "diff", "--shortstat", _since(tree, base, alone))
     counts = {}
     for key, word in (("files", "file"), ("added", "insertion"), ("removed", "deletion")):
         m = re.search(rf"(\d+) {word}", text)
         counts[key] = int(m[1]) if m else 0
     return counts
+
+
+TEST_FOLDERS = {"tests", "__tests__"}
+TEST_FILES = ("test_*", "*_test.*", "*.test.*", "*.spec.*", "conftest.py")
+
+
+def tests_changed(tree: Path, base: str, alone: bool = False) -> list[str]:
+    """The tests that the branch changed or deleted, which can make a check pass. Not new ones. A
+    renamed one counts by its old name."""
+    how = ("--name-status", "--no-renames", "-z")
+    parts = git(tree, "diff", *how, _since(tree, base, alone)).split("\0")
+    out = []
+    for state, name in zip(parts[::2], parts[1::2], strict=False):
+        *folders, file = name.split("/")
+        test = TEST_FOLDERS & set(folders) or any(fnmatchcase(file, x) for x in TEST_FILES)
+        if state in ("M", "D") and test:
+            out.append(name)
+    return sorted(out)
 
 
 def visual_path(value) -> Path | None:
@@ -1318,6 +1343,9 @@ class Ops:
         if why := proof.unconfirmed(payload.get("proof")):  # your own rules cannot override it
             payload["review_reason"] = why
             return False
+        if skipped := payload.get("skipped"):  # neither can they override this
+            payload["review_reason"] = f"You skipped {listed(skipped)}."
+            return False
         found = {
             "major_risk": payload["major"],
             "visual": visual,
@@ -2316,6 +2344,11 @@ class Ops:
                 **size,
             }
             payload |= {"try_it": try_it.strip(), "before_merge": before_merge.strip()}
+            if gated:
+                skips = [s for s in gated if gate.skipped(self.store, task_id, s)]
+                payload["steps_checked"] = [s.name for s in gated if s not in skips]
+                payload["skipped"] = [s.name for s in skips]
+                payload["tests_changed"] = tests_changed(tree, project.base, alone)
             if ruling:
                 payload["ruling"] = ruling
             if proven:

@@ -1,0 +1,36 @@
+"""What the push card says about the checks of the workflow's steps, in a real browser."""
+
+import pytest
+from playwright.sync_api import expect
+from test_ui import ui, w  # noqa: F401
+
+TESTS = [f"tests/test_{n}.py" for n in range(8)]
+
+
+@pytest.mark.parametrize("where", ["queue", "task"])
+def test_the_card_shows_checks_and_changed_tests(w, ui, where):  # noqa: F811
+    t = w.task()
+    w.request_push(t, steps_checked=["Smoke"], skipped=["Verify"], tests_changed=TESTS)
+    page = ui(f"#task/{t}" if where == "task" else "")
+    main = page.get_by_role("main")
+    for text in ("Tests passed", "Lint passed", "Smoke passed", "Verify skipped", "Tests changed"):
+        expect(main.get_by_text(text, exact=True)).to_be_visible()
+    expect(main.get_by_text(TESTS[4])).to_be_visible()
+    expect(main.get_by_text(TESTS[5])).to_have_count(0)
+    expect(main.get_by_text("and 3 more")).to_be_visible()
+
+
+def test_a_project_without_tests_but_with_a_check(w, ui):  # noqa: F811
+    w.request_push(w.task(), checks=[], steps_checked=["Smoke"], tests_changed=["a b.spec.ts"])
+    main = ui().get_by_role("main")
+    expect(main.get_by_text("Smoke passed")).to_be_visible()
+    expect(main.get_by_text("No tests configured")).to_have_count(0)
+    expect(main.get_by_text("a b.spec.ts")).to_be_visible()
+
+
+def test_an_older_card_shows_as_before(w, ui):  # noqa: F811
+    w.request_push(w.task(), checks=[])
+    main = ui().get_by_role("main")
+    expect(main.get_by_text("No tests configured")).to_be_visible()
+    for text in ("Tests changed", "skipped"):
+        expect(main.get_by_text(text)).to_have_count(0)

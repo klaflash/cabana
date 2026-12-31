@@ -55,6 +55,7 @@ interface Ui {
     spoken?: Spoken[]; // set by words in the text, which come back if you remove it
     ignore?: string[]; // words you put back
     unsure?: boolean; // the project came from the text, and Enter has not confirmed it
+    dropped?: string; // the workflow that ended because it is not for the project
   };
   handoff: number | null; // the task you just submitted, while its page plays the handoff
   minute: number; // changes now and then, to redraw ages
@@ -381,7 +382,11 @@ const onTask = (id: number, action: string, data: object, done?: string) =>
 
 /** What the task page's own buttons do. */
 export const task = {
-  assign: (id: number, project: string) => onTask(id, 'project', { project }, `Saved in ${project}`),
+  async assign(id: number, project: string) {
+    const out = await onTask(id, 'project', { project });
+    if (out) say(`Saved in ${project}${out.dropped ? `. ${out.dropped} is not for it, so the lead chooses.` : ''}`);
+    return out;
+  },
   lead: (id: number, lead: Lead) => onTask(id, 'lead', lead, 'Saved'),
   start: (id: number) => onTask(id, 'start', {}, 'Started'),
   resume: (id: number) => onTask(id, 'resume', {}, 'Chat open'),

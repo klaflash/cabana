@@ -1,6 +1,6 @@
 import { type ComponentProps, Fragment, type KeyboardEvent as Press, type ReactNode, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import type { Link, ServerState, Task } from '@/api';
+import type { Link, ServerState, Task, Workflow } from '@/api';
 import { Icon, type IconName, Mark } from '@/components/icons';
 import { hostOf, isPr, nameOf, SiteIcon, useCopy } from '@/components/links-page';
 import { AgentLogo } from '@/components/model-name';
@@ -147,6 +147,28 @@ function placed(fresh: Fresh, next: Fresh): Fresh {
   return { ...fresh, cloud: false, spoken: fresh.spoken?.filter((s) => s.kind !== 'cloud') };
 }
 
+/** A workflow can be for certain projects only. Without a project, each can be chosen. */
+const fitsProject = (w: Workflow, project?: string) => !w.projects.length || !project || w.projects.includes(project);
+/** The same words as the server's. */
+const onlyFor = ({ projects }: Workflow) => `Only for ${[projects.slice(0, -1).join(', '), projects.at(-1)].filter(Boolean).join(' and ')}`;
+/** What its row says beside its name. */
+const aboutWorkflow = (w: Workflow, project?: string) =>
+  !fitsProject(w, project) ? onlyFor(w) : w.projects.length && !project ? `${w.description} · ${onlyFor(w)}` : w.description;
+
+/** Keeps the project and the workflow together: choosing a workflow for one project chooses that
+    project, and a project that the workflow is not for ends the workflow. */
+function limit(old: Fresh, next: Fresh): Fresh {
+  const chose = next.workflow !== old.workflow;
+  const fresh = chose || next.project !== old.project ? { ...next, dropped: undefined } : next;
+  const { workflows, projects } = getUi().server!;
+  const flow = workflows.find((w) => w.name === fresh.workflow);
+  if (!flow) return fresh;
+  const known = flow.projects.filter((p) => projects.includes(p));
+  if (chose && fresh.project === undefined && known.length === 1) return { ...fresh, project: known[0] };
+  if (fitsProject(flow, fresh.project)) return fresh;
+  return { ...fresh, workflow: undefined, spoken: fresh.spoken?.filter((s) => s.kind !== 'workflow'), dropped: flow.name };
+}
+
 /** Sets options by hand. Removing one that came from the text puts its words back, and they stay text. */
 function change(next: Fresh) {
   const { fresh: old, drafts } = getUi();
@@ -154,13 +176,13 @@ function change(next: Fresh) {
   const mine = (fresh.spoken ?? []).filter((s) => s.kind in next);
   const back = mine.filter((s) => !next[s.kind] && next[s.kind] !== ''); // '' is a choice too: no project
   const fitted = fit(
-    {
+    limit(old, {
       ...fresh,
       ...next,
       spoken: fresh.spoken?.filter((s) => !mine.includes(s)),
       ignore: [...(fresh.ignore ?? []), ...back.map((s) => s.phrase)],
       unsure: 'project' in next ? false : fresh.unsure,
-    },
+    }),
     back.reduce(unhear, drafts.new ?? ''),
   );
   set({ fresh: unquicken(fitted.fresh), drafts: { ...drafts, new: fitted.text } });
@@ -372,6 +394,9 @@ export function Bar({ state }: { state: ServerState }) {
   const [acting, setActing] = useState<'above' | 'below'>(); // where the menu of the main button is
 
   const chosen = state.projects.find((p) => p === fresh.project);
+  const flow = state.workflows.find((w) => w.name === fresh.workflow);
+  const fitting = state.workflows.filter((w) => fitsProject(w, chosen)).map((w) => w.name);
+  const dropped = state.workflows.find((w) => w.name === fresh.dropped);
   const none = fresh.project === ''; // "No project" was picked, so a new task can only be saved
   const within = none ? '' : chosen; // the project to search in, if any
   const scoped = within !== undefined;
@@ -417,7 +442,7 @@ export function Bar({ state }: { state: ServerState }) {
     project: () => [
       ...state.projects.map((p) => {
         const count = state.tasks.filter((t) => t.project === p).length;
-        const problem = fresh.cloud ? problemOf(p) : undefined;
+        const problem = (fresh.cloud ? problemOf(p) : undefined) ?? (flow && !chosen && !fitsProject(flow, p) ? `Not for ${flow.label}` : undefined);
         return {
           key: p,
           off: !!problem,
@@ -460,10 +485,11 @@ export function Bar({ state }: { state: ServerState }) {
         show: commandRow('layout', '/mockup', fresh.mockup ? 'Skip the mockup' : 'Mockup first'),
         pick: () => change({ mockup: !fresh.mockup }),
       },
-      ...state.workflows.map(({ name, description }) => ({
-        key: name,
-        show: commandRow('models', `/${name}`, fresh.workflow === name ? 'Let the lead choose' : description),
-        pick: () => change({ workflow: fresh.workflow === name ? undefined : name }),
+      ...state.workflows.map((w) => ({
+        key: w.name,
+        off: !fitsProject(w, chosen),
+        show: commandRow('models', `/${w.name}`, w === flow ? 'Let the lead choose' : aboutWorkflow(w, chosen)),
+        pick: () => change({ workflow: w === flow ? undefined : w.name }),
       })),
       {
         key: 'model',
@@ -540,8 +566,9 @@ export function Bar({ state }: { state: ServerState }) {
     workflow: () =>
       [undefined, ...state.workflows].map((w) => ({
         key: w?.name ?? 'auto',
+        off: !!w && !fitsProject(w, chosen),
         current: w?.name === fresh.workflow,
-        show: choiceRow(w?.name === fresh.workflow, w?.label ?? 'Auto', w?.description ?? 'Let the lead choose'),
+        show: choiceRow(w?.name === fresh.workflow, w?.label ?? 'Auto', w ? aboutWorkflow(w, chosen) : 'Let the lead choose'),
         pick: () => change({ workflow: w?.name }),
       })),
     agent: () =>
@@ -835,12 +862,12 @@ export function Bar({ state }: { state: ServerState }) {
     const old = placed(quicken(before, options.workflow), options);
     const kept = (old.spoken ?? []).filter((s) => s.kind !== 'lead' || !options.lead);
     const fitted = fit(
-      {
+      limit(before, {
         ...old,
         ...options,
         spoken: typed ? [...kept, ...found] : kept,
         unsure: options.project ? unsure : old.unsure,
-      },
+      }),
       to,
     );
     if (fitted.text !== to) cursor = fitted.text.length;
@@ -868,7 +895,7 @@ export function Bar({ state }: { state: ServerState }) {
       ignore: now.ignore ?? [],
       agents: ready,
       agent: now.cloud ? 'cloud' : now.agent,
-      workflows: state.workflows.map((w) => w.name),
+      workflows: fitting,
       workflow: now.workflow,
       chosen,
       offer,
@@ -1092,7 +1119,7 @@ export function Bar({ state }: { state: ServerState }) {
               {!text && (
                 <Hint
                   key={completed ? 'completed' : none ? NONE : (chosen ?? String(forced))}
-                  of={completed ? ['Search, or type @ for a project'] : chosen ? taskHints(ready, state.workflows.map((w) => w.name)) : none ? ['Search, or describe a task to save for later'] : forced ? ['Describe the task…'] : HINTS}
+                  of={completed ? ['Search, or type @ for a project'] : chosen ? taskHints(ready, fitting) : none ? ['Search, or describe a task to save for later'] : forced ? ['Describe the task…'] : HINTS}
                   from={chosen ? opened - 1 : 0}
                 />
               )}
@@ -1168,7 +1195,8 @@ export function Bar({ state }: { state: ServerState }) {
                     e.key === ' ' &&
                     token?.kind === '/' &&
                     (!token.start || token.word === 'name') &&
-                    rows[at]?.key === token.word
+                    rows[at]?.key === token.word &&
+                    !rows[at].off // then it stays text
                   ) {
                     e.preventDefault(); // "/save Fix the footer", typed in one go
                     pick(rows[at]);
@@ -1309,6 +1337,11 @@ export function Bar({ state }: { state: ServerState }) {
           {fresh.unsure && chosen && typed && !choosing && !blocked && (
             <p role="status" className={cn(panel, 'px-4 py-3 text-xs text-muted-foreground')}>
               Press Enter to confirm {chosen}, then again to {fresh.save ? 'save' : 'start'} the task.
+            </p>
+          )}
+          {dropped && !choosing && (
+            <p role="status" className={cn(panel, 'px-4 py-3 text-xs text-muted-foreground')}>
+              {dropped.label} is {onlyFor(dropped).replace('O', 'o')}, so the lead chooses the workflow.
             </p>
           )}
           {unknown && (

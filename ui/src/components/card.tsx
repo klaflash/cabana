@@ -123,7 +123,7 @@ function Acts({ item: i, page }: { item: Item; page: boolean }) {
       </>
     );
   } else {
-    const pictured = i.adds || !!i.visual || i.options.some((o) => o.visual);
+    const pictured = i.adds || !!i.check || !!i.visual || i.options.some((o) => o.visual);
     const quick = (QUICK[i.kind] ?? []).filter((q) => !(pictured && q.startsWith('Show me')));
     buttons = (
       <>
@@ -174,7 +174,8 @@ function answerLabel(i: Item): string {
 }
 
 function Body({ item: i, page }: { item: Item; page: boolean }) {
-  const ask = i.kind === 'decision' ? 'Ask or write your own answer'
+  const ask = i.check ? 'Add a note for the agent'
+    : i.kind === 'decision' ? 'Ask or write your own answer'
     : page && i.push ? 'Ask a question or request changes' : 'Ask, or describe a change';
   // The kinds you can ask a question about.
   const asks = ['decision', 'push', 'finished'].includes(i.kind) && !i.reply && !i.ready && !i.pipeline;
