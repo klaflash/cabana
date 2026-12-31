@@ -497,8 +497,8 @@ export function SetupPage({ state }: { state: ServerState }) {
               </Group>
             </Part>
 
-            <Part title="Recommended" hint="Where your repositories are. Connect one or both.">
-              <div className={CARD}>
+            <Part title="Recommended" hint="Cabana works without these, but better with them.">
+              <Group id="setup-repositories" title="Repositories" hint="Where your projects are. Connect one or both.">
                 <Item
                   logo={<Icon name="github" />}
                   name="GitHub"
@@ -525,20 +525,12 @@ export function SetupPage({ state }: { state: ServerState }) {
                     <GitLabForm onSend={(data) => void send('gitlab', data)} />
                   )}
                 </Item>
-              </div>
-            </Part>
+              </Group>
 
-            <Part title="Optional" hint="You can add these at any time with /setup.">
-              <div className={CARD}>
-                <CloudItem
-                  connected={now.cloud}
-                  hint="With /cloud, a task keeps going while this computer is off. For projects on github.com and gitlab.com."
-                  onChange={(cloud) => setNow((all) => all && { ...all, cloud })}
-                />
+              <Group id="setup-notifications" title="Notifications" hint="They tell you when an agent needs an answer.">
                 <Item
                   logo={<Icon name="bell" />}
-                  name="Notifications"
-                  hint="They tell you when an agent needs an answer."
+                  name="Notifications from Cabana"
                   action={
                     now.notifications === 'on' ? (
                       <Done>Allowed</Done>
@@ -546,6 +538,16 @@ export function SetupPage({ state }: { state: ServerState }) {
                       button(now.notifications === 'ask' ? 'Allow' : 'Open System Settings', 'Notifications', () => void send('notifications'))
                     )
                   }
+                />
+              </Group>
+            </Part>
+
+            <Part title="Optional" hint="You can add this at any time with /setup.">
+              <div className={CARD}>
+                <CloudItem
+                  connected={now.cloud}
+                  hint="With /cloud, a task keeps going while this computer is off. For projects on github.com and gitlab.com."
+                  onChange={(cloud) => setNow((all) => all && { ...all, cloud })}
                 />
               </div>
             </Part>
