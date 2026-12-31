@@ -21,6 +21,7 @@ from cabana.runner.base import (
     RunnerError,
     SessionStatus,
     Subagent,
+    Tail,
     runner_of,
 )
 
@@ -130,7 +131,7 @@ class BothRunners:
     def discard(self, runner_id: str) -> None:
         self._of(runner_id).discard(runner_id)
 
-    def tail(self, runner_id: str) -> str:
+    def tail(self, runner_id: str) -> Tail:
         return self._of(runner_id).tail(runner_id)
 
     def online(self, runner_id: str) -> bool:

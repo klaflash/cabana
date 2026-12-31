@@ -211,6 +211,8 @@ def point_lines(store: Store, i) -> str:
 def show_item(store: Store, i) -> None:
     folder = config.home_dir() / "files" / f"T{i['task_id']}"
     print(f"\nQ{i['id']} (T{i['task_id']}, {i['kind']}) {i['title']}\n{i['brief']}")
+    if problem := json.loads(i["payload"] or "{}").get("problem"):
+        print(f"Error: {problem}")
     if i["kind"] == "push":
         p = json.loads(i["payload"])
         passed = ", ".join(f"{c} passed" for c in p["checks"]) or "No tests configured"

@@ -9,10 +9,10 @@ from collections.abc import Callable
 from datetime import timedelta
 
 from cabana import cloud, forge, prompts, update
-from cabana.config import CabanaError, lock, locked
+from cabana.config import AGENTS, CabanaError, lock, locked
 from cabana.notify import notify
 from cabana.ops import Ops
-from cabana.runner.base import FINISHED, Cost, Partial, SessionStatus, Subagent
+from cabana.runner.base import FINISHED, Cost, Partial, SessionStatus, Subagent, Tail
 from cabana.store import Store, automatic, now, older_than
 
 POLL_SECONDS = 5
@@ -125,7 +125,10 @@ class Supervisor:
             if polls < IDLE_POLLS:
                 return
             if s["turn_nudged"]:
-                self._stopped(s, "Stopped early twice", self._tail(s))
+                tail = self._tail(s)
+                agent = AGENTS.get(s["agent"], "The agent")
+                title = f"{agent}'s plan has no usage left" if tail.limit else "Stopped early twice"
+                self._stopped(s, title, tail.said, tail.error)
                 return
             if polls < OFFLINE_POLLS and not self.runner.online(s["runner_id"]):
                 return  # keep the one retry until it can work
@@ -137,17 +140,19 @@ class Supervisor:
                 elif current["turn_open"]:
                     self.store.add_message(s["task_id"], "nudge", prompts.nudge(s["task_id"]))
 
-    def _tail(self, s) -> str:
+    def _tail(self, s) -> Tail:
         try:
-            return self.runner.tail(s["runner_id"]) or "No transcript."
+            tail = self.runner.tail(s["runner_id"])
+            return tail if tail.said or tail.error else Tail("No transcript.")
         except CabanaError as e:
-            return f"No transcript: {e}"
+            return Tail(f"No transcript: {e}")
 
-    def _stopped(self, s, title: str, brief: str) -> None:
+    def _stopped(self, s, title: str, brief: str, problem: str = "") -> None:
         with self.store.tx():
             current = self.store.session(s["task_id"])
             if current["id"] == s["id"] and current["turn_open"]:
-                self.store.add_item(s["task_id"], "stopped", title, brief)
+                extra = {"payload": json.dumps({"problem": problem})} if problem else {}
+                self.store.add_item(s["task_id"], "stopped", title, brief, **extra)
                 self.store.end_turn(s["task_id"])
 
     def _deliver(self, statuses: Partial, turns: dict[int, tuple | None]) -> None:

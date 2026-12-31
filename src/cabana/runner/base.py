@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
@@ -38,6 +39,28 @@ class Model:
     label: str
     efforts: list[str]  # empty if it takes none
     standard: str = ""  # the effort without a picked one. Empty: the agent decides
+
+
+@dataclass(frozen=True)
+class Tail:
+    """The end of a chat."""
+
+    said: str  # the agent's last messages
+    error: str = ""  # why its last turn failed
+    limit: bool = False  # the error is that the plan has no usage left
+
+
+# Cursor sends this as if the agent had said it, and the turn ends without an error.
+LIMIT = re.compile(r"upgrade your plan to continue\.?", re.IGNORECASE)
+
+
+def tail_of(entries: list[tuple[str, bool]]) -> Tail:
+    """From the last texts of a chat, and whether each is an error."""
+    entries = [(text.strip(), failed) for text, failed in entries if text.strip()]
+    said = [text for text, failed in entries if not failed and not LIMIT.fullmatch(text)]
+    last, failed = entries[-1] if entries else ("", False)
+    limit = bool(LIMIT.fullmatch(last))
+    return Tail("\n\n".join(said[-3:]), last if failed or limit else "", limit)
 
 
 # A subagent in any other state may still be working.
@@ -103,7 +126,7 @@ class Runner(Protocol):
 
     # Used only when a lost chat is replaced or reported.
     def discard(self, runner_id: str) -> None: ...
-    def tail(self, runner_id: str) -> str: ...
+    def tail(self, runner_id: str) -> Tail: ...
     def online(self, runner_id: str) -> bool: ...  # can its agent reach the model provider
 
     def models(self, agent: str) -> list[Model]: ...

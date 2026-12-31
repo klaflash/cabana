@@ -91,6 +91,7 @@ export interface Item {
   risks: Point[] | null; // null: this kind of card has no such list
   decided: Point[] | null;
   failed: string | null;
+  problem: string | null; // the error that stopped the agent
   reply: boolean;
   ready: string | null;
   manual: string | null; // the pipeline that waits for a click on GitLab

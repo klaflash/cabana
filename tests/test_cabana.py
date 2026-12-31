@@ -13,10 +13,11 @@ from cabana import cli, config, prompts, service
 from cabana.config import CabanaError, Project
 from cabana.notify import notify, open_item
 from cabana.runner.ao import AoRunner, to_status
-from cabana.runner.base import RunnerError, SessionLost, SessionStatus
+from cabana.runner.base import RunnerError, SessionLost, SessionStatus, Tail, tail_of
 from cabana.runner.network import PROVIDER_HOST
 from cabana.store import Store
 from cabana.supervisor import IDLE_POLLS, OFFLINE_POLLS, Supervisor
+from cabana.web.app import view_item
 
 FIXTURES = Path(__file__).parent / "fixtures/ao"
 
@@ -381,6 +382,39 @@ def test_one_nudge_then_an_item(ops, task, sup):
     assert (item["kind"], item["brief"]) == ("stopped", "last words")
 
 
+LIMIT = "Upgrade your plan to continue"
+
+
+@pytest.mark.parametrize(
+    ("entries", "tail"),
+    [
+        ([], Tail("")),
+        ([("one", False), ("two", False)], Tail("one\n\ntwo")),
+        ([("one", False), ("no network", True)], Tail("one", "no network")),
+        ([("no network", True), ("back", False)], Tail("back")),
+        ([("one", False), (LIMIT, False), (LIMIT, False)], Tail("one", LIMIT, True)),
+        ([(LIMIT, False), ("back", False)], Tail("back")),
+        ([(f"The text is: {LIMIT}", False)], Tail(f"The text is: {LIMIT}")),
+    ],
+)
+def test_an_error_is_apart_from_what_the_agent_said(entries, tail):
+    assert tail_of(entries) == tail
+
+
+def test_a_plan_without_usage_left_is_named_on_the_card(ops, task, sup, capsys):
+    ops.start(task)
+    ops.runner.last = Tail("Round 1 is running.", LIMIT, True)
+    ops.store.set("session", ops.store.session(task)["id"], turn_seen=1, turn_nudged=1)
+    for _ in range(IDLE_POLLS):
+        sup.tick()
+    [item] = ops.store.open_items(task)
+    assert item["title"] == "Cursor's plan has no usage left"
+    assert item["brief"] == "Round 1 is running."
+    assert view_item(ops, item)["problem"] == LIMIT
+    cli.show_item(ops.store, item)
+    assert f"Error: {LIMIT}" in capsys.readouterr().out
+
+
 def test_gap_before_a_subagent_result_wakes_the_lead_is_not_a_stop(ops, task, sup):
     ops.start(task)
     for status in (SessionStatus.WORKING, *[SessionStatus.IDLE] * 3, SessionStatus.WORKING):
@@ -586,7 +620,7 @@ def test_proxy_skips_the_direct_connection_check(ops, monkeypatch):
 
 
 def test_tail(ao):
-    text = ao("session_get_idle_transcript").tail("x")
+    text = ao("session_get_idle_transcript").tail("x").said
     assert "probe command" in text
     assert "connection test" not in text  # that was our own message
 

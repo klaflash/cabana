@@ -21,7 +21,7 @@ from cabana.config import CabanaError, Config, Project, Settings
 from cabana.ops import Ops
 from cabana.runner import chats, cursor, host, processes
 from cabana.runner.acp import AcpRunner
-from cabana.runner.base import Model, RunnerError, SessionLost, SessionStatus
+from cabana.runner.base import Model, RunnerError, SessionLost, SessionStatus, Tail
 from cabana.runner.both import BothRunners
 from cabana.store import Store
 from cabana.supervisor import Supervisor
@@ -129,7 +129,7 @@ def test_a_chat_is_stored_for_agents(acp, home, lead, app):
     }
     full = json.loads((folder(home, lead) / "tools" / "0001.json").read_text())
     assert full["output"]["stdout"] == "done\n"
-    assert acp.tail(lead) == "hello\n\none\n\ntwo"
+    assert acp.tail(lead) == Tail("hello\n\none\n\ntwo")
     assert acp.url(app, lead) is None
 
 
@@ -207,7 +207,7 @@ def test_an_agent_that_dies(acp, home, lead):
 def test_a_turn_that_fails(acp, home, lead):
     acp.send(lead, "fail")
     until(lambda: said(home, lead, "error"))
-    assert "no network" in acp.tail(lead)
+    assert "no network" in acp.tail(lead).error
     until(lambda: acp.status()[lead] is IDLE)
 
 

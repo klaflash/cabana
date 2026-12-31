@@ -19,6 +19,8 @@ from cabana.runner.base import (
     SessionLost,
     SessionStatus,
     Subagent,
+    Tail,
+    tail_of,
 )
 from cabana.runner.network import reaches
 from cabana.worktree import NO_PUSH
@@ -232,11 +234,10 @@ class AoRunner:
         except SessionLost:
             pass
 
-    def tail(self, runner_id: str) -> str:
+    def tail(self, runner_id: str) -> Tail:
         out = self._ao("session", "get", runner_id, "--transcript=8", "--cap=400")
         said = [e for e in out["transcript"]["entries"] if e.get("role") != "user"]
-        texts = [(e.get("text") or e.get("summary") or "").strip() for e in said]
-        return "\n\n".join([t for t in texts if t][-3:])
+        return tail_of([(e.get("text") or e.get("summary") or "", False) for e in said])
 
     def online(self, runner_id: str) -> bool:
         # An open chat keeps its agent when the project moves to another one.

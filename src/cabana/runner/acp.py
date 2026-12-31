@@ -13,7 +13,16 @@ from pathlib import Path
 from cabana import repos
 from cabana.config import CabanaError, Config, Project, locked
 from cabana.runner import chats, cursor, host
-from cabana.runner.base import Cost, Model, RunnerError, SessionLost, SessionStatus, Subagent
+from cabana.runner.base import (
+    Cost,
+    Model,
+    RunnerError,
+    SessionLost,
+    SessionStatus,
+    Subagent,
+    Tail,
+    tail_of,
+)
 from cabana.runner.network import reaches
 from cabana.worktree import block_push, git
 
@@ -262,9 +271,9 @@ class AcpRunner:
         except (CabanaError, OSError) as e:
             print(f"{branch} was kept: {e}", file=sys.stderr, flush=True)
 
-    def tail(self, runner_id: str) -> str:
+    def tail(self, runner_id: str) -> Tail:
         said = [x for x in chats.lines(self.home, runner_id) if x.get("role") in ("agent", "error")]
-        return "\n\n".join(x["text"][-TAIL:] for x in said[-3:])
+        return tail_of([(x["text"][-TAIL:], x["role"] == "error") for x in said])
 
     def online(self, runner_id: str) -> bool:
         return reaches("cursor")

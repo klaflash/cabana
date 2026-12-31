@@ -970,6 +970,18 @@ def test_stopped_and_resumed(w, ui):
     assert w.runner.sent
 
 
+def test_an_error_stands_out_on_a_stopped_card(w, ui):
+    t = w.task()
+    w.store.end_turn(t)
+    payload = json.dumps({"problem": "Upgrade your plan to continue"})
+    title = "Cursor's plan has no usage left"
+    w.store.add_item(t, "stopped", title, "Round 1 is running.", payload=payload)
+    page = ui()
+    expect(page.get_by_text("Upgrade your plan to continue", exact=True)).to_be_visible()
+    expect(page.get_by_text("Last message before the error")).to_be_visible()
+    expect(page.get_by_text("Round 1 is running.")).to_be_visible()
+
+
 def test_reminder(w, ui):
     q = w.store.add_item(w.task(), "reminder", "Reminder: Renew it", "vendor reply")
     page = ui()

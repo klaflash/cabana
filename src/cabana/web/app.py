@@ -205,6 +205,7 @@ def view_item(ops: Ops, i) -> dict:
         "undo": markdown.renderInline(json.loads(i["payload"] or "{}").get("undo") or "") or None,
         **{name: view_points(points) for name, points in store.card_points(i).items()},
         "failed": failure(i),
+        "problem": payload.get("problem"),
         "reply": is_reply(i),
         "ready": payload.get("ready"),
         "manual": payload.get("manual"),

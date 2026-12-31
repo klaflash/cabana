@@ -6,7 +6,7 @@ import pytest
 from cabana import config, robot, service, update
 from cabana.config import Config, Project, Settings
 from cabana.ops import Ops
-from cabana.runner.base import RunnerError, SessionLost, SessionStatus
+from cabana.runner.base import RunnerError, SessionLost, SessionStatus, Tail
 from cabana.store import Store
 from cabana.supervisor import Supervisor
 
@@ -34,6 +34,7 @@ class FakeRunner:
         self.catalog = {}  # by agent
         self.spent = {}  # each chat's Cost
         self.busy_with = {}  # by chat, as `doing` tells it
+        self.last = Tail("last words")
         self.fast = []  # the chats started in fast mode
         self.interrupted, self.stubborn = [], False  # stubborn: an interrupt does not take
 
@@ -121,7 +122,7 @@ class FakeRunner:
         return project.path.name
 
     def tail(self, rid):
-        return "last words"
+        return self.last
 
 
 @pytest.fixture(autouse=True)

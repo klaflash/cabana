@@ -193,6 +193,13 @@ function Body({ item: i, page }: { item: Item; page: boolean }) {
   const queued = last?.by === 'you' && !!last.state;
   return (
     <div className={cn(!page && PAD, !page && 'pb-3.5')}>
+      {i.problem && (
+        <div className="mb-5 max-w-reading rounded-lg border border-status-bad/40 bg-status-bad/10 px-4 py-3">
+          <Tag tone="bad">Error from the agent</Tag>
+          <p className="mt-1 font-medium whitespace-pre-wrap wrap-anywhere">{i.problem}</p>
+        </div>
+      )}
+      {i.problem && i.brief && <Sub className="mb-1.5">Last message before the error</Sub>}
       {/* On a question or push request this is a subtitle. Otherwise it is what there is to read. */}
       {wrote(i.brief, i.kind === 'decision' || i.push ? 'font-sans text-lead text-muted-foreground' : '')}
       {i.push && <PushFacts push={i.push} review={page} />}
