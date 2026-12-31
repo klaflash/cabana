@@ -4763,9 +4763,13 @@ def test_set_up_a_new_computer_to_the_first_task(fresh):
     expect(page.get_by_text("AB12-CD34")).to_be_visible()
     (folder / "go").touch()
     expect(row.get_by_text("In use")).to_be_visible()
-    expect(page.get_by_label("Name")).to_have_value("Sam Lee")
+    expect(page.get_by_label("Name", exact=True)).to_have_value("Sam Lee")
     expect(choose).to_be_disabled()
+    todo = page.get_by_role("list", name="Still to do")
+    expect(todo.get_by_role("listitem")).to_have_count(2)
     button(page, "Save").click()
+    # The settings of Orchestrator are only a warning.
+    expect(todo).to_have_text("Turn off two Orchestrator settings")
     expect(choose).to_have_css("background-color", "rgb(255, 255, 255)")
     choose.click()
     dialog = page.get_by_role("dialog", name="Add project", exact=True)
@@ -4795,6 +4799,19 @@ def test_set_up_a_new_computer_to_the_first_task(fresh):
     expect(guide).to_have_count(0)
 
 
+def test_setup_remembers_the_orchestrator_settings(fresh):
+    page, _, _ = fresh
+    warning = button(page, "Turn off two Orchestrator settings")
+    warning.click()
+    button(page, "I turned both off").click()
+    expect(warning).to_have_count(0)
+    page.reload()
+    expect(page.get_by_text("Turned off", exact=True)).to_be_visible()
+    button(page, "Show steps: Orchestrator").click()
+    expect(page.get_by_text("Share usage analytics")).to_be_visible()
+    expect(warning).to_be_visible()
+
+
 def test_setup_logins_can_fail_or_be_cancelled(fresh):
     page, _, _ = fresh
     button(page, "Install: Codex").click()
@@ -4804,6 +4821,9 @@ def test_setup_logins_can_fail_or_be_cancelled(fresh):
     expect(row.get_by_role("link")).to_be_visible(timeout=8000)
     button(row, "Cancel").click()
     expect(button(page, "Log in: Cursor")).to_be_visible(timeout=8000)
+    button(page, "Connect: GitLab").click()
+    button(page, "Cancel: GitLab").click()
+    expect(page.get_by_label("GitLab server")).to_have_count(0)
     button(page, "Connect: GitLab").click()
     page.get_by_label("GitLab server").fill("git.example.com")
     page.get_by_label("Access token").fill("good")
