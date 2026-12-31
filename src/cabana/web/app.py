@@ -480,6 +480,9 @@ def view_task(ops: Ops, supervisor: Supervisor, t, line: str) -> dict:
     return {
         "id": t["id"],
         "body": typed.render(t["body"]),
+        "text": "\n\n".join(x for x in (t["title"], t["body"]) if x)
+        if s is None and t["state"] != "done"
+        else None,
         "workflow": t["workflow"],
         "workflow_by": t["workflow_by"],
         "automerge": None if t["automerge"] is None else bool(t["automerge"]),
@@ -710,6 +713,10 @@ class NewTask(BaseModel):
     lead: Lead | None = None  # None: the standard model
 
 
+class PickedWorkflow(BaseModel):
+    workflow: str | None  # None: the lead chooses
+
+
 class Assign(BaseModel):
     project: str
 
@@ -786,6 +793,12 @@ class NewProject(BaseModel):
     test: list[str] = []
     lint: list[str] = []
     setup: list[str] = []
+
+
+def split_text(text: str) -> tuple[str, str]:
+    """A task's title and body. The first line names the task until it has a short name."""
+    title, _, rest = text.strip().partition("\n")
+    return title, rest.strip()
 
 
 def version() -> str:
@@ -982,10 +995,9 @@ def create_app(supervisor: Supervisor) -> FastAPI:
                 cloud.ready(ops, body.project)
                 workflows.Catalog(cfg.home).check_cloud(body.workflow)
             with ops.store.tx():
-                # The first line names the task until it has a short name.
-                title, _, rest = body.title.strip().partition("\n")
+                title, rest = split_text(body.title)
                 extra = "Show me a mockup before you build." if body.mockup else ""
-                text = "\n\n".join(x for x in (rest.strip(), extra) if x)
+                text = "\n\n".join(x for x in (rest, extra) if x)
                 task_id = ops.store.new_task(
                     *(title, body.project, text),
                     name=body.name,
@@ -1006,6 +1018,24 @@ def create_app(supervisor: Supervisor) -> FastAPI:
                 raise CabanaError(f"T{task_id} is already starting.")
             with ops.store.tx():
                 ops.pick_lead(task_id, body.agent, body.model)
+            return shown(ops, task)
+
+    @app.post("/api/tasks/{task_id}/text")
+    def edit_text(task_id: int, body: Text, task: int | None = None):
+        with opened() as ops, starting_lock:
+            if task_id in starting:
+                raise CabanaError(f"T{task_id} is already starting.")
+            with ops.store.tx():
+                ops.describe(task_id, *split_text(body.text))
+            return shown(ops, task)
+
+    @app.post("/api/tasks/{task_id}/workflow")
+    def pick_workflow(task_id: int, body: PickedWorkflow, task: int | None = None):
+        with opened() as ops, starting_lock:
+            if task_id in starting:
+                raise CabanaError(f"T{task_id} is already starting.")
+            with ops.store.tx():
+                ops.pick_workflow(task_id, body.workflow)
             return shown(ops, task)
 
     @app.post("/api/tasks/{task_id}/project")

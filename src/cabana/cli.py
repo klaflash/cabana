@@ -94,6 +94,10 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--all", action="store_true", help="include done tasks")
     cmd("show", "one task", "task")
     cmd("name", "set the task's short feature name", "task", "name")
+    c = cmd("edit", "change a task that has not started, if the user asks for it", "task")
+    c.add_argument("--title")
+    c.add_argument("--body", help="replaces the whole text below the title")
+    c.add_argument("--workflow", help="counts as the user's choice. auto: the agent chooses")
     c = cmd("link", "save a link on a task", "task", "url")
     c.add_argument("--note", default="")
     c = cmd("links", "search links across tasks")
@@ -516,6 +520,14 @@ def run(a) -> None:
             if config.own_chat() and store.task(T(a.task))["name"]:
                 raise CabanaError(f"{a.task} already has a name. Keep it.")
             store.rename(T(a.task), a.name)
+        case "edit":
+            if a.title is None and a.body is None and a.workflow is None:
+                raise CabanaError("Say what to change: --title, --body or --workflow.")
+            with store.tx():
+                ops.describe(T(a.task), a.title, a.body)
+                if a.workflow is not None:
+                    ops.pick_workflow(T(a.task), None if a.workflow == "auto" else a.workflow)
+            print(prompts.context(store, T(a.task)))
         case "link":
             store.add_link(T(a.task), a.url, a.note)
         case "links":

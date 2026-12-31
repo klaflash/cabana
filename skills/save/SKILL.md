@@ -1,11 +1,11 @@
 ---
 name: save
-description: Save a to-do in cabana for later, without starting it. Use only when the user asks to save something for later, in any words, or types /save. Never on your own initiative.
+description: Save a to-do in cabana for later, without starting it. Use only when the user asks to save something for later, in any words, types /save, or wants to change a task that has not started. Never on your own initiative.
 ---
 
 # Save for later
 
-Save one task. Do not start it, work on it, or change any files.
+Save or correct one task. Do not start it, work on it, or change any files.
 
 1. Take the to-do from what the user asked to save. If they did not say what, use what this chat
    was just discussing. If that is unclear, ask what to save.
@@ -31,5 +31,13 @@ cabana new "$title" --name "Weekly streak on habit cards" --body "$body"
 - `cabana` finds the project from the current folder. If the user named another one, add `-p NAME`. If it
   finds none, it lists the projects. Ask the user which one.
 - Never add `--start`.
+
+If the user wants to correct a task that has not started, change it instead of saving a new one. `cabana context T12`
+prints it. `--title` and `--body` replace the whole old text. Pass only what changes, and `--workflow` only if they
+named one, because it counts as their choice:
+
+```sh
+cabana edit T12 --body "$body" --workflow simple
+```
 
 Then reply with one line: the task's number and title. If you were in the middle of other work, carry on with it.
