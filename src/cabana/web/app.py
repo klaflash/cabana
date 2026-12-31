@@ -674,6 +674,7 @@ def view(
             if (url := supervisor.repo_urls.get(name))
         },
         "undelivered": undelivered,
+        "limits": [dict(x) for x in store.limits()],
         "cloud": ops.cloud.connected(),
         "cloud_checks": supervisor.cloud_checks,
         "items": [view_item(ops, i) for i in items],
@@ -1056,6 +1057,12 @@ def create_app(supervisor: Supervisor) -> FastAPI:
         finally:
             starting.discard(task_id)
         with opened() as ops:
+            return shown(ops, task)
+
+    @app.post("/api/limits/dismiss")
+    def dismiss_limit(body: Lead, task: int | None = None):
+        with opened() as ops:
+            ops.store.drop_limit(body.agent, body.model)
             return shown(ops, task)
 
     @app.post("/api/tasks/{task_id}/close")

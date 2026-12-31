@@ -10,6 +10,7 @@ from pathlib import Path
 
 from cabana import config
 from cabana.config import CabanaError
+from cabana.runner.base import plan_model
 from cabana.worktree import git
 
 SCHEMA = """
@@ -116,7 +117,13 @@ CREATE TABLE repo (
   created_at TEXT NOT NULL,
   UNIQUE (task_id, project)
 );
-PRAGMA user_version = 18;
+CREATE TABLE plan_limit (
+  agent TEXT NOT NULL,
+  model TEXT NOT NULL,
+  since TEXT NOT NULL,
+  PRIMARY KEY (agent, model)
+);
+PRAGMA user_version = 19;
 """
 # One entry per version: MIGRATIONS[1] turns version 1 into 2.
 MIGRATIONS = {
@@ -202,8 +209,17 @@ MIGRATIONS = {
         "ALTER TABLE session ADD COLUMN stops INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE message ADD COLUMN unsent INTEGER NOT NULL DEFAULT 0",
     ],
+    # The models that an agent's plan had no usage left for, until a turn on one works again.
+    18: [
+        """CREATE TABLE plan_limit (
+  agent TEXT NOT NULL,
+  model TEXT NOT NULL,
+  since TEXT NOT NULL,
+  PRIMARY KEY (agent, model)
+)"""
+    ],
 }
-VERSION = 18
+VERSION = 19
 BACKUPS = 3  # copies of the database to keep
 NAME_LIMIT = 28
 POINTS = {"risk": "R", "decided": "D"}  # event kinds that get a code on the cards
@@ -610,6 +626,33 @@ class Store:
 
     def end_turn(self, task_id: int) -> None:
         self.db.execute("UPDATE session SET turn_open = 0 WHERE task_id = ?", (task_id,))
+
+    def turn_worked(self, task_id: int) -> None:
+        """The agent reported, so its turn is over and its plan has usage left for its model."""
+        self.end_turn(task_id)
+        if (s := self.session(task_id)) and s["agent"]:
+            self.drop_limit(s["agent"], s["model"])
+
+    # plans without usage left
+    def add_limit(self, agent: str, model: str) -> None:
+        self.db.execute(
+            "INSERT OR REPLACE INTO plan_limit (agent, model, since) VALUES (?, ?, ?)",
+            (agent, plan_model(model), now()),
+        )
+
+    def drop_limit(self, agent: str, model: str) -> None:
+        """A turn on it worked, or you dismissed the warning."""
+        self.db.execute(
+            "DELETE FROM plan_limit WHERE agent = ? AND model = ?", (agent, plan_model(model))
+        )
+
+    def limits(self) -> list[sqlite3.Row]:
+        return self.all("SELECT * FROM plan_limit ORDER BY agent, model")
+
+    def limit_on(self, agent: str, model: str) -> sqlite3.Row | None:
+        return self.one(
+            "SELECT * FROM plan_limit WHERE agent = ? AND model = ?", agent, plan_model(model)
+        )
 
     # items
     def add_item(self, task_id: int, kind: str, title: str, brief: str, **extra) -> int:

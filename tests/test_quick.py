@@ -233,7 +233,8 @@ def test_the_upgrade_turns_levels_into_workflows(tmp_path):
         )
         .replace(",\n  unsent INTEGER NOT NULL DEFAULT 0", "")
         .replace(MIGRATIONS[15][0] + ";\n", "")
-        .replace("user_version = 18", "user_version = 12")
+        .replace(MIGRATIONS[18][0] + ";\n", "")
+        .replace("user_version = 19", "user_version = 12")
     )
     for level in ("simple", "complex", None):
         db.execute(

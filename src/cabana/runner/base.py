@@ -50,16 +50,35 @@ class Tail:
     limit: bool = False  # the error is that the plan has no usage left
 
 
+NO_USAGE = "{}'s plan has no usage left"  # the title of its card
 # Cursor sends this as if the agent had said it, and the turn ends without an error.
 LIMIT = re.compile(r"upgrade your plan to continue\.?", re.IGNORECASE)
 
 
-def tail_of(entries: list[tuple[str, bool]]) -> Tail:
-    """From the last texts of a chat, and whether each is an error."""
-    entries = [(text.strip(), failed) for text, failed in entries if text.strip()]
-    said = [text for text, failed in entries if not failed and not LIMIT.fullmatch(text)]
-    last, failed = entries[-1] if entries else ("", False)
-    limit = bool(LIMIT.fullmatch(last))
+def is_limit(text: str) -> bool:
+    return bool(LIMIT.fullmatch(text.strip()))
+
+
+# Cursor lists each effort as a model of its own, like `claude-opus-5-6-thinking-low-fast`. The
+# page does the same in `ui/src/models.ts`.
+# In `gpt-5.1-codex-max`, the last word is part of the name.
+VARIANT = re.compile(r"-(none|minimal|low|medium|high|xhigh|extra-high|(?<!codex-)max)$")
+
+
+def plan_model(model: str) -> str:
+    """The model without its effort and speed, because a plan's limit is for all of them."""
+    name = model.partition("@")[0].removeprefix("cursor-").removesuffix("-fast")
+    return VARIANT.sub("", re.sub(r"-thinking(?=-|$)", "", name))
+
+
+def tail_of(entries: list[tuple[str | None, bool]]) -> Tail:
+    """From the last texts of a chat, and whether each is an error. None is a message to the agent:
+    without an answer to the last one, an older error says nothing about this turn."""
+    unanswered = bool(entries) and entries[-1][0] is None
+    entries = [(text.strip(), failed) for text, failed in entries if text and text.strip()]
+    said = [text for text, failed in entries if not failed and not is_limit(text)]
+    last, failed = entries[-1] if entries and not unanswered else ("", False)
+    limit = is_limit(last)
     return Tail("\n\n".join(said[-3:]), last if failed or limit else "", limit)
 
 

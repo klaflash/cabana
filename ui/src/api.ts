@@ -186,6 +186,13 @@ export interface Lead {
   model: string;
 }
 
+/** An agent's plan had no usage left for this model, and no turn on it has worked since. */
+export interface Limit {
+  agent: string;
+  model: string; // without its effort, as by planModel()
+  since: string;
+}
+
 /** What a task cost at API prices, in dollars. */
 export interface Total {
   usd: number;
@@ -276,6 +283,7 @@ export interface ServerState {
   // By project. A problem stops it from running in the cloud, a warning does not. Missing: not checked yet.
   cloud_checks: Record<string, { problem: string | null; warnings: { text: string; url: string | null }[] }>;
   undelivered: { task: number; name: string; error: string }[];
+  limits: Limit[];
   items: Item[];
   tasks: Task[];
   detail: Detail | null;

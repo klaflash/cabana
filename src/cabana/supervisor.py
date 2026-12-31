@@ -12,7 +12,15 @@ from cabana import cloud, forge, prompts, update
 from cabana.config import AGENTS, CabanaError, lock, locked
 from cabana.notify import notify
 from cabana.ops import Ops
-from cabana.runner.base import FINISHED, Cost, Partial, SessionStatus, Subagent, Tail
+from cabana.runner.base import (
+    FINISHED,
+    NO_USAGE,
+    Cost,
+    Partial,
+    SessionStatus,
+    Subagent,
+    Tail,
+)
 from cabana.store import Store, automatic, now, older_than
 
 POLL_SECONDS = 5
@@ -125,13 +133,14 @@ class Supervisor:
             if polls < IDLE_POLLS:
                 return
             if s["turn_nudged"]:
-                tail = self._tail(s)
-                agent = AGENTS.get(s["agent"], "The agent")
-                title = f"{agent}'s plan has no usage left" if tail.limit else "Stopped early twice"
-                self._stopped(s, title, tail.said, tail.error)
+                self._gave_up(s, self._tail(s))
                 return
             if polls < OFFLINE_POLLS and not self.runner.online(s["runner_id"]):
                 return  # keep the one retry until it can work
+            # Only Cursor's message is known so far. A retry would end the same way.
+            if s["agent"] == "cursor" and (tail := self._tail(s)).limit:
+                self._gave_up(s, tail)
+                return
             with self.store.tx():
                 # The agent may have reported since this row was read.
                 current = self.store.session(s["task_id"])
@@ -147,13 +156,20 @@ class Supervisor:
         except CabanaError as e:
             return Tail(f"No transcript: {e}")
 
-    def _stopped(self, s, title: str, brief: str, problem: str = "") -> None:
+    def _gave_up(self, s, tail: Tail) -> None:
+        agent = AGENTS.get(s["agent"], "The agent")
+        title = NO_USAGE.format(agent) if tail.limit else "Stopped early twice"
+        self._stopped(s, title, tail.said, tail.error, tail.limit and s["agent"] == "cursor")
+
+    def _stopped(self, s, title: str, brief: str, problem: str = "", limit: bool = False) -> None:
         with self.store.tx():
             current = self.store.session(s["task_id"])
             if current["id"] == s["id"] and current["turn_open"]:
                 extra = {"payload": json.dumps({"problem": problem})} if problem else {}
                 self.store.add_item(s["task_id"], "stopped", title, brief, **extra)
                 self.store.end_turn(s["task_id"])
+                if limit:  # the page warns before the next start on this model
+                    self.store.add_limit(s["agent"], s["model"])
 
     def _deliver(self, statuses: Partial, turns: dict[int, tuple | None]) -> None:
         """`turns` are from before `statuses`, so a turn that began since is not taken as over."""

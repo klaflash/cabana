@@ -17,6 +17,15 @@ export function split(value: string): [string, string] {
   const [id, effort = ''] = value.split('@');
   return [id, effort];
 }
+/** The model without its effort and speed, because a plan's limit is for all of them. The same as
+    plan_model() in src/cabana/runner/base.py. */
+export const planModel = (value: string) =>
+  split(value)[0]
+    .replace(/^cursor-/, '')
+    .replace(/-fast$/, '')
+    .replace(/-thinking(?=-|$)/, '')
+    .replace(/-(none|minimal|low|medium|high|xhigh|extra-high|(?<!codex-)max)$/, '');
+
 /** The efforts to pick from, with '' for the agent's own default, unless the model has a standard one. */
 export const effortsOf = (m: Model | null | undefined, current: string) => [
   ...new Set([...(m?.efforts.length && !m.standard ? [''] : []), ...(m?.efforts ?? []), ...(current ? [current] : [])]),

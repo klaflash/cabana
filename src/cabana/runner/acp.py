@@ -272,8 +272,13 @@ class AcpRunner:
             print(f"{branch} was kept: {e}", file=sys.stderr, flush=True)
 
     def tail(self, runner_id: str) -> Tail:
-        said = [x for x in chats.lines(self.home, runner_id) if x.get("role") in ("agent", "error")]
-        return tail_of([(x["text"][-TAIL:], x["role"] == "error") for x in said])
+        said = [x for x in chats.lines(self.home, runner_id) if x.get("role")]
+        return tail_of(
+            [
+                (None if x["role"] == "user" else x["text"][-TAIL:], x["role"] == "error")
+                for x in said
+            ]
+        )
 
     def online(self, runner_id: str) -> bool:
         return reaches("cursor")

@@ -2,6 +2,7 @@ import { type ComponentProps, Fragment, type KeyboardEvent as Press, type ReactN
 import { flushSync } from 'react-dom';
 import type { Link, ServerState, Task, Workflow } from '@/api';
 import { Icon, type IconName, Mark } from '@/components/icons';
+import { LimitNotice } from '@/components/limit-notice';
 import { hostOf, isPr, nameOf, SiteIcon, useCopy } from '@/components/links-page';
 import { AgentLogo } from '@/components/model-name';
 import { useModels } from '@/components/model-picker';
@@ -699,6 +700,8 @@ export function Bar({ state }: { state: ServerState }) {
   const usable = first < 0 && choosing ? rows.findIndex((r) => !r.off) : first;
   const at = Math.min(active ?? Math.max(least, usable), rows.length - 1);
   const creating = forced || (!completed && !choosing && !hits.length && !linkHits.length && !!(typed || scoped));
+  // Enter, a click on "Start new task" or the button's menu can start one.
+  const starts = open && (!saving || (!none && !!acting)) && !choosing && (creating || (!!chosen && rows.at(-1)?.key === NEW));
   const near = open && !completed && !scoped && !choosing ? almost(text, state.projects, fresh.ignore ?? []) : undefined;
   const unknown = open && !completed && !asked && choices.length > 0 && /(?:^|\s)\/model\s+\S/i.test(text);
 
@@ -1333,6 +1336,9 @@ export function Bar({ state }: { state: ServerState }) {
                 </p>
               ))}
             </div>
+          )}
+          {starts && (
+            <LimitNotice state={state} lead={{ agent: logo, model: current }} className={cn(panel, 'px-4 py-3 text-xs')} />
           )}
           {fresh.unsure && chosen && typed && !choosing && !blocked && (
             <p role="status" className={cn(panel, 'px-4 py-3 text-xs text-muted-foreground')}>

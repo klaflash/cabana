@@ -236,8 +236,15 @@ class AoRunner:
 
     def tail(self, runner_id: str) -> Tail:
         out = self._ao("session", "get", runner_id, "--transcript=8", "--cap=400")
-        said = [e for e in out["transcript"]["entries"] if e.get("role") != "user"]
-        return tail_of([(e.get("text") or e.get("summary") or "", False) for e in said])
+        return tail_of(
+            [
+                (
+                    None if e.get("role") == "user" else e.get("text") or e.get("summary") or "",
+                    False,
+                )
+                for e in out["transcript"]["entries"]
+            ]
+        )
 
     def online(self, runner_id: str) -> bool:
         # An open chat keeps its agent when the project moves to another one.

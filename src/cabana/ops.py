@@ -329,7 +329,7 @@ class Ops:
                     payload=json.dumps({"check": {"step": step.name, "command": step.check}}),
                     options=prompts.check_options(step),
                 )
-                self.store.end_turn(task_id)
+                self.store.turn_worked(task_id)
         text = f"{what}, try {n} of {step.tries}: {said}"
         shown = f"\n{output}" if more and output else ""
         if item:
@@ -1866,7 +1866,7 @@ class Ops:
             notes = self.store.notes(task_id)
             title = " ".join(notes[-1]["body"].split()) if notes else "Message from the agent"
             self.store.withdraw_replies(task_id)
-            self.store.end_turn(task_id)
+            self.store.turn_worked(task_id)
             return self.store.add_item(
                 task_id,
                 "reminder",
@@ -2024,7 +2024,7 @@ class Ops:
                 visual=self._keep(task_id, f"Q{item_id}", visual),
             )
             self.store.set("task", task_id, summary=summary)
-            self.store.end_turn(task_id)
+            self.store.turn_worked(task_id)
         return item_id
 
     def request_project(self, task_id: int, raw: str) -> int:
@@ -2088,7 +2088,7 @@ class Ops:
                 options=prompts.PROJECT_OPTIONS,
             )
             self.store.set("task", task_id, summary=summary)
-            self.store.end_turn(task_id)
+            self.store.turn_worked(task_id)
         return item_id
 
     def decided(self, task_id: int, text: str) -> str:
@@ -2231,7 +2231,7 @@ class Ops:
             if source:  # a new name each time, because the page keeps a picture it has loaded
                 name = self._keep(item["task_id"], f"Q{item_id}-{message}", source)
                 self.store.set("item", item_id, visual=name)
-            self.store.end_turn(item["task_id"])
+            self.store.turn_worked(item["task_id"])
 
     def answered(self, item_id: int, text: str) -> None:
         """The user answered in the chat itself. Record it. There is nothing to deliver."""
@@ -2277,7 +2277,7 @@ class Ops:
             self.store.withdraw(task_id, "finished", "decision", "push")
             self._in_use(task_id)
             self.store.set("task", task_id, summary=summary)
-            self.store.end_turn(task_id)
+            self.store.turn_worked(task_id)
             brief = f"{summary}\n\nDid not pass: {', '.join(left)}." if left else summary
             return self.store.add_item(task_id, "finished", f"Finished: {t['title']}", brief)
 
@@ -2415,7 +2415,7 @@ class Ops:
             self.store.withdraw_ready(task_id)
             self._in_use(task_id)
             self.store.set("task", task_id, summary=summary)
-            self.store.end_turn(task_id)
+            self.store.turn_worked(task_id)
             payload |= self._number(task_id, points)
             if self._routine(task_id, name, payload, visual, judged):
                 payload["automatic"] = True

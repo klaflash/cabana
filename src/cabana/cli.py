@@ -289,6 +289,16 @@ def list_tasks(store: Store, include_done: bool) -> None:
         )
 
 
+def warn_of_limit(ops: Ops, task_id: int) -> None:
+    """Before a start, which goes on all the same."""
+    if ops.store.session(task_id):
+        return  # the start is refused
+    lead = ops.lead(ops.store.task(task_id))
+    if limit := ops.store.limit_on(lead["agent"], lead["model"]):
+        agent = config.AGENTS.get(limit["agent"], limit["agent"])
+        print(f"Warning: {agent}'s plan had no usage left for {limit['model']}.", file=sys.stderr)
+
+
 def show_task(store: Store, task_id: int) -> None:
     t = store.task(task_id)
     print(
@@ -511,6 +521,7 @@ def run(a) -> None:
                     store.add_link(task_id, url)
             print(f"T{task_id}")
             if a.start:
+                warn_of_limit(ops, task_id)
                 print(f"Started {ops.start(task_id)}")
         case "ls":
             list_tasks(store, a.all)
@@ -534,6 +545,7 @@ def run(a) -> None:
             for x in store.find_links(a.text):
                 print(f"T{x['task_id']} {x['name'] or x['title']}: {x['url']} {x['note']}".rstrip())
         case "start":
+            warn_of_limit(ops, T(a.task))
             print(f"Started {ops.start(T(a.task))}")
         case "close":
             state = "waiting" if a.waiting else "blocked" if a.blocked else None

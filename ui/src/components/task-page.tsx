@@ -5,6 +5,7 @@ import type { Detail, Doing, Item, ServerState, Step, Task } from '@/api';
 import { aboutWorkflow, fitsProject } from '@/components/bar';
 import { Card } from '@/components/card';
 import { Chevron, Icon } from '@/components/icons';
+import { LimitNotice } from '@/components/limit-notice';
 import { LinkRow, useCopy } from '@/components/links-page';
 import { MessageBox } from '@/components/message-box';
 import { ModelName } from '@/components/model-name';
@@ -549,6 +550,7 @@ export function TaskPage({ id, state }: { id: number; state: ServerState }) {
         </CollapsibleContent>
       </Collapsible>
       {!items.length && <Acts t={t} d={d} items={items} state={state} />}
+      {d.lead && <LimitNotice state={state} lead={d.lead} className="-mt-3 mb-6.5 w-fit max-w-reading" />}
       {d.kept && <p className="mb-5.5 max-w-reading text-sm/5 wrap-anywhere text-muted-foreground">{d.kept}</p>}
       {last && <LastAnswer card={last} />}
       <MessageBox t={t} d={d} items={items} />

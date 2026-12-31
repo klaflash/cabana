@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 from cabana import forge, prompts
 from cabana.config import REPO, CabanaError, Project, locked
 from cabana.gate import CheckFailed
-from cabana.runner.base import RunnerError, SessionLost, SessionStatus
+from cabana.runner.base import NO_USAGE, RunnerError, SessionLost, SessionStatus, is_limit
 from cabana.runner.cursor_cloud import Helper, KeyRefused, Refused
 from cabana.store import now, older_than, parse_id
 from cabana.workflows import Catalog
@@ -447,7 +447,7 @@ def record(ops: "Ops", s, report: dict) -> None:
             if item["state"] == "open":
                 ops.reply(item["id"], _text(report, "text"), report.get("visual"))
             else:  # you decided meanwhile, and that is on its way to the agent
-                store.end_turn(task_id)
+                store.turn_worked(task_id)
 
 
 def _note_helpers(ops: "Ops", s, listed) -> None:
@@ -607,7 +607,9 @@ class Watch:
         if run.active:
             return
         save_cost(self.ops, s)
-        if run.finished:
+        if run.finished and is_limit(run.result or ""):  # another turn would end the same way
+            self._stopped(s, NO_USAGE.format("Cursor"), f"Cursor said: {run.result.strip()}", True)
+        elif run.finished:
             self._take(s, run.result)
         elif run.status == "CANCELLED":
             self._stopped(s, "Stopped at Cursor", "Its turn was cancelled on Cursor's page.")
@@ -657,9 +659,11 @@ class Watch:
                 self._idle(s)
                 self.store.add_message(s["task_id"], "nudge", prompts.nudge(s["task_id"]))
 
-    def _stopped(self, s, title: str, brief: str) -> None:
+    def _stopped(self, s, title: str, brief: str, limit: bool = False) -> None:
         with self.store.tx():
             if self._current(s):
+                if limit:
+                    self.store.add_limit("cursor", s["model"])
                 self._idle(s)
                 self.store.add_item(s["task_id"], "stopped", title, brief)
 

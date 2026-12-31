@@ -16,7 +16,7 @@ from conftest import sh
 from playwright.sync_api import Error, expect
 from server import BAR, DOTS, PR, World, ago, new_computer
 
-from cabana import config, notify, robot, update
+from cabana import config, notify, onboard, robot, update
 from cabana.config import REPO
 from cabana.runner.base import Cost, SessionStatus
 from cabana.web import app as web
@@ -5466,7 +5466,8 @@ def test_the_cloud_needs_a_key_first(w, ui):
 def test_connecting_the_cloud(w, ui):
     page = ui("#setup")
     row = page.get_by_role("group", name="Cloud agents")
-    button(row, "Connect: Cloud agents").click()
+    # The page first asks the real tools of this computer, which are slow while it is busy.
+    button(row, "Connect: Cloud agents").click(timeout=onboard.CHECK_SECONDS * 1000)
     row.get_by_label("API key").fill("bad-key")
     button(row, "Connect").click()
     expect(row.get_by_role("alert")).to_contain_text("does not accept")

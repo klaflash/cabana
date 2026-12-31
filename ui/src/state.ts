@@ -346,6 +346,8 @@ export const saveModels = (all: { agent: string; models: Record<string, Setup['m
 /** Without a setup, the project goes back to what all projects use. */
 export const saveProject = (project: string, setup: Setup | null, runner: Runner) =>
   post('settings', '/api/settings/project', { project, ...setup, runner }, 'Saved');
+/** Ends the warning that a plan has no usage left for this model, until it happens again. */
+export const dismissLimit = ({ agent, model }: Lead) => post('limit', '/api/limits/dismiss', { agent, model });
 /** Whether routine pushes merge without asking. Without a project, in all of them. */
 export const saveAutomerge = (project: string | null, value: boolean | null) =>
   post('settings', '/api/settings/automerge', { project, value }, 'Saved');
