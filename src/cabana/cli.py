@@ -244,6 +244,9 @@ def show_item(store: Store, i) -> None:
         if p.get("before_merge"):
             when = "Do this before you approve" if p.get("local") else "Before merging"
             print(f"  {when}: {p['before_merge']}")
+        if p.get("description_extra"):
+            where = "commit message" if p.get("local") else "description"
+            print(f"  Also in the {where}:\n{p['description_extra']}")
         print(f"  Approve with: cabana approve Q{i['id']}")
     for o in json.loads(i["options"]):
         mark = " (recommended)" if o["recommended"] else ""

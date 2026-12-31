@@ -2,6 +2,7 @@
 
 import io
 import json
+import subprocess
 import threading
 from dataclasses import replace
 from types import SimpleNamespace
@@ -482,6 +483,12 @@ def test_runner_outage_does_not_undo_a_merge(ops, task, tree):
 
 
 # with a remote, or unsure
+
+
+def test_the_extra_text_ends_the_commit_message(ops, task, tree, repo):
+    ops.approve(ops.request_push(task, request(description_extra="Ticket: ABC-12")))
+    said = subprocess.check_output(["git", "log", "-1", "--format=%B"], cwd=repo, text=True)
+    assert said.strip().endswith("Adds a login page.\n\nTicket: ABC-12")
 
 
 def test_a_remote_of_any_name_never_merges(ops, task, tree, repo, monkeypatch):

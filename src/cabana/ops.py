@@ -2070,10 +2070,12 @@ class Ops:
 
     def _message(self, item) -> str:
         """The pull request's text, or the end of the commit message without a remote."""
-        risks = self.store.card_points(item)["risks"]
-        if not risks:
-            return item["brief"]
-        return f"{item['brief']}\n\nRisks:\n" + "\n".join(f"- {r['text']}" for r in risks)
+        parts = [item["brief"]]
+        if risks := self.store.card_points(item)["risks"]:
+            parts.append("Risks:\n" + "\n".join(f"- {r['text']}" for r in risks))
+        if extra := json.loads(item["payload"]).get("description_extra"):
+            parts.append(extra)
+        return "\n\n".join(parts)
 
     def subagent(
         self, task_id: int, role: str, doing: str, job: str, parent: str, worktree: bool = False
@@ -2260,6 +2262,7 @@ class Ops:
             q = json.loads(raw)
             title, brief, summary = q["title"], q["brief"], q["summary"]
             try_it, before_merge = q["try_it"], q.get("before_merge") or ""
+            extra = q.get("description_extra") or ""
             name, last = q.get("repo"), q.get("last")
             points = {n: q[n] for n in ("risks", "decided")} | {
                 "major_risks": q.get("major_risks", [])
@@ -2268,9 +2271,11 @@ class Ops:
             raise CabanaError(
                 f"Invalid push request ({type(e).__name__}: {e}). "
                 'Send JSON with title, brief, try_it ("" if nothing to try), risks [text], '
-                "decided [text], summary and optional visual, before_merge and major_risks [text]."
+                "decided [text], summary and optional visual, before_merge, description_extra and "
+                "major_risks [text]."
             ) from e
-        if not all(isinstance(x, str) for x in (title, brief, try_it, summary, before_merge)):
+        texts = (title, brief, try_it, summary, before_merge, extra)
+        if not all(isinstance(x, str) for x in texts):
             raise CabanaError("Every value must be text.")
         problems = card_problems(title, 80, brief, points)
         if "\n" in title.strip():
@@ -2344,6 +2349,8 @@ class Ops:
                 **size,
             }
             payload |= {"try_it": try_it.strip(), "before_merge": before_merge.strip()}
+            if extra.strip():
+                payload["description_extra"] = extra.strip()
             if gated:
                 skips = [s for s in gated if gate.skipped(self.store, task_id, s)]
                 payload["steps_checked"] = [s.name for s in gated if s not in skips]

@@ -36,6 +36,7 @@ export interface Push {
   automatic: boolean; // cabana approved it by itself
   error: string | null;
   before_merge: string | null; // HTML
+  description_extra: string | null; // plain text that the pull request gets after the brief and risks
   ruling?: { says: 'ask' | 'merge'; why: string } | null; // your own automerge rule that applied
   proof?: Proof | null; // null: the workflow has no verifier
   undone?: boolean; // you took your approval back before it merged

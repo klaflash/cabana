@@ -316,6 +316,7 @@ def test_browser_shows_the_facts_and_approves(ops, task, tree, remote, host, sup
         "more": False,
         "automatic": False,
         "before_merge": None,
+        "description_extra": None,
         "error": None,
         "ruling": None,
         "proof": None,
@@ -337,6 +338,28 @@ def test_the_pull_request_lists_the_risks(ops, task, tree, remote, host):
     calls = "\n".join(host.calls())
     assert "--body=Adds a login page.\n\nRisks:\n- Opens all\n- Slow on old phones" in calls
     assert "major" not in calls.lower()
+
+
+@pytest.mark.parametrize("risks", [[], ["Slow"]])
+def test_the_pull_request_gets_the_text_that_the_project_requires(
+    ops, task, tree, remote, host, sup, capsys, risks
+):
+    extra = "Ticket: ABC-12\n" + "word " * 50 + "end"  # the brief's limit does not count
+    q = ops.request_push(task, request(risks=risks, description_extra=f"\n{extra}\n"))
+    [card] = view(ops, sup)["items"]
+    assert card["push"]["description_extra"] == extra and "Ticket" not in card["brief"]
+    cli.show_item(ops.store, ops.store.item(q))
+    assert f"Also in the description:\n{extra}" in capsys.readouterr().out
+    ops.approve(q)
+    before = "Adds a login page.\n\n" + ("Risks:\n- Slow\n\n" if risks else "")
+    assert f"--body={before}{extra}" in "\n".join(host.calls())
+
+
+def test_the_extra_text_must_be_text(ops, task, tree):
+    with pytest.raises(CabanaError, match="must be text"):
+        ops.request_push(task, request(description_extra=["Ticket: ABC-12"]))
+    q = ops.request_push(task, request(description_extra=" "))
+    assert "description_extra" not in json.loads(ops.store.item(q)["payload"])
 
 
 def test_requested_changes_reach_the_agent(ops, task, tree, sup):

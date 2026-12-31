@@ -1,7 +1,8 @@
 import type { Push } from '@/api';
-import { Icon } from '@/components/icons';
+import { Chevron, Icon } from '@/components/icons';
 import { Proof } from '@/components/proof';
 import { Md, Sub } from '@/components/text';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 
 export function Checks({ push: { checks, steps_checked, skipped, files, added, removed } }: { push: Push }) {
   const passed = [...checks, ...steps_checked];
@@ -34,7 +35,7 @@ const FEW = 5; // changed tests shown
 
 /** On the task page the checks sit next to Merge and the commit is in the task menu. */
 export function PushFacts({ push, review = false }: { push: Push; review?: boolean }) {
-  const { commit, error, before_merge, local, repo, more, ruling, review_reason, proof, tests_changed: tests } = push;
+  const { commit, error, before_merge, description_extra, local, repo, more, ruling, review_reason, proof, tests_changed: tests } = push;
   return (
     <>
       {review && review_reason && (
@@ -74,6 +75,17 @@ export function PushFacts({ push, review = false }: { push: Push; review?: boole
           <Sub className="mb-1.5 text-sm/5 font-label">{local && !review ? 'Do this before you approve' : 'Do this before merging'}</Sub>
           <Md html={before_merge} />
         </div>
+      )}
+      {description_extra && (
+        <Collapsible className="mt-8">
+          <CollapsibleTrigger className="group flex items-center gap-2 rounded-lg text-left text-sm/5 font-label text-muted-foreground">
+            <Chevron />
+            {local ? 'Also in the commit message' : 'Also in the description'}
+          </CollapsibleTrigger>
+          <CollapsibleContent className="max-w-reading pt-1.5 pl-6 text-sm wrap-anywhere whitespace-pre-wrap">
+            {description_extra}
+          </CollapsibleContent>
+        </Collapsible>
       )}
       {error && (
         <pre className="mt-3.5 rounded-lg border bg-background px-3 py-2.5 font-mono text-xs wrap-anywhere whitespace-pre-wrap">

@@ -794,6 +794,21 @@ def test_merge_review_with_remote_steps(w, ui):
     expect(page.get_by_text("Pushed, PR open")).to_be_visible()
 
 
+@pytest.mark.parametrize(
+    ("local", "label"), [(None, "Also in the description"), ("main", "Also in the commit message")]
+)
+def test_the_extra_text_shows_when_opened(w, ui, local, label):
+    t = w.task()
+    w.request_push(t, local=local, description_extra="Ticket: ABC-12\n<!-- template -->")
+    for place in ("", f"#task/{t}"):
+        page = ui(place)
+        text = page.get_by_text("Ticket: ABC-12")
+        expect(page.get_by_text("Adds a login page.").first).to_be_visible()
+        expect(text).to_have_count(0)
+        button(page, label).click()
+        expect(text).to_contain_text("<!-- template -->")  # as it is, not rendered
+
+
 def test_only_the_decided_list_is_hidden_when_empty(w, ui):
     w.ask(w.task())
     page = ui()

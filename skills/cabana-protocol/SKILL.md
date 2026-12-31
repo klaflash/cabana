@@ -233,9 +233,9 @@ approves in cabana. cabana then pushes that exact commit and merges it once the 
 the user's last look. If the repository has no remote, there is no push or pull request: cabana merges
 the commit into the local base branch, title, brief and risks become the commit message, and the task is done.
 
-The pull request gets this title, and its description is built only from the brief and the risks. Your commit
-messages never reach it. If the project's instructions or CI require something in the description, such as a
-ticket line, put it in the brief, on its own line with `\n` if it needs one. It counts towards the 40 words.
+The pull request gets this title, and its description is built only from the brief, the risks and
+`description_extra`. Your commit messages never reach it. If the project's instructions or CI require something
+in the description, such as a ticket line, send it in `description_extra`.
 If the pull request is still open, a new push request replaces its title and description. If a check failed only
 because of that text, add an empty commit first, so that the checks run again.
 
@@ -243,13 +243,17 @@ because of that text, add an empty commit first, so that the checks run again.
 where to go, what to do and what they should see. Send `""` if there is nothing to try, such as for a change
 that nobody can see. It shows with the completed task, not on the card or in the pull request.
 
-Two optional fields:
+Three optional fields:
 
 - `"visual": "/absolute/path.png"`: a screenshot of the real result, ideally before and after side by
   side. Add it when a picture shows the change better than words. Skip it for a tiny or invisible change.
 - `"before_merge": "..."`: the exact steps the user must do before the merge, such as applying a
   database migration. The merge then waits for them. Without a remote, the user does them before
   approving. The card shows them, so do not repeat them in the brief or risks. Use it only for such steps, not for "please test".
+- `"description_extra": "Ticket: ABC-12"`: text that the project requires in the description, exactly as it must
+  appear there, with `\n` between lines. It comes after the brief and the risks and has no word limit. The card shows it
+  only when opened, so anything the user must know goes in the brief or risks. Leave it out if nothing is required.
+  Without a remote, it ends the commit message.
 
 If more pushes follow this one, or the task has several repositories, also send `"last"`, as described above.
 
