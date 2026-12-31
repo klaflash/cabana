@@ -1,6 +1,7 @@
 """Agents on Cursor's servers. The only file that calls its Cloud Agents API, a public beta."""
 
 import json
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from http.client import HTTPException
@@ -13,6 +14,7 @@ from cabana.runner.base import Cost, Model, RunnerError, SessionLost
 
 API = "https://api.cursor.com"
 SECONDS = 30
+CANCEL_SECONDS = 10  # for a cancelled turn to count as over
 ACTIVE = {"CREATING", "RUNNING", "WAITING_FOR_BACKGROUND_WORK"}
 
 
@@ -211,15 +213,30 @@ class CursorCloud:
         r = self._call("GET", f"/v1/agents/{agent_id}/runs/{run_id}")
         return Run(r["id"], r["status"], r.get("result") or "")
 
+    def cancel(self, agent_id: str) -> str:
+        """End its turn, and give it a moment to be over, because Cursor takes no new turn before
+        that. Returns the newest turn."""
+        run_id, active = self._cancel(agent_id)
+        for _ in range(CANCEL_SECONDS if active else 0):
+            time.sleep(1)
+            if not self.run(agent_id, run_id).active:
+                break
+        return run_id
+
+    def _cancel(self, agent_id: str) -> tuple[str, bool]:
+        """Returns the newest turn, and whether it was still at work."""
+        run = self.run(agent_id, self.latest(agent_id))
+        if run.active:
+            try:
+                self._call("POST", f"/v1/agents/{agent_id}/runs/{run.id}/cancel")
+            except Refused as e:
+                if e.code != "run_not_cancellable":  # it ended by itself
+                    raise
+        return run.id, run.active
+
     def stop(self, agent_id: str) -> None:
         """End its turn and put it away, which frees its place in your plan. `send` wakes it."""
-        try:
-            run = self.run(agent_id, self.latest(agent_id))
-            if run.active:
-                self._call("POST", f"/v1/agents/{agent_id}/runs/{run.id}/cancel")
-        except Refused as e:
-            if e.code != "run_not_cancellable":  # it ended by itself
-                raise
+        self._cancel(agent_id)
         self._call("POST", f"/v1/agents/{agent_id}/archive")
 
     def cost(self, agent_id: str) -> Cost:

@@ -34,6 +34,7 @@ class FakeRunner:
         self.catalog = {}  # by agent
         self.spent = {}  # each chat's Cost
         self.fast = []  # the chats started in fast mode
+        self.interrupted, self.stubborn = [], False  # stubborn: an interrupt does not take
 
     def start(self, project, name, prompt, model, branch, fast=False):
         self._up()
@@ -75,6 +76,14 @@ class FakeRunner:
         self.worktrees.append(worktree)
         self.briefs.append((name, brief, model))
         self.agents.append((project.harness, model))
+
+    def interrupt(self, rid):
+        self._up(rid)
+        self.interrupted.append(rid)
+        if self.sessions[rid] is SessionStatus.STOPPED:
+            return False
+        self.sessions[rid] = SessionStatus.WORKING if self.stubborn else SessionStatus.IDLE
+        return True
 
     def stop(self, rid):
         self._up()

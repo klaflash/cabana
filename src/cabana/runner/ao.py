@@ -18,6 +18,8 @@ from cabana.worktree import NO_PUSH
 LOST = {"SESSION_NOT_FOUND", "SESSION_TERMINATED", "CHAT_RESUME_FAILED"}
 # Cursor sometimes refuses a new chat with this, and accepts the same one seconds later.
 FLAKY_START = "Failed to initialize session services"
+# Agents whose background commands outlive an interrupt, and wake the chat when they end.
+WAKES = {"claude-code"}
 START_RETRIES = 2
 RETRY_SECONDS = 1
 PROVIDER_HOST = {
@@ -74,7 +76,9 @@ class AoRunner:
                 message, code = err["message"], err.get("code")
             except (ValueError, KeyError, TypeError):
                 message, code = p.stderr.strip()[-300:] or f"exit {p.returncode}", None
-            raise (SessionLost if code in LOST else RunnerError)(f"ao {args[0]}: {message}")
+            error = (SessionLost if code in LOST else RunnerError)(f"ao {args[0]}: {message}")
+            error.code = code
+            raise error
         try:
             return json.loads(p.stdout)
         except ValueError as e:
@@ -177,6 +181,20 @@ class AoRunner:
         if worktree:
             args += ("--worktree",)
         self._ao("subagent", "start", *args, "--", brief)
+
+    def interrupt(self, runner_id: str) -> bool:
+        try:
+            self._ao("session", "interrupt", runner_id)
+        except RunnerError as e:
+            if e.code == "CHAT_CONTROLLER_NOT_READY":
+                return False
+            if e.code != "CHAT_NO_ACTIVE_TURN":
+                raise
+        if runner_id not in self.harnesses:
+            self.status()
+        if self.harnesses.get(runner_id) in WAKES:  # only its process takes them with it
+            self.stop(runner_id)
+        return True
 
     def stop(self, runner_id: str) -> None:
         self._ao("session", "exit-agent", runner_id)
