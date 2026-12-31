@@ -1009,6 +1009,7 @@ def create_app(supervisor: Supervisor) -> FastAPI:
                     ops.store.add_link(task_id, url)
                 if body.lead:
                     ops.pick_lead(task_id, body.lead.agent, body.lead.model)
+                ops.check_skills(task_id)
             return shown(ops, task) | {"created": task_id}
 
     @app.post("/api/tasks/{task_id}/lead")

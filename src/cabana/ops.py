@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -26,6 +26,7 @@ from cabana import (
     proof,
     repos,
     revert,
+    skills,
 )
 from cabana.config import FAST_MODE, CabanaError, Config, Project, agents_known, locked
 from cabana.runner import chats
@@ -40,6 +41,7 @@ from cabana.runner.base import (
     runner_of,
 )
 from cabana.runner.cursor_cloud import CursorCloud
+from cabana.skills import Skill
 from cabana.store import Store, automatic, now, older_than
 from cabana.visuals import chat_page
 from cabana.workflows import Catalog, Step, Workflow, listed
@@ -195,7 +197,8 @@ class Ops:
             files.check_project(t["workflow"], t["project"])
             if t["cloud"]:
                 files.check_cloud(t["workflow"])
-                return cloud.start(self, task_id)
+                return cloud.start(self, task_id)  # checks the skills on the newest base branch
+            self.check_skills(task_id)
             return self._spawn(task_id, prompts.start(self.store, task_id, files, self._setup(t)))
         except BaseException:
             if not self.store.session(task_id):
@@ -209,6 +212,20 @@ class Ops:
         """The workflows and roles of a task: as they were when it started, or as they are now."""
         kept = self._kept_files(task_id)
         return Catalog(kept, shipped=None) if kept.is_dir() else Catalog(self.cfg.home)
+
+    def check_skills(self, task_id: int, steps: Iterable[Step] | None = None) -> dict[str, Skill]:
+        """The skills that these steps name, by name. Raises if the task's agent lacks one. Without
+        steps, those of the task's workflow. A task without a project is checked when it starts."""
+        t = self.store.task(task_id)
+        if steps is None:
+            flow = self.files(task_id).workflows.get(t["workflow"])
+            steps = flow.steps if flow else ()
+        names = dict.fromkeys(s.skill for s in steps if s.skill)
+        if not names or not t["project"]:
+            return {}
+        project, s = self.cfg.project(t["project"]), self.store.session(task_id)
+        agent = s["agent"] if s and s["agent"] else self.lead(t)["agent"]
+        return {n: skills.find(n, project, agent, bool(t["cloud"])) for n in names}
 
     def choose_workflow(self, task_id: int, name: str) -> str:
         """The lead's own choice. Returns what the lead must do."""
@@ -226,6 +243,12 @@ class Ops:
             for s in gate.checked(now_on):
                 if any(not r["passed"] for r in gate.runs(self.store, task_id, s)):
                     raise CabanaError(f"T{task_id} failed {s.name}, so it stays on {now_on.name}.")
+        try:
+            self.check_skills(task_id, flow.steps)
+        except CabanaError as e:
+            raise CabanaError(
+                f"{name} cannot be used here. {e} Choose another workflow, and say so in `decided`."
+            ) from e
         self.store.choose_workflow(task_id, name)
         return prompts.instructions(flow, task_id)
 
@@ -421,6 +444,7 @@ class Ops:
                 self.store.set("task", task_id, lead=None, lead_agent=agent if stays else None)
         by = "user" if name else None
         self.store.set("task", task_id, workflow=name or None, workflow_by=by)
+        self.check_skills(task_id)
 
     def pick_lead(self, task_id: int, agent: str, model: str) -> None:
         """Choose the agent and lead model of a task that has not started. What is the same as the
@@ -2148,6 +2172,7 @@ class Ops:
         at = next((n for n, s in enumerate(flow.steps if flow else ()) if s.role == role), None)
         if at is not None:
             self._refuse_past_a_check(t, flow, at)
+            self.check_skills(task_id, [flow.steps[at]])  # it can be gone since the start
         splits = flow and any(s.parts and s.role == does.name for s in flow.steps)
         if worktree and splits and not self.store.events(task_id, "parts"):
             raise CabanaError(

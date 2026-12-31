@@ -261,6 +261,8 @@ def start(ops: "Ops", task_id: int, text: str | None = None) -> str:
     url, repo, branch = address(project), project.path, ops.branch_name(t)
     model = t["lead"] or project.models[files.setting(t["workflow"])]
     fetch(repo, project.base)
+    if text is None:
+        ops.check_skills(task_id)
     base = git(repo, "rev-parse", f"refs/remotes/origin/{project.base}").strip()
     if new := _tip(repo, branch) is None:
         _remote(repo, "push", "--no-verify", "origin", f"{base}:refs/heads/{branch}", timeout=600)

@@ -156,6 +156,10 @@ def test_only_one_editing_role_at_a_time(ops, task):
         ("mine", steps("A (check: 'npm test')"), "quotes around the whole check"),
         ("mine", steps('A (check: "npm test", tries: 2)'), "quotes around the whole check"),
         ("mine", steps("A (optional, check: x)"), "check on an optional step"),
+        ("mine", steps("A (skill:)"), "an empty skill: A"),
+        ("mine", steps("A (skill: , check: x)"), "an empty skill"),
+        ("mine", steps("A (skill: a, skill: b)"), "several skills"),
+        ("mine", steps("A (skill: ../a)"), "not the plain name"),
         ("mine", steps("A (builder) (ask)"), "a step that is not"),
         ("mine", steps("A (check: x) more"), "a step that is not"),
         ("mine", steps("A (verifier, check: x)"), "on or after the step that proves"),
@@ -335,9 +339,14 @@ def test_a_task_without_a_project_takes_any_workflow(ops, sup):  # noqa: F811
         ("A (builder, parts, check: x)", Step("A", "builder", parts=True, check="x")),
         ("A (check: x, tries: 2, y)", Step("A", check="x, tries: 2, y")),
         ("A", Step("A")),
+        ("Polish (skill: impeccable)", Step("Polish", skill="impeccable")),
+        ("A (builder, skill:x, parts)", Step("A", "builder", parts=True, skill="x")),
+        ("A (skill: x, ask, optional)", Step("A", ask=True, optional=True, skill="x")),
+        ("A (skill: x, check: y, tries: 2)", Step("A", check="y", tries=2, skill="x")),
+        ("A (check: y, skill: x)", Step("A", check="y, skill: x")),
     ],
 )
-def test_a_step_can_name_a_command(line, step):
+def test_a_step_can_name_a_command_and_a_skill(line, step):
     assert workflows.step_of(line) == step
 
 

@@ -26,6 +26,7 @@ TAKEN = {
 MARKS = ("ask", "optional", "parts")  # what a step can have besides its role
 STEP = re.compile(r"([^()]+?)(?:\s*\((.*)\))?")  # up to the last bracket: a command can have some
 CHECK = re.compile(r"(?:^|,)\s*check:")  # the command is all that follows, also with commas
+SKILL = re.compile(r"[A-Za-z0-9][\w.-]*")  # the name of its folder, never a path
 TRIES = re.compile(r",\s*tries:([^,]*)$")
 
 
@@ -38,6 +39,7 @@ class Step:
     parts: bool = False  # several sub-agents do it: it lasts until the lead goes on
     check: str | None = None  # the command that must pass before the lead goes on (gate.py)
     tries: int = 3  # failures in a row before you are asked
+    skill: str | None = None  # the installed skill that whoever does it follows (skills.py)
 
 
 def listed(names) -> str:
@@ -162,21 +164,31 @@ def step_of(text: str) -> Step:
     m = STEP.fullmatch(text)
     before, command, tries = _check_of(m[2] or "", text) if m else ("", None, 3)
     if not m or re.search("[()]", before):
-        raise CabanaError(f"has a step that is not `Name (role, ask, optional, parts)`: {text}")
+        raise CabanaError(
+            f"has a step that is not `Name (role, skill: NAME, ask, optional, parts)`: {text}"
+        )
     marks = [x.strip() for x in before.split(",") if x.strip()]
     if any(x.startswith("tries:") for x in marks):
         why = "tries before its check. Put it last" if command else "tries without a check"
         raise CabanaError(f"has {why}: {text}")
     if command and "optional" in marks:
         raise CabanaError(f"has a check on an optional step, which could be skipped: {text}")
-    roles = [x for x in marks if x not in MARKS]
+    named = [x.removeprefix("skill:").strip() for x in marks if x.startswith("skill:")]
+    if len(named) > 1:
+        raise CabanaError(f"has a step with several skills: {text}")
+    if named and not named[0]:
+        raise CabanaError(f"has an empty skill: {text}")
+    if named and not SKILL.fullmatch(named[0]):
+        raise CabanaError(f"has a skill that is not the plain name of one: {text}")
+    roles = [x for x in marks if x not in MARKS and not x.startswith("skill:")]
     if len(roles) > 1:
         raise CabanaError(f"has a step with several roles: {text}")
     if "parts" in marks and not roles:
         raise CabanaError(f"has a step with parts but no role: {text}")
     flags = {x: x in marks for x in MARKS}
     role = roles[0] if roles else None
-    return Step(m[1].strip(), role, **flags, check=command, tries=tries)
+    skill = named[0] if named else None
+    return Step(m[1].strip(), role, **flags, check=command, tries=tries, skill=skill)
 
 
 def _one_quoted(command: str) -> bool:

@@ -509,6 +509,7 @@ def run(a) -> None:
                 )
                 for url in a.link:
                     store.add_link(task_id, url)
+                ops.check_skills(task_id)
             print(f"T{task_id}")
             if a.start:
                 print(f"Started {ops.start(task_id)}")
