@@ -23,7 +23,9 @@ TAKEN = {
     *("claude", "cursor", "codex", "completed"),
 }
 MARKS = ("ask", "optional", "parts")  # what a step can have besides its role
-STEP = re.compile(r"([^()]+?)(?:\s*\(([^()]*)\))?")
+STEP = re.compile(r"([^()]+?)(?:\s*\((.*)\))?")  # up to the last bracket: a command can have some
+CHECK = re.compile(r"(?:^|,)\s*check:")  # the command is all that follows, also with commas
+TRIES = re.compile(r",\s*tries:([^,]*)$")
 
 
 @dataclass(frozen=True)
@@ -33,11 +35,19 @@ class Step:
     ask: bool = False  # it lasts until you have answered the lead's question about it
     optional: bool = False  # it does not show if the lead skipped it
     parts: bool = False  # several sub-agents do it: it lasts until the lead goes on
+    check: str | None = None  # the command that must pass before the lead goes on (gate.py)
+    tries: int = 3  # failures in a row before you are asked
 
 
 def checks_step(project) -> str:
     """What the step before your approval is called."""
     return "Run tests" if project.test else "Run lint"
+
+
+def listed(names) -> str:
+    """Names as part of a sentence: "web, api and docs"."""
+    *first, last = names
+    return f"{', '.join(first)} and {last}" if first else last
 
 
 @dataclass(frozen=True)
@@ -62,16 +72,7 @@ class Workflow:
 
     @property
     def only_for(self) -> str:
-        names = self.projects
-        if not names:
-            return ""
-        if len(names) == 1:
-            listed = names[0]
-        elif len(names) == 2:
-            listed = f"{names[0]} and {names[1]}"
-        else:
-            listed = f"{', '.join(names[:-1])} and {names[-1]}"
-        return f"Only for {listed}"
+        return f"Only for {listed(self.projects)}" if self.projects else ""
 
 
 @dataclass(frozen=True)
@@ -163,15 +164,38 @@ class Header:
 
 def step_of(text: str) -> Step:
     m = STEP.fullmatch(text)
-    if not m:
+    before, command, tries = _check_of(m[2] or "", text) if m else ("", None, 3)
+    if not m or re.search("[()]", before):
         raise CabanaError(f"has a step that is not `Name (role, ask, optional, parts)`: {text}")
-    marks = [x.strip() for x in (m[2] or "").split(",") if x.strip()]
+    marks = [x.strip() for x in before.split(",") if x.strip()]
+    if any(x.startswith("tries:") for x in marks):
+        why = "tries before its check. Put it last" if command else "tries without a check"
+        raise CabanaError(f"has {why}: {text}")
+    if command and "optional" in marks:
+        raise CabanaError(f"has a check on an optional step, which could be skipped: {text}")
     roles = [x for x in marks if x not in MARKS]
     if len(roles) > 1:
         raise CabanaError(f"has a step with several roles: {text}")
     if "parts" in marks and not roles:
         raise CabanaError(f"has a step with parts but no role: {text}")
-    return Step(m[1].strip(), roles[0] if roles else None, **{x: x in marks for x in MARKS})
+    flags = {x: x in marks for x in MARKS}
+    role = roles[0] if roles else None
+    return Step(m[1].strip(), role, **flags, check=command, tries=tries)
+
+
+def _check_of(marks: str, text: str) -> tuple[str, str | None, int]:
+    """What stands before `check:`, the command after it, and its tries."""
+    if not (found := CHECK.search(marks)):
+        return marks, None, 3
+    command, tries = marks[found.end() :], 3
+    if end := TRIES.search(command):
+        command, given = command[: end.start()], end[1].strip()
+        if not re.fullmatch(r"[1-9][0-9]*", given):
+            raise CabanaError(f"has tries that is not a whole number from 1: {text}")
+        tries = int(given)
+    if not command.strip():
+        raise CabanaError(f"has an empty check: {text}")
+    return marks[: found.start()], command.strip(), tries
 
 
 def role_of(path: Path) -> Role:
@@ -219,6 +243,8 @@ def workflow_of(path: Path, roles: dict[str, Role]) -> Workflow:
     proving = [s for s in steps if s.role and roles[s.role].proves]
     if any(s.optional for s in proving):
         raise CabanaError("has an optional step for a role that proves the result.")
+    if proving and any(s.check for s in steps[steps.index(proving[0]) :]):
+        raise CabanaError("has a check on or after the step that proves the result. Put it before.")
     names = [s.name for s in steps]
     used = [s.role for s in steps if s.role]
     if len({*names}) < len(names) or len({*used}) < len(used):
@@ -307,8 +333,8 @@ class Catalog:
             return
         flow = self.workflows[name]
         if not flow.fits(project):
-            listed = flow.only_for.removeprefix("Only for ")
-            raise CabanaError(f"{name} is only for {listed}, not {project}. Pick another workflow.")
+            only = listed(flow.projects)
+            raise CabanaError(f"{name} is only for {only}, not {project}. Pick another workflow.")
 
     def unknown_projects(self, known) -> list[str]:
         known = set(known)

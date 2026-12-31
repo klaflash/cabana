@@ -45,6 +45,19 @@ workflow has several steps in a row that you do yourself, report each one after 
 cabana step T12 "Write the draft"
 ```
 
+## Checks
+
+If the workflow lists checks, `cabana` runs a command for those steps, and you cannot go past one until it
+passes. When the step is done, also by a sub-agent, commit and run:
+
+```sh
+cabana check T12 Verify
+```
+
+It can take minutes, so wait for it. If it fails, fix the cause, commit and run it again. Never weaken, skip or
+delete a test, and never change the command or what it calls, to make it pass. After the last try `cabana` asks
+the user: end your turn.
+
 ## Sub-agents
 
 ```sh

@@ -84,6 +84,7 @@ Start an auditor, then ask the user which findings to fix. Report with `cabana d
 - `projects`: a list of the projects it is for. Without it, all. The bar grays it out for others.
 - `model`: which model under "Models" the lead runs on: `lead` (the default), `cheap`, `strong`, `review` or `quick`. A workflow on `quick` runs on Cursor, or if Cursor is missing or logged out, on the project's agent. You can also pick Codex for it, which then runs in fast mode. It ends if you pick another model, or Claude Code while you have Cursor.
 - `steps`: what the task page shows, before the tests and your approval. In brackets: the sub-agent that does it, `ask` if it lasts until you answer the lead's question about it, `optional` if it is hidden when skipped, and `parts` if several sub-agents do it, one after another or at once. The lead lists them with `cabana parts TASK`, one `ROUND: name` per line.
+- `check: COMMAND` and `tries: N`, also in the brackets of a step: `cabana` runs the command, and the lead cannot go past the step until it passes. After 3 failures in a row, or `N`, you are asked. Example: `- Verify (check: npm run e2e, tries: 5)`. `check` comes last in the brackets, with only `tries` after it, so the command can have commas and brackets itself. It runs in the project's folder on committed work, and has 20 minutes. Every push request runs it again if the commit is a new one.
 - `skills: false`: the lead loads no `cabana` skill first. Only for a file that explains everything itself, like `quick.md`.
 - `TASK` in the text becomes the task's ID.
 

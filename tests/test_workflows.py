@@ -31,6 +31,11 @@ def put(home, name, text):
     return path
 
 
+def steps(*lines, more=""):
+    listed = "".join(f"  - {x}\n" for x in lines)
+    return f"---\ndescription: x\n{more}steps:\n{listed}---\nDo it.\n"
+
+
 @pytest.fixture
 def audit(ops):
     put(ops.cfg.home, "workflows/audit.md", AUDIT)
@@ -142,6 +147,17 @@ def test_only_one_editing_role_at_a_time(ops, task):
             "---\ndescription: x\nprojects:\n---\nDo",
             "projects without a name",
         ),
+        ("mine", steps("A (tries: 2)"), "tries without a check: A"),
+        ("mine", steps("A (tries: 2, check: x)"), "tries before its check"),
+        ("mine", steps("A (check: x, tries: 0)"), "not a whole number from 1: A"),
+        ("mine", steps("A (check: x, tries: x)"), "not a whole number from 1"),
+        ("mine", steps("A (check:)"), "an empty check: A"),
+        ("mine", steps("A (check: , tries: 2)"), "an empty check"),
+        ("mine", steps("A (optional, check: x)"), "check on an optional step"),
+        ("mine", steps("A (builder) (ask)"), "a step that is not"),
+        ("mine", steps("A (check: x) more"), "a step that is not"),
+        ("mine", steps("A (verifier, check: x)"), "on or after the step that proves"),
+        ("mine", steps("A (verifier)", "B (check: x)"), "on or after the step that proves"),
         ("save", "---\ndescription: x\n---\nDo", "another command"),
         ("My One", "---\ndescription: x\n---\nDo", "lowercase"),
     ],
@@ -302,3 +318,49 @@ def test_a_task_without_a_project_takes_any_workflow(ops, sup):  # noqa: F811
     web = TestClient(create_app(sup), base_url=HOST, headers={"Origin": HOST})
     data = {"title": "x", "project": "", "workflow": "lock-audit"}
     assert web.post("/api/tasks", json=data).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("line", "step"),
+    [
+        ("Verify (check: npm run e2e, tries: 5)", Step("Verify", check="npm run e2e", tries=5)),
+        ("Verify (check:make)", Step("Verify", check="make")),
+        (
+            'Build (builder, check: pytest -k "a, b" (x), tries: 2)',
+            Step("Build", "builder", check='pytest -k "a, b" (x)', tries=2),
+        ),
+        ("A (ask, check: sh -c 'a, b')", Step("A", ask=True, check="sh -c 'a, b'")),
+        ("A (builder, parts, check: x)", Step("A", "builder", parts=True, check="x")),
+        ("A (check: x, tries: 2, y)", Step("A", check="x, tries: 2, y")),
+        ("A", Step("A")),
+    ],
+)
+def test_a_step_can_name_a_command(line, step):
+    assert workflows.step_of(line) == step
+
+
+def test_a_check_before_the_step_that_proves_is_fine(ops):
+    put(ops.cfg.home, "workflows/mine.md", steps("A (check: x)", "T (verifier)"))
+    assert Catalog(ops.cfg.home).workflow("mine").steps[0].check == "x"
+
+
+@pytest.mark.parametrize("more", ["", "skills: false\n"])
+def test_the_first_message_explains_the_checks(ops, task, more):
+    put(ops.cfg.home, "workflows/ship.md", steps("Verify (check: npm run e2e)", more=more))
+    ops.store.set("task", task, workflow="ship")
+    ops.start(task)
+    told = ops.runner.started[0][1]
+    assert "## Checks" in told and "- Verify: `npm run e2e`, 3 tries\n" in told
+    assert f"run `cabana check T{task} Verify`. It can" in told
+    other = ops.store.new_task("Other", "app", workflow="simple")
+    ops.start(other)
+    assert "## Checks" not in ops.runner.started[1][1]
+
+
+def test_several_checks_are_all_named(ops, task):
+    lines = ("Unit tests (check: a `b`, tries: 1)", "E2E (check: c)")
+    put(ops.cfg.home, "workflows/ship.md", steps(*lines))
+    ops.start(task)
+    told = ops.choose_workflow(task, "ship")
+    assert "- Unit tests: `` a `b` ``, 1 try\n- E2E: `c`, 3 tries" in told
+    assert f"`cabana check T{task} 'Unit tests'` with that step's name." in told

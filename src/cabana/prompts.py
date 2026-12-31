@@ -5,7 +5,7 @@ import re
 import shlex
 from pathlib import Path
 
-from cabana import local
+from cabana import gate, local
 from cabana.config import CabanaError, Project
 from cabana.store import NAME_LIMIT, Store
 from cabana.workflows import Catalog, Role, Workflow
@@ -151,9 +151,31 @@ def checklist(store: Store, task_id: int, file: Path, failed: list[dict]) -> str
     )
 
 
+CHECKS = """\
+## Checks
+
+cabana runs a command for these steps, and you cannot go past one until it passes:
+
+{lines}
+
+When the step is done, also by a sub-agent, commit and run {command}{which}. It can take minutes, so wait for it. If it
+fails, fix the cause, commit and run it again. Never weaken, skip or delete a test, and never change the command or what it calls, to
+make it pass. After the last try cabana asks the user: end your turn."""
+
+
 def instructions(flow: Workflow, task_id: int) -> str:
-    """What the workflow's file says. TASK stands for the task in its commands."""
-    return re.sub(r"\bTASK\b", f"T{task_id}", flow.text)
+    """What the workflow's file says, and its checks. TASK stands for the task in its commands."""
+    text = re.sub(r"\bTASK\b", f"T{task_id}", flow.text)
+    if not (steps := gate.checked(flow)):
+        return text
+    lines = [
+        f"- {s.name}: {_code(s.check)}, {s.tries} {'try' if s.tries == 1 else 'tries'}"
+        for s in steps
+    ]
+    which = " with that step's name" if len(steps) > 1 else ""
+    return f"{text}\n\n" + CHECKS.format(
+        lines="\n".join(lines), command=_code(gate.command(task_id, steps[0])), which=which
+    )
 
 
 def start(store: Store, task_id: int, files: Catalog, project: Project) -> str:
@@ -467,7 +489,7 @@ def option_text(item, choice: str) -> str:
     """Expand an option key to its full text. Anything else is the user's own answer."""
     for o in json.loads(item["options"]):
         if o["key"].lower() == choice.strip().lower():
-            return f"{o['key']}. {o['label']}: {o['detail']}"
+            return gate.option_text(o)
     return choice
 
 
