@@ -80,7 +80,7 @@ function PickRepository({ path, onPick }: { path: string; onPick: (choice: Choic
       filter={matches}
       autoHighlight
     >
-      <ComboboxTrigger aria-label="Repository" title={path || undefined}>
+      <ComboboxTrigger autoFocus aria-label="Repository" title={path || undefined}>
         <span className="flex items-center gap-2.5">
           <Icon name="folder" tone="mute" />
           {path ? (
