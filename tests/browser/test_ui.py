@@ -1289,6 +1289,15 @@ def test_a_split_build_shows_its_rounds_and_time_on_the_clock(w, ui):
     expect(build).to_contain_text("20m")
 
 
+def test_a_finished_subagent_of_a_closed_chat_is_just_done(w, ui):
+    t = w.task(workflow="complex")
+    w.helper(t, "Planner: the plan", "m")
+    w.runner.helpers.clear()
+    w.helper(t, "Planner: the plan", "m", "ended")
+    row = ui(f"#task/{t}").get_by_role("main").get_by_role("listitem").filter(has_text="the plan")
+    expect(row).to_have_text(re.compile(r"the planm<1m$"))
+
+
 def test_cost_by_subagent(w, ui):
     t = w.task()
     w.helper(t, "Planner: the plan", "claude-opus-5-6@medium")

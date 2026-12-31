@@ -111,7 +111,8 @@ const AGENT = new Map<string, Tone>([
 ]);
 
 function agentLine(a: Subagent): { tone: Tone; text: string } {
-  const known = AGENT.has(a.state) && a.state !== 'needs_input';
+  // One that finished reads as ended once its chat is closed, which says nothing new.
+  const known = (AGENT.has(a.state) && a.state !== 'needs_input') || (a.state === 'ended' && a.done_at !== null);
   const state = known ? '' : a.state.replaceAll('_', ' ');
   return { tone: AGENT.get(a.state) ?? 'mute', text: [a.doing, state].filter(Boolean).join(', ') };
 }
