@@ -21,7 +21,10 @@ export interface Option {
 }
 
 export interface Push {
-  checks: string[];
+  checks: string[]; // what has passed
+  testing: 'waiting' | 'running' | null; // the tests, which run while you look. null: they have ended, or there are none
+  flaky: string[]; // tests that passed only on a second try
+  failed_before: string[]; // tests that also fail without the change
   files: number;
   added: number;
   removed: number;
@@ -49,6 +52,7 @@ export interface Push {
 export interface Proof {
   problem: string | null; // nothing was checked
   items: ProofItem[]; // what needs you comes first
+  checked?: string | null; // the older commit that was tested, if the work changed after that
 }
 export interface ProofItem {
   n: number;

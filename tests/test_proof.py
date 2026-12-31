@@ -50,13 +50,53 @@ def results(ops, task):
 
 
 def test_a_push_needs_a_result_for_its_commit(ops, task, tree, work):
-    with pytest.raises(CabanaError, match=f"has not checked.*cabana subagent T{task} verifier"):
+    with pytest.raises(
+        CabanaError, match=f"has not checked this work.*cabana subagent T{task} verifier"
+    ):
         ops.request_push(task, request())
     verify(ops, task, item())
     assert results(ops, task) == {1: "pass"}
+
+
+def test_one_check_is_enough_for_a_task(ops, sup, task, tree, work):
+    verify(ops, task, item())
+    first = out("git", "rev-parse", "HEAD", cwd=tree)
     commit(tree, "more")
-    with pytest.raises(CabanaError, match="has not checked this commit"):
+    found = shown(ops, task)
+    assert found["checked"] == first and [i["result"] for i in found["items"]] == ["pass"]
+    assert view(ops, sup, task)["items"][0]["push"]["proof"]["checked"] == first[:7]
+    assert "changed after it was checked" in proof.unconfirmed(found)  # so it does not automerge
+    ops.runner.helpers = [helper("v1", "Verifier: x")]
+    commit(tree, "again")
+    with pytest.raises(CabanaError, match="still running"):
         ops.request_push(task, request())
+
+
+def test_a_fix_is_checked_once_more(ops, task, tree, work):
+    verify(ops, task, item(1), item(2, "fail"))
+    commit(tree, "fixed")
+    with pytest.raises(CabanaError, match="has not checked your fix"):
+        ops.request_push(task, request())
+    verify(ops, task, item(2, "fail"))
+    commit(tree, "fixed again")
+    found = shown(ops, task)
+    assert found["checked"] and [i["result"] for i in found["items"]] == ["fail", "pass"]
+
+
+def test_a_repository_opened_after_the_check_needs_its_own(ops, task, work, other, tmp_path):
+    verify(ops, task, item())
+    folder = tmp_path / "api-tree"
+    sh("git", "worktree", "add", "-b", "api-branch", str(folder), cwd=other)
+    ops.store.add_repo(task, "api", "api-branch", folder)
+    commit_new(folder)
+    with pytest.raises(CabanaError, match="has not checked this work"):
+        ops.request_push(task, request(repo="api", last=False))
+
+
+def commit_new(folder):
+    (folder / "new.txt").write_text("x")
+    sh("git", "add", ".", cwd=folder)
+    sh("git", "commit", "-m", "new", cwd=folder)
 
 
 def test_other_workflows_need_none(ops, task, tree):

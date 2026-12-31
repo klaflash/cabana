@@ -29,7 +29,7 @@ Type `/cloud` on a new task to run it on Cursor's servers. It keeps working whil
 
 - Add a Cursor API key once, under Settings > Models > Cloud or `/setup`. [Create it](https://grok.com/dashboard/api-keys) in Cursor's dashboard and set a spend limit there. `cabana` keeps it in the macOS Keychain and never shows it again.
 - Link your Git service to Cursor, or its agents cannot reach your code: in Cursor's dashboard, open [Integrations](https://grok.com/dashboard/integrations), log in to GitHub or GitLab and allow your repositories. Your `gh` or `glab` login on this computer does not count for this. After you create a repository on GitLab, choose Manage > Sync Repos there. Cursor asks for a paid GitLab plan, though a repository in a free account with a trial worked.
-- Questions and approvals work as usual. Before it asks you to approve a push, `cabana` runs the project's tests on this computer, so that card comes a few minutes after you reconnect.
+- Questions and approvals work as usual. `cabana` runs the project's lint and tests on this computer, so a push request appears only after you reconnect.
 - The branch is on GitHub or GitLab before you approve. Nothing is merged until you do, except with automerge.
 - Answer in `cabana`. What you type on Cursor's page never reaches it.
 - Pick its models in the same place. Unpushed commits on your base branch are not included.
@@ -40,6 +40,7 @@ By default, nothing is pushed until you approve. Under Settings > Pushes you can
 
 You are still asked if:
 
+- a test fails, also without the change,
 - something you asked for failed its test, could not be tested or needs your eye (only in workflows that test it, like `verified`),
 - you skipped a failed check,
 - the agent names a major risk, shows a picture or mockup, or lists steps to do before merging,
@@ -47,7 +48,7 @@ You are still asked if:
 - the project is not on GitHub or GitLab,
 - you wrote to the agent and it has not read that yet, or the push fails.
 
-You can change all but the first two and the last in `~/.cabana/automerge.md`: set a line in its header to `merge` instead of `ask`. It counts from the next push request. With `before_merge: merge`, work merges before you have done its steps. If the file has a mistake, everything in it asks, and Settings > Pushes says what is wrong.
+You can change all but the first three and the last in `~/.cabana/automerge.md`: set a line in its header to `merge` instead of `ask`. It counts from the next push request. With `before_merge: merge`, work merges before you have done its steps. If the file has a mistake, everything in it asks, and Settings > Pushes says what is wrong.
 
 Under the header you can add rules in your own words:
 
@@ -101,9 +102,29 @@ Start an auditor, then ask the user which findings to fix. Report with `cabana d
 
 Sub-agent roles are files in `~/.cabana/agents/`, with the keys `description`, `model`, `step` (what its work is called), `edits: true` if it changes the repository, and `proves: true` if it tests the result, like `verifier.md`. Only one that edits runs at a time in the task's folder. More can run beside it with `cabana subagent --worktree`, each in its own copy of the repository.
 
-`/verified` is for a change with several requirements, or one where you would not notice a mistake. A second, cheap agent turns your task, answers and messages into a checklist and tests each item. The lead fixes what failed, that is checked once more, and the push card shows every item with its evidence. It adds screenshots only if the project's README, `CLAUDE.md` or `AGENTS.md` says how to start its app. Your own workflow does the same if it has a step for a role with `proves: true`: `cabana` then refuses a push request until that role has tested its commit. Not in the cloud yet.
+`/verified` is for a change with several requirements, or one where you would not notice a mistake. A second, cheap agent turns your task, answers and messages into a checklist and tests each item. The lead fixes what failed, that is checked once more, and the push card shows every item with its evidence. It adds screenshots only if the project's README, `CLAUDE.md` or `AGENTS.md` says how to start its app. Your own workflow does the same if it has a step for a role with `proves: true`: `cabana` then refuses a push request until that role has tested the work, and what it found wrong once more. Later changes, such as ones you ask for on the card, are not tested again: the card then says that the work changed since, and it never automerges. Not in the cloud yet.
 
 `cabana workflows` lists them and says what is wrong with a file. An update never replaces a file you changed: it tells you there is a newer version. Delete your copy and run `cabana sync` to get the original back.
+
+## Tests before a push
+
+A push request shows up as soon as the lint passes, and `cabana` runs the project's `test` commands while you look at it. You can approve before they end: it is pushed or merged only once they pass. If they fail, the card goes away and the agent fixes it. To take an early approval back, write to the agent on the task's page.
+
+Only one push request is tested at a time on this computer, because two test runs slow each other down. Run your own big test runs in the same queue with `cabana alone`, like `cabana alone npm test`.
+
+By default one failed test fails the whole run. With these two settings, `cabana` first runs only the failed tests again:
+
+```toml
+[projects.web]
+test = ["uv run pytest"]
+retest = "uv run pytest {failed}"
+failed = '^(?:FAILED|ERROR) (.+?)(?: - .*)?$'
+```
+
+- `retest`: how to run only some tests. `{failed}` becomes their names.
+- `failed`: a regular expression that finds the names in the output, one per line, in its first group. It must match everything that can fail, or a failure it misses goes unnoticed when the others pass.
+
+If they pass the second time, the run counts as passed and the card names them. If they fail again, `cabana` tries them on the code from before the change. If they fail there too, the card says so and the push can go on. Anything else goes back to the agent, also if more than 10 tests failed.
 
 ## Changes across several repositories
 

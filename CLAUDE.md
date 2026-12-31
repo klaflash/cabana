@@ -12,6 +12,8 @@
 ## Tests
 
 - Run them with `uv run python -m pytest`, never `uv run pytest`: in a worktree with a copied `.venv`, that one tests the code of another folder.
+- Run the whole suite as `cabana alone uv run python -m pytest`. It waits until no other tests run on this computer, because
+  two at once make browser tests time out.
 
 ## UI
 

@@ -163,7 +163,7 @@ def _undo_push(ops: "Ops", item_id: int) -> None:
             # The check took a while, and you can merge on the website meanwhile.
             payload = _payload(_approval_to_undo(store, item_id))
             # Without `pushed`, the next approval pushes again. `was` is from before this approval.
-            for key in ("automatic", "auto", "pushed", "error", "was"):
+            for key in ("automatic", "approved", "auto", "pushed", "error", "was"):
                 payload.pop(key, None)
             _open_again(store, item_id, payload | {"undone": True})
             store.withdraw_ready(task_id)

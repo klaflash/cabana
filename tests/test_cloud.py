@@ -9,7 +9,7 @@ import pytest
 from conftest import sh
 from fastapi.testclient import TestClient
 
-from cabana import cloud, forge, prompts, undo
+from cabana import cloud, forge, prompts, suite, undo
 from cabana.config import CabanaError
 from cabana.ops import Ops
 from cabana.runner.base import RunnerError, SessionLost, SessionStatus
@@ -405,10 +405,11 @@ def test_a_push_is_tested_here_and_approved_as_usual(world, repo, monkeypatch):
     world.start()
     commit = world.commit()
     world.end(world.push(commit))
+    assert suite.test_next(world.ops)
     [item] = world.store.open_items(world.task)
     p = json.loads(item["payload"])
     assert p["commit"] == commit and p["checks"] == ["Tests"] and p["added"] == 1
-    assert not (world.ops.cfg.home / "files" / "T1" / "checks").exists()
+    assert not (world.ops.cfg.home / "files" / "T1" / "tests").exists()
     assert len(git(repo, "worktree", "list").splitlines()) == 1
     host = SimpleNamespace(
         find_pr=lambda b: None, create_pr=lambda *a: "https://github.com/me/app/pull/1"
@@ -422,8 +423,26 @@ def test_a_failed_test_goes_back_to_the_agent(world):
     project(world, test=["echo broken; false"])
     world.start()
     world.end(world.push())
+    assert world.cards() and suite.test_next(world.ops) and not world.cards()
     world.watch.round()
-    assert not world.cards() and "broken" in world.agent.runs[-1]["text"]
+    assert "broken" in world.agent.runs[-1]["text"]
+
+
+def test_the_tests_wait_while_github_is_away(world, monkeypatch):
+    project(world, test=["true"])
+    world.start()
+    world.end(world.push())
+    real = forge.run
+
+    def offline(*args, **kw):
+        raise CabanaError("git fetch: Could not resolve host")
+
+    monkeypatch.setattr(forge, "run", offline)
+    with pytest.raises(RunnerError):
+        suite.test_next(world.ops)
+    assert world.cards()
+    monkeypatch.setattr(forge, "run", real)
+    assert suite.test_next(world.ops) and world.cards()
 
 
 def test_a_report_about_another_commit_is_refused(world):

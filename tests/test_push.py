@@ -47,7 +47,7 @@ def remote(repo, tmp_path):
 @pytest.fixture
 def tree(ops, task, repo, remote, tmp_path):
     """The started task's worktree, with one commit."""
-    configure(ops, test=["true"], lint=["true"])
+    configure(ops, lint=["true"])
     ops.start(task)
     path = tmp_path / "tree"
     sh("git", "worktree", "add", "-b", ops.store.task(task)["branch"], str(path), cwd=repo)
@@ -116,7 +116,7 @@ def test_approval_pushes_that_commit_and_opens_a_pr(ops, task, tree, remote, hos
 
 def test_a_quick_test_run_still_counts_as_a_step(ops, task, tree):
     ops.request_push(task, request())  # over before `cabana serve` looks
-    assert [e["body"] for e in ops.store.events(task, "stage")] == ["Run tests"]
+    assert [e["body"] for e in ops.store.events(task, "stage")] == ["Run lint"]
 
 
 def test_commit_after_the_request_voids_the_approval(ops, task, tree, remote, host, sup):
@@ -165,17 +165,17 @@ def test_request_needs_clean_passing_work(ops, task, tree):
     with pytest.raises(CabanaError, match=r"uncommitted(.|\n)*wip.txt"):
         ops.request_push(task, request())
     (tree / "wip.txt").unlink()
-    configure(ops, test=["echo 3 broken; exit 1"])
+    configure(ops, lint=["echo 3 broken; exit 1"])
     with pytest.raises(CabanaError, match="3 broken"):
         ops.request_push(task, request())
-    configure(ops, test=["touch report.txt"])
+    configure(ops, lint=["touch report.txt"])
     with pytest.raises(CabanaError, match="commands left it"):
         ops.request_push(task, request())
     (tree / "report.txt").unlink()
-    configure(ops, test=["git commit -q --allow-empty -m x"])
+    configure(ops, lint=["git commit -q --allow-empty -m x"])
     with pytest.raises(CabanaError, match="moved during"):
         ops.request_push(task, request())
-    configure(ops, test=[])
+    configure(ops, lint=[])
     sh("git", "reset", "--hard", "origin/main", cwd=tree)
     with pytest.raises(CabanaError, match="changes nothing"):
         ops.request_push(task, request())
@@ -305,7 +305,10 @@ def test_browser_shows_the_facts_and_approves(ops, task, tree, remote, host, sup
         "base": "main",
         "automerge": False,
         "review_reason": None,
-        "checks": ["Tests", "Lint"],
+        "checks": ["Lint"],
+        "testing": None,
+        "flaky": [],
+        "failed_before": [],
         "files": 1,
         "added": 2,
         "removed": 0,
@@ -699,8 +702,8 @@ def test_a_check_that_fails_there_is_a_try_too(ops, task, tree, gated):
     assert ran(ops, task) == [False, False]
 
 
-def test_the_projects_own_tests_come_first(ops, task, tree, gated):
-    configure(ops, test=["false"])
+def test_the_projects_own_lint_comes_first(ops, task, tree, gated):
+    configure(ops, lint=["false"])
     with pytest.raises(CabanaError, match="`false` failed"):
         ops.request_push(task, request())
     assert ran(ops, task) == []
@@ -735,7 +738,7 @@ def test_the_card_says_what_passed_and_what_you_skipped(ops, task, tree, gated, 
     assert (card["push"]["steps_checked"], card["push"]["skipped"]) == (["Smoke"], ["Verify"])
     cli.show_item(ops.store, ops.store.item(q))
     said = capsys.readouterr().out
-    assert "  Tests passed, Lint passed, Smoke passed. 1 files" in said
+    assert "  Lint passed, Smoke passed. 1 files" in said
     assert "\n  Skipped: Verify\n" in said and "Tests changed" not in said
 
 

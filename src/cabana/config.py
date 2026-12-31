@@ -94,6 +94,10 @@ class Project:
     test: list[str] = field(default_factory=list)
     lint: list[str] = field(default_factory=list)
     setup: list[str] = field(default_factory=list)
+    # How to run only some tests again, with {failed} for their names, and a pattern whose first
+    # group finds those names in the output. Without both, one failed test fails the whole run.
+    retest: str = ""
+    failed: str = ""
     harness: str = ""  # empty uses the one in [runner]
     models: dict[str, str] = field(default_factory=dict)  # replaces [models], role by role
     # How it finds other projects on this computer: by project, an environment variable or a hint.
@@ -223,6 +227,21 @@ def read(home: Path) -> str:
         raise CabanaError(f"{home / 'config.toml'}: {e}") from e
 
 
+def _check_retest(p: Project) -> None:
+    if not (isinstance(p.retest, str) and isinstance(p.failed, str)):
+        raise TypeError(f"{p.name}.retest and {p.name}.failed must be text")
+    if bool(p.retest) != bool(p.failed):
+        raise TypeError(f"{p.name} needs both retest and failed")
+    if p.retest and "{failed}" not in p.retest:
+        raise TypeError(f"{p.name}.retest has no {{failed}} for the names of the tests")
+    try:
+        groups = re.compile(p.failed).groups
+    except re.error as e:
+        raise TypeError(f"{p.name}.failed is not a pattern: {e}") from e
+    if p.failed and groups != 1:
+        raise TypeError(f"{p.name}.failed needs one group, around the name of the test")
+
+
 def parse(home: Path, text: str) -> Config:
     path = home / "config.toml"
     try:
@@ -246,6 +265,7 @@ def parse(home: Path, text: str) -> Config:
             if not isinstance(x, str):
                 raise TypeError(f"agents and models must be text, not {x!r}")
         for p in projects.values():
+            _check_retest(p)
             if not all(isinstance(m, str) for m in p.models.values()):
                 raise TypeError(f"{p.name}.models must be text")
             if not all(isinstance(how, str) and how.strip() for how in p.finds.values()):

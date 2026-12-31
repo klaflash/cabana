@@ -212,8 +212,9 @@ If they ask to see it, make one picture and add `--visual /absolute/path.png` (o
 
 ## Request a push
 
-When committed work is ready to ship, ask for it. `cabana` runs the project's tests and lint first,
-which can take minutes, and rejects the request if they fail or work is uncommitted.
+When committed work is ready to ship, ask for it. `cabana` runs the lint first, and rejects the request if it fails or
+work is uncommitted. Then the user sees the card while `cabana` runs the project's tests. End your turn and do not wait
+for them: if they fail, the card goes away and you are woken with the output.
 
 ```sh
 cabana request-push T12 <<'EOF'

@@ -1,5 +1,6 @@
 """One task that changes two repositories, with real repositories and remotes and a fake server."""
 
+import json
 import subprocess
 import tomllib
 from dataclasses import replace
@@ -10,7 +11,7 @@ import pytest
 from conftest import sh
 from test_push import out, request
 
-from cabana import cli, config, forge, local
+from cabana import cli, config, forge, local, suite
 from cabana.config import CabanaError, Project
 from cabana.forge import JobLog, PrStatus
 from cabana.supervisor import watch_prs
@@ -300,7 +301,8 @@ def test_checks_find_the_other_repository(ops, task, tree, server):
     app = replace(ops.cfg.projects["app"], test=['test -f "$API_DIR/field"'], finds=finds)
     ops.cfg.projects["app"] = app
     assert f"`API_DIR={path}`" in ops.open_repo(task, "api")
-    ops.request_push(task, request(repo="app", last=False))
+    q = ops.request_push(task, request(repo="app", last=False))
+    assert suite.test_next(ops) and "Tests" in json.loads(ops.store.item(q)["payload"])["checks"]
     ops.cfg.projects["app"] = replace(app, finds={"api": "the path in x.json"})
     assert "How app finds api: the path in x.json" in ops.open_repo(task, "api")
 

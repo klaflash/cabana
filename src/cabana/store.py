@@ -256,8 +256,16 @@ SHIPPED = (
 
 
 def automatic(item) -> bool:
-    """A push request that cabana approves by itself, so it never waits for you."""
-    return item["kind"] == "push" and bool(json.loads(item["payload"] or "{}").get("automatic"))
+    """A push request that no longer waits for you: a routine one, or one that you approved while
+    its tests still ran."""
+    p = json.loads(item["payload"] or "{}")
+    return item["kind"] == "push" and bool(p.get("automatic") or p.get("approved"))
+
+
+def testing(item) -> bool:
+    """A push request whose tests have not ended. It cannot be pushed or merged yet."""
+    tests = json.loads(item["payload"] or "{}").get("tests") or {}
+    return item["kind"] == "push" and tests.get("state") in ("waiting", "running")
 
 
 def check_merged(path: Path) -> None:

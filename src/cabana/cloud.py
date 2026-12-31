@@ -506,7 +506,7 @@ def subagents(store, task_id: int) -> list[dict]:
 
 
 @contextmanager
-def tree(ops: "Ops", t, commit: str) -> Iterator[Path]:
+def tree(ops: "Ops", t, commit: str, name: str = "checks") -> Iterator[Path]:
     """A fresh folder with the commit the agent wants to push, for the project's tests."""
     project = ops.cfg.project(t["project"])
     repo, branch, site = project.path, t["branch"], _site(project)
@@ -519,7 +519,7 @@ def tree(ops: "Ops", t, commit: str) -> Iterator[Path]:
             f"{tip}. Push your work and name that branch's last commit."
         )
     bring(repo, project.base, branch)
-    path = ops.cfg.home / "files" / f"T{t['id']}" / "checks"
+    path = ops.cfg.home / "files" / f"T{t['id']}" / name
     _drop(repo, path)  # left behind if cabana was stopped during the tests
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
