@@ -137,8 +137,7 @@ class Supervisor:
                 return
             if polls < OFFLINE_POLLS and not self.runner.online(s["runner_id"]):
                 return  # keep the one retry until it can work
-            # Only Cursor's message is known so far. A retry would end the same way.
-            if s["agent"] == "cursor" and (tail := self._tail(s)).limit:
+            if (tail := self._tail(s)).limit:  # a retry would end the same way
                 self._gave_up(s, tail)
                 return
             with self.store.tx():
@@ -159,7 +158,7 @@ class Supervisor:
     def _gave_up(self, s, tail: Tail) -> None:
         agent = AGENTS.get(s["agent"], "The agent")
         title = NO_USAGE.format(agent) if tail.limit else "Stopped early twice"
-        self._stopped(s, title, tail.said, tail.error, tail.limit and s["agent"] == "cursor")
+        self._stopped(s, title, tail.said, tail.error, tail.limit)
 
     def _stopped(self, s, title: str, brief: str, problem: str = "", limit: bool = False) -> None:
         with self.store.tx():

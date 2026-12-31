@@ -57,11 +57,53 @@ def test_a_limit_after_the_retry_also_counts(ops, task, sup):
     assert limits(ops) == [("cursor", "m-lead")]
 
 
-def test_only_cursor_for_now(ops, task, sup):
+def test_it_works_for_every_agent(ops, task, sup):
     ops.start(task)
     ops.store.set("session", ops.store.session(task)["id"], agent="codex")
     ends(ops, sup)
-    assert len(ops.runner.sent) == 1 and limits(ops) == []
+    [item] = ops.store.open_items(task)
+    assert item["title"] == "Codex's plan has no usage left"
+    assert ops.runner.sent == [] and limits(ops) == [("codex", "m-lead")]
+
+
+# As `ao` 0.16.2 returned it for a real limit.
+CODEX = (
+    "You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit "
+    "https://chatgpt.com/settings/usage to purchase more credits or try again at 12:13 AM."
+)
+RESETS = {"usageLimit": {"autoResume": False, "resetsAt": "2026-12-28T05:13:50Z"}}
+
+
+@pytest.mark.parametrize(
+    ("error", "mark", "limit"),
+    [
+        (CODEX, RESETS, True),
+        (CODEX, {}, True),  # without a time when it resets
+        ("Some other wording", RESETS, True),
+        ("The model is not supported", {}, False),
+    ],
+)
+def test_ao_tells_a_limit_from_another_error(monkeypatch, error, mark, limit):
+    entries = [
+        {"kind": "message", "role": "user", "text": "Go"},
+        {"kind": "message", "role": "assistant", "text": "Round 1 is running."},
+        {"kind": "activity", "activityKind": "error", "status": "failed", "summary": error},
+        {"kind": "activity", "activityKind": "ao_action", "summary": "Terminated an agent"},
+    ]
+    turns = [{"state": "failed", "errorMessage": error, **mark}]
+    ao = AoRunner.__new__(AoRunner)
+    monkeypatch.setattr(ao, "_ao", lambda *a: {"transcript": {"entries": entries, "turns": turns}})
+    assert ao.tail("x") == Tail("Round 1 is running.", error, limit)
+    entries.append({"kind": "message", "role": "user", "text": "Go on"})
+    turns.append({"state": "running"})
+    assert ao.tail("x") == Tail("Round 1 is running.")
+
+
+def test_an_agent_that_quotes_the_message_has_no_limit(monkeypatch):
+    entries = [{"kind": "message", "role": "assistant", "text": CODEX}]
+    ao = AoRunner.__new__(AoRunner)
+    monkeypatch.setattr(ao, "_ao", lambda *a: {"transcript": {"entries": entries}})
+    assert ao.tail("x") == Tail(CODEX)
 
 
 def test_the_warning_ends_with_the_next_turn_that_works(ops, task, sup):

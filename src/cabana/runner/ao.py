@@ -236,14 +236,17 @@ class AoRunner:
 
     def tail(self, runner_id: str) -> Tail:
         out = self._ao("session", "get", runner_id, "--transcript=8", "--cap=400")
+        turns = out["transcript"].get("turns") or [{}]
         return tail_of(
             [
                 (
                     None if e.get("role") == "user" else e.get("text") or e.get("summary") or "",
-                    False,
+                    e.get("activityKind") == "error",
                 )
                 for e in out["transcript"]["entries"]
-            ]
+                if e.get("activityKind") != "ao_action"  # a note by `ao`, such as that it ended
+            ],
+            limited=turns[-1].get("state") == "failed" and bool(turns[-1].get("usageLimit")),
         )
 
     def online(self, runner_id: str) -> bool:

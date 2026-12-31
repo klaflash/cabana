@@ -53,6 +53,8 @@ class Tail:
 NO_USAGE = "{}'s plan has no usage left"  # the title of its card
 # Cursor sends this as if the agent had said it, and the turn ends without an error.
 LIMIT = re.compile(r"upgrade your plan to continue\.?", re.IGNORECASE)
+# Codex ends the turn with this error. What follows depends on the plan and the time.
+CODEX_LIMIT = "You’ve hit your usage limit"
 
 
 def is_limit(text: str) -> bool:
@@ -71,14 +73,15 @@ def plan_model(model: str) -> str:
     return VARIANT.sub("", re.sub(r"-thinking(?=-|$)", "", name))
 
 
-def tail_of(entries: list[tuple[str | None, bool]]) -> Tail:
+def tail_of(entries: list[tuple[str | None, bool]], limited: bool = False) -> Tail:
     """From the last texts of a chat, and whether each is an error. None is a message to the agent:
-    without an answer to the last one, an older error says nothing about this turn."""
+    without an answer to the last one, an older error says nothing about this turn.
+    `limited`: the runner says that the last turn failed on a usage limit."""
     unanswered = bool(entries) and entries[-1][0] is None
     entries = [(text.strip(), failed) for text, failed in entries if text and text.strip()]
     said = [text for text, failed in entries if not failed and not is_limit(text)]
     last, failed = entries[-1] if entries and not unanswered else ("", False)
-    limit = is_limit(last)
+    limit = is_limit(last) or failed and (limited or last.startswith(CODEX_LIMIT))
     return Tail("\n\n".join(said[-3:]), last if failed or limit else "", limit)
 
 
