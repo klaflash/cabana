@@ -4,7 +4,7 @@ import { SplitButton } from '@/components/split-button';
 import { Button } from '@/components/ui/button';
 import { isOver } from '@/format';
 import { cn } from '@/lib/utils';
-import { byId, draftOf, sendNow, setDraft, task, unsend, useUi } from '@/state';
+import { byId, draftOf, keyOf, sendNow, setDraft, shownOf, task, unsend, useUi } from '@/state';
 
 /** A text box whose draft is kept. Enter sends, Shift+Enter starts a new line, Esc leaves the box. */
 export function DraftBox({
@@ -133,6 +133,11 @@ function Queue({ id, off }: { id: number; off: boolean }) {
 
 /** The card that waits for you and has its own box, which takes the place of the message box. */
 export const boxCard = (items: Item[]) => items.find((i) => ['decision', 'push', 'finished'].includes(i.kind) || i.reply);
+/** The key of that card's own box. */
+export const boxOf = (items: Item[]) => {
+  const card = boxCard(items);
+  return card && keyOf(shownOf(card));
+};
 
 /** Send the agent something new. Cards that wait for you have their own box, so then this hides. */
 export function MessageBox({ t, d, items }: { t: Task; d: Detail; items: Item[] }) {
@@ -145,7 +150,7 @@ export function MessageBox({ t, d, items }: { t: Task; d: Detail; items: Item[] 
       {d.unsent.length > 0 && (
         <div className="mb-3.5">
           {d.unsent.map((m) => (
-            <Queued key={m.id} m={m} task={t.id} box={card?.id ?? key} atOnce={!card} />
+            <Queued key={m.id} m={m} task={t.id} box={boxOf(items) ?? key} atOnce={!card} />
           ))}
         </div>
       )}

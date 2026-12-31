@@ -2,9 +2,10 @@ import { useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { Answered } from '@/api';
 import { Chevron } from '@/components/icons';
-import { boxCard, Queued, Yours } from '@/components/message-box';
+import { boxOf, Queued, Yours } from '@/components/message-box';
 import { ModelName } from '@/components/model-name';
 import { Options } from '@/components/options';
+import { Pager } from '@/components/pager';
 import { CardPoints } from '@/components/points';
 import { PushFacts } from '@/components/push-facts';
 import { External, Md, Sub, Tag } from '@/components/text';
@@ -12,49 +13,57 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Larger, Visual } from '@/components/visual';
 import { age } from '@/format';
-import { act, useUi } from '@/state';
+import { act, type Asked, partOf, useUi } from '@/state';
 
-const pickedOf = (i: Answered) => i.options.find((o) => o.key === i.picked);
+const pickedOf = (i: Asked<Answered>) => i.options.find((o) => o.key === i.picked);
 const prOf = (i: Answered) => i.push && /^Approved\. (https:\S+)$/.exec(i.answer)?.[1];
 const approvedOf = (i: Answered) => (i.push?.automatic ? 'Approved automatically' : 'Approved');
 /** What you typed: below the option you picked, or your whole answer. */
-const typedOf = (i: Answered) => (pickedOf(i) ? i.answer.split('\n\n').slice(1).join('\n\n') : i.answer);
+const typedOf = (i: Asked<Answered>) =>
+  i.n ? (i.typed ?? '') : (pickedOf(i) ? i.answer.split('\n\n').slice(1).join('\n\n') : i.answer);
 /** Your answer, in one line. */
-const saidOf = (i: Answered) =>
-  prOf(i) ? approvedOf(i) : [pickedOf(i)?.label, typedOf(i)].filter(Boolean).join(': ');
+const saidOf = (i: Asked<Answered>): string =>
+  i.questions.length ? i.questions.map((_, at) => saidOf(partOf(i, at))).join(' · ')
+  : prOf(i) ? approvedOf(i) : [pickedOf(i)?.label, typedOf(i)].filter(Boolean).join(': ');
 
-/** Changing the answer of a card: the options can be picked again, with keys as on an open card. */
-function useChange(i: Answered) {
-  const [key, setKey] = useState<string | null>();
+/** Changing the answer of a card: the options can be picked again, with keys as on an open card. `q` is
+    the question you see, and the card itself if it asks only one. */
+function useChange(i: Answered, q: Asked<Answered>) {
+  const asked = i.questions.length ? i.questions : [i];
+  const at = (q.n ?? 1) - 1;
+  const [keys, setKeys] = useState<(string | null)[]>();
+  const key = keys?.[at];
+  const setKey = (to: string) => setKeys(keys?.map((k, n) => (n === at ? to : k)));
   const body = useRef<HTMLDivElement>(null);
   const find = (selector: string) => body.current?.querySelector<HTMLElement>(selector);
-  const on = key !== undefined && i.can_change;
-  const to = i.options.find((o) => o.key === key);
-  const other = !!to && to.key !== i.picked;
+  const on = keys !== undefined && i.can_change;
+  const changed = asked.map((x, n) => (keys?.[n] && keys[n] !== x.picked ? keys[n] : null));
+  const other = changed.some(Boolean);
+  const label = q.n ? 'Change answers' : `Change to ${i.options.find((o) => o.key === key)?.label}`;
 
   async function confirm() {
-    if (other && (await act.change(i.id, to.key))) setKey(undefined);
+    if (other && (await act.change(i.id, q.n ? { options: changed } : { option: changed[0]! }))) setKeys(undefined);
   }
   return {
     body,
     on,
-    to,
+    label: keys?.some(Boolean) ? label : 'Change',
     other,
     confirm,
-    pick: on ? { key, on: setKey } : undefined,
+    pick: on ? { key: key ?? null, on: setKey } : undefined,
     start() {
-      flushSync(() => setKey(i.picked));
+      flushSync(() => setKeys(asked.map((x) => x.picked)));
       find('[role=radio][aria-checked=true], [role=radio]')?.focus();
     },
     keep() {
-      flushSync(() => setKey(undefined));
+      flushSync(() => setKeys(undefined));
       find('[data-change]')?.focus();
     },
     onKeyDown(e: React.KeyboardEvent) {
       const el = e.target as HTMLElement;
       if (!on || e.nativeEvent.isComposing || e.ctrlKey || e.altKey || el.tagName === 'TEXTAREA') return;
       const focused = el.dataset.option;
-      const letter = !e.metaKey && i.options.some((o) => o.key === e.key) ? e.key : e.key === ' ' ? focused : undefined;
+      const letter = !e.metaKey && q.options.some((o) => o.key === e.key) ? e.key : e.key === ' ' ? focused : undefined;
       if (letter) {
         setKey(letter);
         find(`[data-option="${letter}"]`)?.focus();
@@ -74,14 +83,17 @@ function useChange(i: Answered) {
 /** A card you answered. It opens to show the card as it was. You can still undo the answer, or change it. */
 export function PastCard({ card: i, open = false }: { card: Answered; open?: boolean }) {
   const ui = useUi();
-  const change = useChange(i);
+  const [at, setAt] = useState(0);
+  const count = i.questions.length;
+  const q = count ? partOf(i, at) : i;
+  const change = useChange(i, q);
   const busy = ui.busy.has(i.id);
-  const typed = typedOf(i);
+  const typed = typedOf(q);
   const pr = prOf(i);
   const approved = approvedOf(i);
   const merged = !!i.push?.local && /^Merged into \S+ as [0-9a-f]+\.$/.test(i.answer);
   // A card that waits for you takes the place of the message box, so an unsent question goes there.
-  const box = boxCard(ui.server?.items.filter((x) => x.task === i.task) ?? [])?.id ?? `T${i.task}`;
+  const box = boxOf(ui.server?.items.filter((x) => x.task === i.task) ?? []) ?? `T${i.task}`;
   return (
     <Collapsible defaultOpen={open} className="my-1.5 rounded-4xl border border-card-border bg-card">
       <CollapsibleTrigger className="group flex w-full items-start gap-2 rounded-4xl px-3 py-2.5 text-left hover:bg-accent">
@@ -96,23 +108,24 @@ export function PastCard({ card: i, open = false }: { card: Answered; open?: boo
         </span>
         <Sub className="tabular-nums">{age(i.answered_at)}</Sub>
       </CollapsibleTrigger>
-      <CollapsibleContent ref={change.body} onKeyDown={change.onKeyDown} className="px-6 pt-1.5 pb-6 max-md:px-4">
+      <CollapsibleContent data-past ref={change.body} onKeyDown={change.onKeyDown} className="px-6 pt-1.5 pb-6 max-md:px-4">
         {i.model && (
           <Sub className="mb-2 flex items-center gap-1.5">
             Q{i.id} <ModelName agent={i.agent} model={i.model} title="Model that wrote this" />
           </Sub>
         )}
-        <Md html={i.brief} />
+        {count > 0 && <h3 className="pb-1 font-semibold text-balance wrap-anywhere">{q.title}</h3>}
+        <Md html={q.brief} />
         {i.push && <PushFacts push={i.push} />}
-        <CardPoints item={i} />
-        {i.visual && (
+        <CardPoints item={q} />
+        {q.visual && (
           <div className="mt-8">
-            <Visual url={i.visual} title={i.title} />
-            <Larger url={i.visual} className="mt-1 inline-block" />
+            <Visual key={q.visual} url={q.visual} title={q.title} />
+            <Larger url={q.visual} className="mt-1 inline-block" />
           </div>
         )}
-        <Options item={i} chosen={i.picked} pick={change.pick} />
-        {i.thread.map((m, n) => {
+        <Options item={q} chosen={q.picked} pick={change.pick} />
+        {q.thread.map((m, n) => {
           if (m.by === 'agent') return <Md key={n} html={m.html} className="my-4" />;
           if (!m.state) return <Yours key={n}>{m.text}</Yours>;
           return <Queued key={n} m={{ id: m.id, text: m.text, state: m.state }} task={i.task} box={box} atOnce />;
@@ -134,6 +147,11 @@ export function PastCard({ card: i, open = false }: { card: Answered; open?: boo
         ) : (
           typed && <Yours>{typed}</Yours>
         )}
+        {count > 0 && (
+          <div className="mt-5">
+            <Pager at={at} count={count} onTurn={setAt} />
+          </div>
+        )}
         {(i.can_undo || i.can_change) && (
           <div data-row className="mt-5 flex flex-wrap items-center gap-x-3.5 gap-y-2">
             {i.can_undo && (
@@ -152,7 +170,7 @@ export function PastCard({ card: i, open = false }: { card: Answered; open?: boo
                   disabled={busy || !change.other}
                   onClick={change.confirm}
                 >
-                  {change.to ? `Change to ${change.to.label}` : 'Change'}
+                  {change.label}
                 </Button>
               </>
             ) : (

@@ -15,7 +15,7 @@ import { Toaster } from '@/components/ui/sonner';
 import { age, isOver } from '@/format';
 import { cn } from '@/lib/utils';
 import { waitingOn } from '@/sidebar';
-import { act, begin, byId, getUi, onCompleted, onLinks, onQueue, onSetup, set, showItem, taskId, useUi } from '@/state';
+import { act, begin, byId, getUi, keyOf, onCompleted, onLinks, onQueue, onSetup, set, showItem, shownOf, taskId, useUi } from '@/state';
 
 const Banner = ({ title, children }: { title: string; children: string }) => (
   <div role="alert" className="flex items-start gap-2.5 border-b bg-card px-6 py-2.5 wrap-anywhere">
@@ -91,8 +91,9 @@ function onKey(e: KeyboardEvent): void {
     showItem(id);
     return;
   }
-  const i = taskId() ? items.find((x) => x.task === taskId()) : items.find((x) => x.id === ui.open);
-  if (!i) return;
+  const card = taskId() ? items.find((x) => x.task === taskId()) : items.find((x) => x.id === ui.open);
+  if (!card) return;
+  const i = shownOf(card);
   const focused = el.dataset?.option;
   const key = i.options.some((o) => o.key === e.key) ? e.key : e.key === ' ' ? focused : undefined;
   if (key) {
@@ -103,7 +104,7 @@ function onKey(e: KeyboardEvent): void {
   } else if (e.key === '/' && (i.reply || ['decision', 'push', 'finished'].includes(i.kind))) {
     e.preventDefault();
     act.type(i);
-  } else if (e.key === 'Enter' && ui.picks[i.id] && (e.metaKey || el === document.body || focused)) {
+  } else if (e.key === 'Enter' && ui.picks[keyOf(i)] && (e.metaKey || el === document.body || focused)) {
     e.preventDefault();
     void act.answer(i); // Enter never sends an option you did not pick yourself
   }

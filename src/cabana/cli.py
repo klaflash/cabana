@@ -17,6 +17,7 @@ from cabana import (
     notify,
     projects,
     prompts,
+    questions,
     robot,
     service,
     update,
@@ -27,7 +28,7 @@ from cabana.ops import Ops
 from cabana.runner import chats
 from cabana.runner.base import Runner, runner_of
 from cabana.runner.both import BothRunners
-from cabana.store import Store, parse_id
+from cabana.store import Store, parse_id, parse_part
 from cabana.supervisor import serve
 from cabana.worktree import block_push
 
@@ -112,8 +113,9 @@ def parser() -> argparse.ArgumentParser:
     cmd("resume", "reopen the chat", "task")
     c = cmd("done", "finish the task", "task")
     c.add_argument("--force", action="store_true")
-    cmd("answer", "answer with an option key or your own text", "item", "text")
-    cmd("followup", "ask about an item without deciding", "item", "text")
+    c = cmd("answer", "answer with an option key or your own text", "item")
+    c.add_argument("text", nargs="+", help='for several questions, one each: 1a "2 your own words"')
+    cmd("followup", "ask about an item, or one question like Q12.2", "item", "text")
     cmd("message", "send the agent something new", "task", "text")
     cmd(
         "approve",
@@ -148,7 +150,10 @@ def parser() -> argparse.ArgumentParser:
     c = cmd("reply", "agent: answer a follow-up, text on stdin", "item")
     c.add_argument("--visual", help="a picture to show with it: .html, .png or .svg")
     cmd("tell", "agent: answer a message that needs no work, text on stdin", "task")
-    cmd("answered", "agent: record an answer the user gave in the chat", "item", "text")
+    c = cmd("answered", "agent: record an answer the user gave in the chat", "item")
+    c.add_argument(
+        "text", nargs="+", help='for several questions, one each: 1a "2 their own words"'
+    )
     c = cmd("workflows", "list the workflows, and new versions of files you changed")
     c.add_argument("--keep", metavar="FILE", help="stay with your version of a file")
     cmd("workflow", "agent: choose the task's workflow and print it", "task", "name")
@@ -202,15 +207,32 @@ def session_line(s) -> str:
 def point_lines(store: Store, i) -> str:
     """The card's risks and decisions, with the codes the user sees."""
     out = []
-    if undo := json.loads(i["payload"] or "{}").get("undo"):
-        out.append(f"  If wrong: {undo}")
-    for name, points in store.card_points(i).items():
+    for n, q in enumerate(questions.of(i), 1):
+        risks = {"risks": store.risks_in(i["task_id"], q)}
+        out += [f"  Question {n}: {q['title']}", *_lines(q["undo"], risks)]
+    undo = json.loads(i["payload"] or "{}").get("undo")
+    return "\n".join([*out, *_lines(undo, store.card_points(i))])
+
+
+def _lines(undo: str | None, lists: dict) -> list[str]:
+    out = [f"  If wrong: {undo}"] if undo else []
+    for name, points in lists.items():
         if points is not None:
             out.append(f"  {name.capitalize()}:{'' if points else ' none'}")
             out += [
                 f"    {p['code']} {'(major) ' if p.get('major') else ''}{p['text']}" for p in points
             ]
-    return "\n".join(out)
+    return out
+
+
+def option_lines(options: list[dict], folder: Path) -> list[str]:
+    out = []
+    for o in options:
+        mark = " (recommended)" if o["recommended"] else ""
+        out.append(f"  {o['key']}. {o['label']}{mark}: {o['detail']}")
+        if o.get("visual"):
+            out.append(f"     visual: {folder / o['visual']}")
+    return out
 
 
 def show_item(store: Store, i) -> None:
@@ -252,17 +274,21 @@ def show_item(store: Store, i) -> None:
             where = "commit message" if p.get("local") else "description"
             print(f"  Also in the {where}:\n{p['description_extra']}")
         print(f"  Approve with: cabana approve Q{i['id']}")
-    for o in json.loads(i["options"]):
-        mark = " (recommended)" if o["recommended"] else ""
-        print(f"  {o['key']}. {o['label']}{mark}: {o['detail']}")
-        if o.get("visual"):
-            print(f"     visual: {folder / o['visual']}")
+    for n, q in enumerate(questions.of(i), 1):
+        print(
+            "\n".join([f"\n {n}. {q['title']}\n{q['brief']}", *option_lines(q["options"], folder)])
+        )
+        if q["visual"]:
+            print(f"  visual: {folder / q['visual']}")
+    if lines := option_lines(json.loads(i["options"]), folder):
+        print("\n".join(lines))
     if i["visual"]:
         print(f"  visual: {folder / i['visual']}")
     if lines := point_lines(store, i):
         print(lines)
     for m in store.thread(i["id"]):
-        print(f"  {'agent' if m['kind'] == 'reply' else 'you'}: {m['body']}")
+        about = f" (question {m['question']})" if m["question"] else ""
+        print(f"  {'agent' if m['kind'] == 'reply' else 'you'}{about}: {m['body']}")
 
 
 def state_of(t) -> str:
@@ -276,8 +302,11 @@ def list_tasks(store: Store, include_done: bool) -> None:
         show_item(store, i)
     if items:
         print(
-            '\nAnswer in the chat, or run: cabana answer Q1 a   or   cabana answer Q1 "your own words"\n'
+            '\nAnswer in the chat, or run: cabana answer Q1 a   or   cabana answer Q1 "your own words"'
         )
+        if any(questions.of(i) for i in items):
+            print('For several questions, answer all: cabana answer Q1 1a 2b "3 your own words"')
+        print()
     for m in store.pending():
         if m["error"]:
             print(f"  T{m['task_id']}  not delivered: {m['error']}")
@@ -558,7 +587,11 @@ def run(a) -> None:
         case "done":
             ops.done(T(a.task), a.force)
         case "answer" | "followup":
-            (ops.answer if a.cmd == "answer" else ops.followup)(Q(a.item), a.text)
+            if a.cmd == "answer":
+                ops.answer(Q(a.item), answer_text(store, a))
+            else:
+                item_id, question = parse_part(a.item)
+                ops.followup(item_id, a.text, question)
             if not service.running(cfg.home):
                 print("Saved. It is sent when `cabana serve` runs.")
         case "message":
@@ -635,8 +668,16 @@ def run(a) -> None:
             agent(store, ops, a)
 
 
+def answer_text(store: Store, a) -> str:
+    """Only a card with several questions takes several answers."""
+    item_id = Q(a.item)
+    if len(a.text) > 1 and not questions.of(store.item(item_id)):
+        raise CabanaError(f"Q{item_id} takes one answer. Put your own words in quotes.")
+    return "\n".join(a.text)
+
+
 def agent(store: Store, ops: Ops, a) -> None:
-    task_id = store.item(Q(a.item))["task_id"] if "item" in a else T(a.task)
+    task_id = store.item(parse_part(a.item)[0])["task_id"] if "item" in a else T(a.task)
     if runner_id := config.own_chat():
         own = store.one("SELECT task_id FROM session WHERE runner_id = ?", runner_id)
         if own and own["task_id"] != task_id:
@@ -672,10 +713,11 @@ def agent(store: Store, ops: Ops, a) -> None:
     elif a.cmd == "tell":
         print(f"Sent as Q{ops.tell(task_id, sys.stdin.read())}. End your turn now.")
     elif a.cmd == "reply":
-        ops.reply(Q(a.item), sys.stdin.read(), a.visual)
+        item_id, question = parse_part(a.item)
+        ops.reply(item_id, sys.stdin.read(), a.visual, question)
         print("Sent. End your turn now.")
     elif a.cmd == "answered":
-        ops.answered(Q(a.item), a.text)
+        ops.answered(Q(a.item), answer_text(store, a))
         print("Recorded. Carry on with the task.")
     elif a.cmd in ("workflow", "level"):
         print(f"Recorded. Follow this now:\n\n{ops.choose_workflow(task_id, a.name)}")

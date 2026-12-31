@@ -333,6 +333,28 @@ def test_a_question_becomes_a_card_and_the_answer_goes_back(world):
     assert world.session["turn_open"] and world.session["run_id"] == "run-2"
 
 
+def test_several_questions_go_back_as_one_message(world):
+    world.start()
+    one = {k: ASK[k] for k in ("title", "brief", "options", "recommend", "undo", "risks")}
+    top = {k: v for k, v in ASK.items() if k not in one}
+    two = one | {"title": "How long?", "visual_html": "<p>wide</p>"}
+    world.end(top | {"title": "How do sessions work?", "questions": [one, two]})
+    [item] = world.store.open_items(world.task)
+    asked = json.loads(item["payload"])["questions"]
+    folder = world.ops.cfg.home / "files" / "T1"
+    assert (folder / asked[1]["visual"]).read_text() == "<p>wide</p>"
+    assert (folder / asked[0]["options"][0]["visual"]).read_text() == "<p>A</p>"
+    world.ops.followup(item["id"], "Why?", 2)
+    world.watch.round()
+    assert f"Q{item['id']}.2 (How long?)" in world.agent.runs[-1]["text"]
+    world.end({"kind": "reply", "item": f"Q{item['id']}.2", "text": "Because."})
+    assert [m["question"] for m in world.store.thread(item["id"])] == [2, 2]
+    world.ops.answer(item["id"], "1a 2b")
+    world.watch.round()
+    text = world.agent.runs[-1]["text"]
+    assert "1. Which store?\na. SQLite" in text and "2. How long?\nb. Postgres" in text
+
+
 def test_sub_agents_show_as_steps(world):
     world.start()
     world.end(ASK)

@@ -11,6 +11,7 @@ Every turn that works on the task ends with `cabana ask`, `cabana reply`, `caban
 `cabana request-push`, `cabana request-project` or `cabana done-step`. The one exception is a turn that ends to wait for a sub-agent.
 After it succeeds, do no more work. Close with a short message that repeats it: for a question,
 its number, the question, the lettered options and the numbered risks, so the user can answer in this chat.
+If it asks several questions, list all of them by number, each with its options.
 If a command is rejected, fix what it names and run it again.
 
 ## Write in Markdown
@@ -65,6 +66,8 @@ The user answers with these codes, and so can you:
 - `D1 no`: reverse that decision. `D1 no: <text>`: do this instead.
 - `R2 ?` or `D1 ?`: explain it.
 - `Q31 a`: option a of question 31.
+- `Q31 1a 2b`: options a and b of the first and second question on that card.
+- `Q31.2`: the second question on that card.
 
 `cabana context T12` lists every code with its text.
 
@@ -94,7 +97,9 @@ cabana decided T12 "Kept the existing date format, because the API depends on it
 If "Standing answers" in the project's `AGENTS.md` or `CLAUDE.md` settles it, follow that and record it with
 `cabana decided`. A standing answer that says to ask always wins.
 
-One open question per task. Put related choices in one question.
+One open card per task. If you have several questions, send them all at once on one card, as described below, in
+any workflow. Never ask them one after another, and never hold one back for later. Ask again only if the answers open new
+questions, and then send all of those at once too.
 
 ```sh
 cabana ask T12 <<'EOF'
@@ -131,6 +136,52 @@ If the options look different on screen or differ in structure, give every optio
 A `"visual"` next to `"brief"` instead shows one wide picture for the whole question.
 `cabana ask` shows the visuals in cabana and in this chat. Never render them yourself.
 Skip visuals when words are enough. Save the files outside the repository.
+
+### Several questions on one card
+
+The user moves through them one at a time and submits all answers together, so you get them in one message.
+
+```sh
+cabana ask T12 <<'EOF'
+{
+  "title": "How should sessions work?",
+  "questions": [
+    {
+      "title": "Which store should hold sessions?",
+      "brief": "Sessions are lost on every restart. They need a store.",
+      "options": [
+        {"key": "a", "label": "SQLite", "detail": "No new service."},
+        {"key": "b", "label": "Postgres", "detail": "Allows several servers. Needs hosting."}
+      ],
+      "recommend": "a",
+      "undo": "Easy at first. Costs a migration once there are users.",
+      "risks": ["SQLite allows one server only"]
+    },
+    {
+      "title": "When does a session end?",
+      "brief": "Longer sessions mean fewer logins, but a lost laptop stays signed in.",
+      "options": [
+        {"key": "a", "label": "After 30 days", "detail": "Like the login cookie."},
+        {"key": "b", "label": "After a day", "detail": "A login every morning."}
+      ],
+      "recommend": "a",
+      "undo": "Easy to undo",
+      "risks": []
+    }
+  ],
+  "decided": ["Sessions are stored encrypted"],
+  "summary": "Where the task stands."
+}
+EOF
+```
+
+- The title above names what they are all about, at most 60 characters. The user sees it in the notification.
+- Each question takes the same fields as a single one, with the same limits, also `major_risks` and `visual`. `decided`
+  and `summary` belong to the card.
+- One choice per question. Put two in one question only if neither can be answered without the other. Start with the one
+  that affects the others most.
+- Every question must make sense whatever the user answers to the others. If one depends on an answer, say in its brief
+  what you assume.
 
 ## When another repository must change too
 
@@ -190,6 +241,14 @@ Use the option key or their words. Never record an answer they did not give.
 cabana answered Q31 a
 ```
 
+For a card with several questions, give every answer by number, their own words in quotes:
+
+```sh
+cabana answered Q31 1a 2b "3 Only for admins"
+```
+
+It is refused until all are answered. If the user answered only some, ask here for the rest and leave the card open.
+
 If they only ask something about the question, answer here and leave it open.
 
 ## Find out what happened in a chat
@@ -206,6 +265,9 @@ cabana reply Q31 <<'EOF'
 The answer, in a few sentences.
 EOF
 ```
+
+On a card with several questions, the message names the one it is about, such as Q31.2. Use the same code:
+`cabana reply Q31.2`.
 
 If they ask to see it, make one picture and add `--visual /absolute/path.png` (or .html, .svg) to
 `cabana reply`. For work already built, take a screenshot of the real app. Otherwise draw a mockup.

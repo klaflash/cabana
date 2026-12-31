@@ -177,10 +177,10 @@ def test_old_database_is_upgraded(tmp_path):
             "  stops INTEGER NOT NULL DEFAULT 0\n",
             "  closed_at TEXT\n",
         )
-        .replace(",\n  unsent INTEGER NOT NULL DEFAULT 0", "")
+        .replace(",\n  unsent INTEGER NOT NULL DEFAULT 0,\n  question INTEGER", "")
         .replace(MIGRATIONS[15][0] + ";\n", "")
         .replace(MIGRATIONS[18][0] + ";\n", "")
-        .replace("user_version = 19", "user_version = 1")
+        .replace("user_version = 20", "user_version = 1")
     )
     db.execute(
         "INSERT INTO task (title, project, workflow, created_at, updated_at) "

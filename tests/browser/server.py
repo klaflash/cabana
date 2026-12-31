@@ -319,6 +319,16 @@ class World:
         }
         return self.ops.ask(task, json.dumps(q | changes))
 
+    def ask_several(self, task: int, *questions: dict, title="How should sessions work?") -> int:
+        """One card with several questions. Each has two options, and `a` is recommended."""
+        options = [
+            {"key": k, "label": x, "detail": f"About {k}"} for k, x in (("a", "Yes"), ("b", "No"))
+        ]
+        one = {"brief": "Pick **one**.", "options": options, "recommend": "a", "undo": "Easy."}
+        asked = [one | {"risks": []} | q for q in questions]
+        card = {"title": title, "questions": asked, "decided": [], "summary": "Half done."}
+        return self.ops.ask(task, json.dumps(card))
+
     def request_push(self, task: int, title="feat: add login", risks=(), **payload) -> int:
         """Like `cabana request-push`, without a worktree and its test run."""
         branch = self.store.task(task)["branch"]
@@ -490,6 +500,13 @@ def demo(w: World) -> None:
     w.store.add_link(streak, "https://example.com/design/streak", "Design notes")
     w.store.event(streak, "decided", "Weeks start on Monday, like the calendar")
     w.ask(w.task("Pick a database", "Database", "website"))
+    w.ask_several(
+        w.task("Share a habit with a friend", "Habit sharing"),
+        {"title": "Who can open a shared habit?", "risks": ["A link can be passed on"]},
+        {"title": "Can a friend tick it off?", "brief": "Ticks then show who made them."},
+        {"title": "Does a shared link expire?"},
+        title="How should sharing a habit work?",
+    )
     login = w.task()
     w.store.event(login, "decided", "Used the existing form component")
     w.request_push(

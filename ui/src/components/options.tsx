@@ -1,8 +1,7 @@
-import type { Item } from '@/api';
 import { Kbd } from '@/components/text';
 import { Larger, Visual } from '@/components/visual';
 import { cn } from '@/lib/utils';
-import { act, choice, useUi } from '@/state';
+import { act, type Asked, choice, useUi } from '@/state';
 
 /** Picking on an answered card, to change its answer. */
 export interface Pick {
@@ -13,7 +12,7 @@ export interface Pick {
 /** The answers to pick from. Not shadcn's radio group, because picking one again goes back to the
     recommended one and the arrow keys only move (arrows.ts). With `chosen` the card is answered, so
     nothing can be picked, unless `pick` changes that answer. */
-export function Options({ item, chosen, pick }: { item: Item; chosen?: string | null; pick?: Pick }) {
+export function Options({ item, chosen, pick }: { item: Asked; chosen?: string | null; pick?: Pick }) {
   useUi();
   const past = !pick && chosen !== undefined;
   const picked = pick ? pick.key : past ? chosen : choice(item);

@@ -27,6 +27,7 @@ from cabana import (
     onboard,
     projects,
     prompts,
+    questions,
     revert,
     undo,
     update,
@@ -179,18 +180,59 @@ def view_points(points: list[dict] | None) -> list[dict] | None:
     ]
 
 
-def view_item(ops: Ops, i) -> dict:
-    store = ops.store
-    payload = json.loads(i["payload"] or "{}")
-    t = store.task(i["task_id"])
-    s = store.session(t["id"])
-    thread = store.thread(i["id"])
+def view_thread(store: Store, s, thread: list) -> dict:
+    """What you asked about a card, or about one of its questions, and what came back."""
     waiting = None
     if thread and thread[-1]["kind"] == "followup":
         if not thread[-1]["delivered_at"]:
             waiting = "failed" if thread[-1]["error"] else "sending"
         elif s and s["turn_open"]:
             waiting = "replying"
+    return {
+        "thread": [
+            {"by": "agent", "html": render(m["body"])}
+            if m["kind"] == "reply"
+            else {"by": "you", "text": m["body"], "id": m["id"], "state": message_state(store, m)}
+            for m in thread
+        ],
+        "waiting": waiting,
+        "error": thread[-1]["error"] if waiting == "failed" else None,
+    }
+
+
+def view_options(task_id: int, options: list[dict]) -> list[dict]:
+    return [{**o, "visual": visual_url(task_id, o.get("visual"))} for o in options]
+
+
+def view_questions(store: Store, i, s, thread: list) -> list[dict]:
+    """The questions of a card with several, each with your answer once there is one."""
+    said = questions.answers(i)
+    out = []
+    for n, q in enumerate(questions.of(i), 1):
+        # What is about no question shows on each.
+        own = [m for m in thread if m["question"] in (n, None)]
+        out.append(
+            {
+                "title": q["title"],
+                "brief": render(q["brief"]),
+                "visual": visual_url(i["task_id"], q["visual"]),
+                "options": view_options(i["task_id"], q["options"]),
+                "undo": markdown.renderInline(q["undo"]) or None,
+                "risks": view_points(store.risks_in(i["task_id"], q)),
+                "picked": said[n - 1]["option"] if said else None,
+                "typed": said[n - 1]["text"] if said else "",
+            }
+            | view_thread(store, s, own)
+        )
+    return out
+
+
+def view_item(ops: Ops, i) -> dict:
+    store = ops.store
+    payload = json.loads(i["payload"] or "{}")
+    t = store.task(i["task_id"])
+    s = store.session(t["id"])
+    thread = store.thread(i["id"])
     return {
         "id": i["id"],
         "task": t["id"],
@@ -200,9 +242,8 @@ def view_item(ops: Ops, i) -> dict:
         "title": i["title"],
         "brief": render(i["brief"]),
         "visual": visual_url(t["id"], i["visual"]),
-        "options": [
-            {**o, "visual": visual_url(t["id"], o.get("visual"))} for o in json.loads(i["options"])
-        ],
+        "options": view_options(t["id"], json.loads(i["options"])),
+        "questions": view_questions(store, i, s, thread),
         "push": view_push(ops.cfg.now, t, payload) if i["kind"] == "push" else None,
         "adds": "project" in payload,
         "check": payload["check"]["step"] if "check" in payload else None,
@@ -219,14 +260,7 @@ def view_item(ops: Ops, i) -> dict:
         "created_at": i["created_at"],
         "model": i["model"],
         "agent": store.agent_of(i),
-        "thread": [
-            {"by": "agent", "html": render(m["body"])}
-            if m["kind"] == "reply"
-            else {"by": "you", "text": m["body"], "id": m["id"], "state": message_state(store, m)}
-            for m in thread
-        ],
-        "waiting": waiting,
-        "error": thread[-1]["error"] if waiting == "failed" else None,
+        **view_thread(store, s, thread),
         "has_chat": s is not None,
         "cloud": bool(t["cloud"]),
         "chat_url": ops.chat_url(t, s) if s else None,
@@ -683,13 +717,21 @@ def view(
     }
 
 
-class Answer(BaseModel):
+class OneAnswer(BaseModel):
     option: str | None = None
     text: str = ""
 
 
+class Answer(OneAnswer):
+    answers: list[OneAnswer] | None = None  # one for each question of a card with several
+
+
 class Text(BaseModel):
     text: str
+
+
+class Followup(Text):
+    question: int | None = None  # its number, on a card with several
 
 
 class Note(BaseModel):
@@ -733,8 +775,9 @@ class Done(BaseModel):
     force: bool = False
 
 
-class Option(BaseModel):
-    option: str
+class Change(BaseModel):
+    option: str | None = None
+    options: list[str | None] | None = None  # for several questions. None: keep that answer
 
 
 class Link(BaseModel):
@@ -876,7 +919,7 @@ def create_app(supervisor: Supervisor) -> FastAPI:
     @app.get("/files/{folder}/{name}")
     def visual(folder: str, name: str):
         if not re.fullmatch(r"T\d+", folder) or not re.fullmatch(
-            r"Q\d+(-([a-d]|(proof-)?\d+))?\.(html|png|svg)", name
+            r"Q\d+(-q\d+)?(-([a-d]|(proof-)?\d+))?\.(html|png|svg)", name
         ):
             raise HTTPException(404)
         path = cfg.home / "files" / folder / name
@@ -934,13 +977,14 @@ def create_app(supervisor: Supervisor) -> FastAPI:
                 if body.option not in [o["key"] for o in json.loads(item["options"])]:
                     raise CabanaError(f"Q{item_id} has no option {body.option}.")
                 text = f"{prompts.option_text(item, body.option)}\n\n{text}".strip()
-            ops.answer(item_id, text)
+            each = None if body.answers is None else [a.model_dump() for a in body.answers]
+            ops.answer(item_id, text, each)
             return shown(ops, task)
 
     @app.post("/api/items/{item_id}/followup")
-    def followup(item_id: int, body: Text, task: int | None = None):
+    def followup(item_id: int, body: Followup, task: int | None = None):
         with opened() as ops:
-            ops.followup(item_id, body.text.strip())
+            ops.followup(item_id, body.text.strip(), body.question)
             return shown(ops, task)
 
     @app.post("/api/items/{item_id}/dismiss")
@@ -956,9 +1000,9 @@ def create_app(supervisor: Supervisor) -> FastAPI:
             return shown(ops, task)
 
     @app.post("/api/items/{item_id}/change")
-    def change_answer(item_id: int, body: Option, task: int | None = None):
+    def change_answer(item_id: int, body: Change, task: int | None = None):
         with opened() as ops:
-            undo.change(ops, item_id, body.option)
+            undo.change(ops, item_id, body.option, body.options)
             return shown(ops, task)
 
     @app.post("/api/tasks/{task_id}/resume")

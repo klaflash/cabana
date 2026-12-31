@@ -3,6 +3,7 @@ import type { Item } from '@/api';
 import { Chevron, Icon } from '@/components/icons';
 import { DraftBox, Queued, Yours } from '@/components/message-box';
 import { Options } from '@/components/options';
+import { Pager } from '@/components/pager';
 import { CardPoints } from '@/components/points';
 import { Checks, PushFacts } from '@/components/push-facts';
 import { External, Md, Sub, Tag, Title } from '@/components/text';
@@ -12,7 +13,7 @@ import { Larger, Visual } from '@/components/visual';
 import { age, kindOf, projectOf, type Tone } from '@/format';
 import { cn } from '@/lib/utils';
 import { ModelName } from '@/components/model-name';
-import { act, choice, draftOf, useUi } from '@/state';
+import { act, answered, type Asked, choice, draftOf, keyOf, partsOf, shownOf, turn, useUi } from '@/state';
 
 const QUICK: Partial<Record<Item['kind'], string[]>> = {
   decision: ['Show me a mockup'],
@@ -27,10 +28,10 @@ const link = buttonVariants({ variant: 'outline' });
 const PAD = 'px-6 max-sm:px-4';
 
 /** The buttons under a card. */
-function Acts({ item: i, page }: { item: Item; page: boolean }) {
+function Acts({ item: i, page }: { item: Asked; page: boolean }) {
   const ui = useUi();
   const busy = ui.busy.has(i.id);
-  const typed = !!draftOf(i.id);
+  const typed = !!draftOf(keyOf(i));
   const review = page && i.push;
   const plain = (label: string, run: () => void, off = false) => (
     <Button key={label} variant="outline" disabled={off || busy} onClick={run}>
@@ -143,7 +144,9 @@ function Acts({ item: i, page }: { item: Item; page: boolean }) {
           </div>
         )}
         {i.push && main(busy ? 'Working' : approveLabel(i, page), () => act.approve(i), typed, 'Clear your draft to approve')}
-        {i.kind === 'decision' && main(answerLabel(i), () => act.answer(i))}
+        {i.n
+          ? plain('Use the recommended answer', () => act.recommended(i))
+          : i.kind === 'decision' && main(answerLabel(i), () => act.answer(i))}
       </>
     );
   }
@@ -173,7 +176,34 @@ function answerLabel(i: Item): string {
   return o ? `Go with ${o.label}` : 'Answer and continue';
 }
 
-function Body({ item: i, page }: { item: Item; page: boolean }) {
+/** Under a card with several questions: moves between them, and sends all answers. */
+function Together({ item: i }: { item: Item }) {
+  const ui = useUi();
+  const parts = partsOf(i);
+  const left = parts.filter((p) => !answered(p)).length;
+  return (
+    <div data-row className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2.5 border-t pt-4">
+      <Pager at={shownOf(i).n! - 1} count={parts.length} onTurn={(to) => turn(i.id, to)} />
+      {left > 0 && (
+        <Button variant="quiet" title="Go to the next one" onClick={() => act.next(i.id)}>
+          {left} left to answer
+        </Button>
+      )}
+      <Button
+        data-main
+        className="ml-auto max-sm:w-full max-sm:max-w-none max-sm:text-center"
+        disabled={left > 0 || ui.busy.has(i.id)}
+        title={left ? 'Answer every question first' : undefined}
+        onClick={() => act.submit(i)}
+      >
+        Submit {parts.length} answers
+      </Button>
+    </div>
+  );
+}
+
+function Body({ card, page }: { card: Item; page: boolean }) {
+  const i = shownOf(card);
   const ask = i.check ? 'Add a note for the agent'
     : i.kind === 'decision' ? 'Ask or write your own answer'
     : page && i.push ? 'Ask a question or request changes' : 'Ask, or describe a change';
@@ -201,6 +231,11 @@ function Body({ item: i, page }: { item: Item; page: boolean }) {
         </div>
       )}
       {i.problem && i.brief && <Sub className="mb-1.5">Last message before the error</Sub>}
+      {i.n && (
+        <h3 id={`question${i.id}`} className="scroll-mt-24 pt-2.5 pb-1 text-lead font-semibold text-balance wrap-anywhere">
+          {i.title}
+        </h3>
+      )}
       {/* On a question or push request this is a subtitle. Otherwise it is what there is to read. */}
       {wrote(i.brief, i.kind === 'decision' || i.push ? 'font-sans text-lead text-muted-foreground' : '')}
       {i.push && <PushFacts push={i.push} review={page} />}
@@ -215,7 +250,7 @@ function Body({ item: i, page }: { item: Item; page: boolean }) {
       {i.thread.map((m, n) => {
         if (m.by === 'agent') return wrote(m.html, 'my-4', n);
         if (!m.state) return <Yours key={n}>{m.text}</Yours>;
-        return <Queued key={n} m={{ id: m.id, text: m.text, state: m.state }} task={i.task} box={i.id} atOnce />;
+        return <Queued key={n} m={{ id: m.id, text: m.text, state: m.state }} task={i.task} box={keyOf(i)} atOnce />;
       })}
       {i.waiting && (!queued || i.error) && (
         <div className="my-2.5 max-w-reading wrap-anywhere">
@@ -226,7 +261,7 @@ function Body({ item: i, page }: { item: Item; page: boolean }) {
       {(asks || i.reply) && (
         <DraftBox
           small
-          id={i.id}
+          id={keyOf(i)}
           label="Your message"
           placeholder={i.reply ? 'Reply to the agent' : i.push?.undone ? 'What should change?' : ask}
           className="mt-8"
@@ -238,6 +273,7 @@ function Body({ item: i, page }: { item: Item; page: boolean }) {
         />
       )}
       <Acts item={i} page={page} />
+      {i.n && <Together item={card} />}
       {!page && i.model && (
         <div className="mt-5 border-t pt-3.5 text-sm/5 text-muted-foreground">
           <ModelName agent={i.agent} model={i.model} title="Model that wrote this" />
@@ -303,7 +339,7 @@ export function Card({ item: i, page = false, menu }: { item: Item; page?: boole
           </button>
         </h2>
       )}
-      {on && <Body item={i} page={page} />}
+      {on && <Body card={i} page={page} />}
     </section>
   );
 }

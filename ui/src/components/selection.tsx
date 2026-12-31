@@ -1,7 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import type { Item } from '@/api';
 import { Button } from '@/components/ui/button';
-import { act, useUi } from '@/state';
+import { act, type Asked, useUi } from '@/state';
 
 interface Picked {
   text: string;
@@ -11,7 +10,7 @@ interface Picked {
 
 /** Highlight something an agent wrote to ask about it. The idea is from Beautiful UI's Selection
     Actions (beautifului.dev), and the question goes out as a normal follow-up. */
-export function Selectable({ item, children }: { item: Item; children: ReactNode }) {
+export function Selectable({ item, children }: { item: Asked; children: ReactNode }) {
   const area = useRef<HTMLDivElement>(null);
   const [picked, setPicked] = useState<Picked | null>(null);
   const busy = useUi().busy.has(item.id);

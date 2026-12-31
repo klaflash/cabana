@@ -62,6 +62,8 @@ The agent judges what a major risk is, so a mistake can go live without you seei
 
 ## Take something back
 
+An agent with several questions sends them on one card. You go through them with the arrows, and it gets all answers at once when you submit. In a terminal, answer them with `cabana answer Q31 1a 2b "3 your own words"`.
+
 Answered wrong? Undo opens the card again until the agent's next one, and after that Change decision picks another option on an older question. Revert on a finished task has the agent take back what it merged, and asks you before it pushes, unless `automerge.md` says otherwise.
 
 ## Change a task before it starts

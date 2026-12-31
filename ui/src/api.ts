@@ -79,6 +79,21 @@ export type Message =
   | { by: 'agent'; html: string }
   | { by: 'you'; text: string; id: number; state: MessageState | null }; // null: the agent has it
 
+/** One question on a card that asks several. */
+export interface Question {
+  title: string;
+  brief: string; // HTML
+  visual: string | null;
+  options: Option[];
+  undo: string | null;
+  risks: Point[] | null;
+  thread: Message[];
+  waiting: Item['waiting'];
+  error: string | null;
+  picked: string | null; // once answered, like an answered card
+  typed: string;
+}
+
 export interface Item {
   id: number;
   task: number;
@@ -89,6 +104,7 @@ export interface Item {
   brief: string; // HTML
   visual: string | null;
   options: Option[];
+  questions: Question[]; // that you answer together. Empty: the card itself asks
   push: Push | null;
   adds: boolean; // a question that adds a project
   check: string | null; // the step whose check failed too often

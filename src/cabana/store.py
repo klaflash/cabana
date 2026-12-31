@@ -95,7 +95,8 @@ CREATE TABLE message (
   tried_at TEXT,
   delivered_at TEXT,
   error TEXT,
-  unsent INTEGER NOT NULL DEFAULT 0
+  unsent INTEGER NOT NULL DEFAULT 0,
+  question INTEGER
 );
 CREATE TABLE event (
   id INTEGER PRIMARY KEY,
@@ -123,7 +124,7 @@ CREATE TABLE plan_limit (
   since TEXT NOT NULL,
   PRIMARY KEY (agent, model)
 );
-PRAGMA user_version = 19;
+PRAGMA user_version = 20;
 """
 # One entry per version: MIGRATIONS[1] turns version 1 into 2.
 MIGRATIONS = {
@@ -218,8 +219,10 @@ MIGRATIONS = {
   PRIMARY KEY (agent, model)
 )"""
     ],
+    # Which question of its card a follow-up or reply is about, if the card has several.
+    19: ["ALTER TABLE message ADD COLUMN question INTEGER"],
 }
-VERSION = 19
+VERSION = 20
 BACKUPS = 3  # copies of the database to keep
 NAME_LIMIT = 28
 POINTS = {"risk": "R", "decided": "D"}  # event kinds that get a code on the cards
@@ -238,6 +241,14 @@ def parse_id(text: str, prefix: str) -> int:
     if not m:
         raise CabanaError(f"'{text}' is not an ID like {prefix}12.")
     return int(m[1])
+
+
+def parse_part(text: str) -> tuple[int, int | None]:
+    """Q31, or Q31.2 for the second question on that card."""
+    item, dot, part = text.strip().partition(".")
+    if dot and not part.isdecimal():
+        raise CabanaError(f"'{text}' is not an ID like Q12.2.")
+    return parse_id(item, "Q"), int(part) if dot else None
 
 
 def check_name(name: str) -> str:
@@ -467,8 +478,6 @@ class Store:
         # A changed decision is your card, not the agent's, so it lists nothing.
         if item["kind"] not in ("decision", "push") or "reverses" in payload:
             return {"risks": None, "decided": None}
-        codes, major = payload.get("risks"), payload.get("major", [])
-        risks = {p["code"]: p for p in self.points(item["task_id"], "risk")}
         # A decision shows on one card only: the first you answer after it was made.
         last = self.one(
             "SELECT max(answered_at) AS at FROM item WHERE task_id = ? AND id < ? "
@@ -479,13 +488,20 @@ class Store:
         )
         since, until = last["at"] or "", item["answered_at"]
         return {
-            "risks": None if codes is None else [risks[c] | {"major": c in major} for c in codes],
+            "risks": self.risks_in(item["task_id"], payload),
             "decided": [
                 p
                 for p in self.points(item["task_id"], "decided")
                 if since < p["at"] and (not until or p["at"] <= until)
             ],
         }
+
+    def risks_in(self, task_id: int, saved: dict) -> list[dict] | None:
+        """The risks that a card, or one of its questions, has saved by code."""
+        if (codes := saved.get("risks")) is None:
+            return None
+        risks = {p["code"]: p for p in self.points(task_id, "risk")}
+        return [risks[c] | {"major": c in saved.get("major", [])} for c in codes]
 
     # other repositories
     def add_repo(self, task_id: int, project: str, branch: str, folder: Path) -> None:
@@ -779,9 +795,22 @@ class Store:
                 self.set("item", item["id"], state="withdrawn")
 
     # messages
-    def add_message(self, task_id: int, kind: str, body: str, item_id: int | None = None) -> int:
+    def add_message(
+        self,
+        task_id: int,
+        kind: str,
+        body: str,
+        item_id: int | None = None,
+        question: int | None = None,
+    ) -> int:
         return self._add(
-            "message", task_id=task_id, item_id=item_id, kind=kind, body=body, created_at=now()
+            "message",
+            task_id=task_id,
+            item_id=item_id,
+            kind=kind,
+            body=body,
+            created_at=now(),
+            question=question,
         )
 
     def pending(self, task_id: int | None = None) -> list[sqlite3.Row]:

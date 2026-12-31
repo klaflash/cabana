@@ -24,6 +24,7 @@ from cabana import (
     projects,
     prompts,
     proof,
+    questions,
     repos,
     revert,
     skills,
@@ -64,6 +65,7 @@ LOG_END = 30  # lines of a failed log to show. The agent searches the file for t
 BRIEF_WORDS = 40
 POINT_WORDS = 20
 UNDO_WORDS = 12
+TITLE_LIMIT = 60  # characters of a question's title
 MAX_POINTS = 4  # major risks count as risks
 MAX_MAJOR = 2  # more would stop standing out
 LOADED = {SessionStatus.WORKING, SessionStatus.IDLE, SessionStatus.NEEDS_RUNNER}
@@ -168,6 +170,48 @@ def visual_path(value) -> Path | None:
     if path is None or not path.is_file() or path.suffix not in VISUALS:
         raise CabanaError(f"visual must be an existing .html, .png or .svg file: {value}")
     return path
+
+
+def _question(q: dict) -> dict:
+    """What an agent sent for one question. Raises if a part is missing or not text."""
+    recommend = q["recommend"]
+    out = {k: q[k] for k in ("title", "brief", "undo")}
+    out["options"] = [
+        {"key": o["key"], "label": o["label"], "detail": o.get("detail", "")} for o in q["options"]
+    ]
+    texts = [recommend, *out.values(), *(v for o in out["options"] for v in o.values())]
+    if not all(isinstance(x, str) for x in texts if x is not out["options"]):
+        raise CabanaError("Every value must be text.")
+    out["undo"] = out["undo"].strip()
+    for o, given in zip(out["options"], q["options"], strict=True):
+        o["key"] = o["key"].lower()
+        o["recommended"] = o["key"] == recommend.lower()
+        o["visual"] = given.get("visual")
+    return out | {
+        "visual": q.get("visual"),
+        "risks": q["risks"],
+        "major_risks": q.get("major_risks", []),
+    }
+
+
+def _question_problems(q: dict, decided: list) -> list[str]:
+    points = {"risks": q["risks"], "decided": decided, "major_risks": q["major_risks"]}
+    problems = card_problems(q["title"], TITLE_LIMIT, q["brief"], points)
+    if not 0 < (n := len(q["undo"].split())) <= UNDO_WORDS:
+        problems.append(f"undo is {n} words, limit {UNDO_WORDS}")
+    options = q["options"]
+    for o in options:
+        for part, limit in (("label", 6), ("detail", 15)):
+            if (n := len(o[part].split())) > limit:
+                problems.append(f"option {o['key']}'s {part} is {n} words, limit {limit}")
+    if not 2 <= len(options) <= 4:
+        problems.append(f"{len(options)} options, need 2 to 4")
+    keys = [o["key"] for o in options]
+    if keys != list("abcd")[: len(keys)]:  # also the shortcut in the UI, and a file name
+        problems.append("option keys must be a, b, c, d in order")
+    if not any(o["recommended"] for o in options):
+        problems.append("recommend must be one option key")
+    return problems
 
 
 class Ops:
@@ -1238,16 +1282,17 @@ class Ops:
             self.store.set("task", task_id, state="active", waiting_on=None, wake_at=None)
 
     # your side of a question
-    def answer(self, item_id: int, text: str) -> None:
-        if not text.strip():
+    def answer(self, item_id: int, text: str, each: list[dict] | None = None) -> None:
+        """`each` has one answer per question, as `questions.answers` returns them, for a card with
+        several. Without it, the text must name every one."""
+        if not text.strip() and each is None:
             raise CabanaError("The answer is empty.")
         landed = self._landed(item_id)
         added = self._add_requested(item_id, text)
         with self.store.tx():
             item = self._open_item(item_id)
             task_id = item["task_id"]
-            full = prompts.option_text(item, text)
-            self.store.set("item", item_id, state="answered", answer=full, answered_at=now())
+            full = self._save_answer(item, text, each)
             check = json.loads(item["payload"] or "{}").get("check")
             stops = check and gate.picked(self.store.item(item_id)) == "c"
             if stops:
@@ -1266,6 +1311,21 @@ class Ops:
                 self._activate(task_id)
         if stops and not self.store.task(task_id)["cloud"]:  # there, its turn is over
             self.cut_off(task_id)
+
+    def _save_answer(self, item, text: str, each: list[dict] | None = None) -> str:
+        """Returns the answer in full."""
+        changes = {}
+        if questions.of(item):
+            each = questions.parse(item, text) if each is None else questions.check(item, each)
+            full = questions.together(item, each)
+            changes["payload"] = json.dumps(json.loads(item["payload"]) | {"answers": each})
+        elif each is not None:
+            raise CabanaError(f"Q{item['id']} asks only one question.")
+        else:
+            full = prompts.option_text(item, text)
+        values = {"state": "answered", "answer": full, "answered_at": now()}
+        self.store.set("item", item["id"], **values, **changes)
+        return full
 
     def _check_answer(self, item_id: int, check: dict) -> str:
         """What the agent hears once you answered the card about a failed check."""
@@ -1816,12 +1876,15 @@ class Ops:
                 raise CabanaError(f"Q{item_id} is a {item['kind']} item. It cannot be dismissed.")
             self.store.set("item", item_id, state="withdrawn")
 
-    def followup(self, item_id: int, text: str) -> None:
+    def followup(self, item_id: int, text: str, question: int | None = None) -> None:
+        """`question` is the number of the one it is about, on a card with several."""
         if not text.strip():
             raise CabanaError("The question is empty.")
         with self.store.tx():
             item = self._open_item(item_id)
-            self.store.add_message(item["task_id"], "followup", text, item_id)
+            self.store.add_message(
+                item["task_id"], "followup", text, item_id, questions.number(item, question)
+            )
 
     def note(self, task_id: int, text: str) -> int:
         """Send the agent something new. It arrives when the current turn ends. Returns the
@@ -2003,70 +2066,74 @@ class Ops:
 
     def _text(self, message) -> str:
         if message["kind"] == "followup":
-            return prompts.followup(self.store.item(message["item_id"]), message["body"])
+            item = self.store.item(message["item_id"])
+            return prompts.followup(item, message["body"], message["question"])
         if message["kind"] == "note":
             return prompts.note(self.store, message["task_id"], message["body"])
         return message["body"]
 
     # the agent's side
     def ask(self, task_id: int, raw: str) -> int:
+        """One question, or several that you answer together on one card."""
+        shape = (
+            "title, brief, options [{key, label, detail}], recommend, undo, risks [text] and "
+            "optional visual and major_risks [text]"
+        )
         try:
             q = json.loads(raw)
-            title, brief, summary = q["title"], q["brief"], q["summary"]
-            recommend, undo = q["recommend"], q["undo"]
-            points = {n: q[n] for n in ("risks", "decided")} | {
-                "major_risks": q.get("major_risks", [])
-            }
-            options = [
-                {"key": o["key"], "label": o["label"], "detail": o.get("detail", "")}
-                for o in q["options"]
-            ]
+            several = "questions" in q
+            summary, decided = q["summary"], q["decided"]
+            title = q["title"]
+            asked = [_question(x) for x in (q["questions"] if several else [q])]
         except (ValueError, KeyError, TypeError) as e:
             raise CabanaError(
-                f"Invalid question ({type(e).__name__}: {e}). Send JSON with title, brief, "
-                "options [{key, label, detail}], recommend, undo, risks [text], decided [text], "
-                "summary and optional visual and major_risks [text]."
+                f"Invalid question ({type(e).__name__}: {e}). Send JSON with {shape}, and also "
+                "decided [text] and summary. For several questions, send title, questions [{"
+                f"{shape}}}], decided [text] and summary."
             ) from e
-        texts = [title, brief, summary, recommend, undo, *(v for o in options for v in o.values())]
-        if not all(isinstance(x, str) for x in texts):
+        if not all(isinstance(x, str) for x in (title, summary)):
             raise CabanaError("Every value must be text.")
-        problems = card_problems(title, 60, brief, points)
-        if not 0 < (n := len(undo.split())) <= UNDO_WORDS:
-            problems.append(f"undo is {n} words, limit {UNDO_WORDS}")
-        for o in options:
-            for part, limit in (("label", 6), ("detail", 15)):
-                if (n := len(o[part].split())) > limit:
-                    problems.append(f"option {o['key']}'s {part} is {n} words, limit {limit}")
-        if not 2 <= len(options) <= 4:
-            problems.append(f"{len(options)} options, need 2 to 4")
-        keys = [o["key"].lower() for o in options]
-        if keys != list("abcd")[: len(keys)]:  # also the shortcut in the UI, and a file name
-            problems.append("option keys must be a, b, c, d in order")
-        if recommend.lower() not in keys:
-            problems.append("recommend must be one option key")
+        problems = []
+        if several:
+            if not 0 < len(title.strip()) <= TITLE_LIMIT:
+                problems.append(f"title is {len(title)} characters, limit {TITLE_LIMIT}")
+            if len(asked) < 2:
+                problems.append("questions needs at least 2. Send a single one without the list")
+        for n, x in enumerate(asked, 1):
+            # Decisions belong to the card, so they count once.
+            found = _question_problems(x, decided if n == 1 else [])
+            problems += [f"question {n}: {p}" if several else p for p in found]
         if not summary.strip():
             problems.append("summary is empty")
         if problems:
             raise CabanaError("Question rejected: " + "; ".join(problems) + ".")
-        visual = visual_path(q.get("visual"))
-        option_visuals = [visual_path(o.get("visual")) for o in q["options"]]
-        for o in options:
-            o["key"] = o["key"].lower()
-            o["recommended"] = o["key"] == recommend.lower()
+        sources = [
+            (visual_path(x["visual"]), [visual_path(o["visual"]) for o in x["options"]])
+            for x in asked
+        ]
         with self.store.tx():
             self._named_task(task_id)
             if any(i["kind"] == "decision" for i in self.store.open_items(task_id)):
                 raise CabanaError(f"T{task_id} already has an open question. End your turn.")
-            payload = json.dumps(self._number(task_id, points) | {"undo": undo.strip()})
-            item_id = self.store.add_item(task_id, "decision", title, brief, payload=payload)
-            for o, source in zip(options, option_visuals, strict=True):
-                o["visual"] = self._keep(task_id, f"Q{item_id}-{o['key']}", source)
-            self.store.set(
-                "item",
-                item_id,
-                options=json.dumps(options),
-                visual=self._keep(task_id, f"Q{item_id}", visual),
-            )
+            brief = "" if several else asked[0]["brief"]
+            item_id = self.store.add_item(task_id, "decision", title, brief)
+            for text in decided:
+                self.store.add_point(task_id, "decided", text)
+            for n, (x, (wide, own)) in enumerate(zip(asked, sources, strict=True), 1):
+                points = {k: x.pop(k) for k in ("risks", "major_risks")}
+                x |= self._number(task_id, points | {"decided": []})
+                name = f"Q{item_id}-q{n}" if several else f"Q{item_id}"
+                x["visual"] = self._keep(task_id, name, wide)
+                for o, source in zip(x["options"], own, strict=True):
+                    o["visual"] = self._keep(task_id, f"{name}-{o['key']}", source)
+            if several:
+                values = {"payload": json.dumps({"questions": asked})}
+            else:
+                x = asked[0]
+                payload = {k: x[k] for k in ("risks", "major", "undo")}
+                values = {"payload": json.dumps(payload), "visual": x["visual"]}
+                values["options"] = json.dumps(x["options"])
+            self.store.set("item", item_id, **values)
             self.store.set("task", task_id, summary=summary)
             self.store.turn_worked(task_id)
         return item_id
@@ -2272,17 +2339,28 @@ class Ops:
         shutil.copyfile(source, folder / (name + source.suffix))
         return name + source.suffix
 
-    def reply(self, item_id: int, text: str, visual: str | None = None) -> None:
+    def reply(
+        self, item_id: int, text: str, visual: str | None = None, question: int | None = None
+    ) -> None:
         if not text.strip():
             raise CabanaError("The reply is empty.")
         source = visual_path(visual)
         with self.store.tx():
             item = self._open_item(item_id)
             self._agent_task(item["task_id"])
-            message = self.store.add_message(item["task_id"], "reply", text, item_id)
+            question = questions.number(item, question)
+            thread = self.store.thread(item_id)
+            if question is None and thread and thread[-1]["kind"] == "followup":
+                question = thread[-1]["question"]  # the agent left out the number
+            message = self.store.add_message(item["task_id"], "reply", text, item_id, question)
             if source:  # a new name each time, because the page keeps a picture it has loaded
                 name = self._keep(item["task_id"], f"Q{item_id}-{message}", source)
-                self.store.set("item", item_id, visual=name)
+                if question:
+                    payload = json.loads(item["payload"])
+                    payload["questions"][question - 1]["visual"] = name
+                    self.store.set("item", item_id, payload=json.dumps(payload))
+                else:
+                    self.store.set("item", item_id, visual=name)
             self.store.turn_worked(item["task_id"])
 
     def answered(self, item_id: int, text: str) -> None:
@@ -2306,8 +2384,7 @@ class Ops:
                 )
             task_id = item["task_id"]
             self._agent_task(task_id)
-            full = prompts.option_text(item, text)
-            self.store.set("item", item_id, state="answered", answer=full, answered_at=now())
+            full = self._save_answer(item, text)
             self.store.event(task_id, "chat", f"Q{item_id} was answered in the chat: {full}")
             self._in_use(task_id)
             if s := self.store.session(task_id):
