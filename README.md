@@ -93,6 +93,7 @@ With the name of an environment variable, `cabana` sets it to the task's folder 
 - To get every merge right away on a computer, run `git switch main && git pull && scripts/setup.sh` in its `cabana` folder. To go back, run `cabana release` first, then `git switch release && git pull && scripts/setup.sh`. Otherwise older code can meet a newer database.
 - Check this computer: `cabana doctor`.
 - Settings and tasks are in `~/.cabana`. They are never copied between computers.
+- Before an upgrade changes the database, `cabana` copies it to `~/.cabana/backups/` and keeps the last 3 copies. The number in the name is the database version. To go back to one, stop `cabana`, switch to the older code, delete `cabana.db-wal` and `cabana.db-shm`, and put the copy in place of `cabana.db`. You lose what happened after the copy.
 
 ## License
 

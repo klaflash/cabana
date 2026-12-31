@@ -1,3 +1,4 @@
+import os
 import sqlite3
 import subprocess
 from pathlib import Path
@@ -83,3 +84,44 @@ def test_unmerged_code_upgrades_a_database_elsewhere(repo, tmp_path, monkeypatch
     path = old(tmp_path / "other", monkeypatch)
     Store(path)
     assert version(path) == VERSION
+
+
+def test_an_upgrade_backs_up_the_database_first(tmp_path, monkeypatch):
+    path = old(tmp_path, monkeypatch)
+    writer = sqlite3.connect(path)  # stays open, so its change is only in the `-wal` file
+    writer.execute("CREATE TABLE recent (id INTEGER)")
+    writer.commit()
+    assert b"recent" not in path.read_bytes()
+    Store(path)
+    writer.close()
+    copy = tmp_path / "backups" / f"cabana-v{VERSION - 1}.db"
+    assert version(copy) == VERSION - 1 and version(path) == VERSION
+    db = sqlite3.connect(copy)
+    tables = {name for (name,) in db.execute("SELECT name FROM sqlite_master")}
+    db.close()
+    assert "recent" in tables and "added" not in tables
+
+
+def test_only_the_last_three_backups_stay(tmp_path, monkeypatch):
+    path = old(tmp_path, monkeypatch)
+    folder = tmp_path / "backups"
+    folder.mkdir()
+    for v in (1, 2, 3):
+        (folder / f"cabana-v{v}.db").touch()
+        os.utime(folder / f"cabana-v{v}.db", (v, v))
+    Store(path)
+    names = {f.name for f in folder.iterdir()}
+    assert names == {"cabana-v2.db", "cabana-v3.db", f"cabana-v{VERSION - 1}.db"}
+
+
+def test_no_backup_means_no_upgrade(tmp_path, monkeypatch):
+    path = old(tmp_path, monkeypatch)
+    (tmp_path / "backups").write_text("in the way")
+    with pytest.raises(CabanaError, match="not upgraded"):
+        Store(path)
+    assert version(path) == VERSION - 1
+
+
+def test_a_new_database_has_no_backup(tmp_path):
+    Store(tmp_path / "cabana.db")
+    assert not (tmp_path / "backups").exists()

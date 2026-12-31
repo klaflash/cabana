@@ -4,7 +4,7 @@ import json
 import re
 import sqlite3
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -192,6 +192,7 @@ MIGRATIONS = {
     16: ["ALTER TABLE task ADD COLUMN automerge INTEGER"],
 }
 VERSION = 17
+BACKUPS = 3  # copies of the database to keep
 NAME_LIMIT = 28
 POINTS = {"risk": "R", "decided": "D"}  # event kinds that get a code on the cards
 
@@ -251,6 +252,28 @@ def check_merged(path: Path) -> None:
     )
 
 
+def back_up(path: Path, version: int) -> None:
+    """Copy the database before an upgrade, because older code cannot open it afterwards. Named after
+    its version, so an upgrade that fails and runs again does not push out the older copies."""
+    folder = path.parent / "backups"
+    copy = folder / f"{path.stem}-v{version}.db"
+    part = copy.with_suffix(".part")
+    try:
+        folder.mkdir(exist_ok=True)
+        part.unlink(missing_ok=True)
+        # Not a file copy: the newest changes can still be in the `-wal` file.
+        with closing(sqlite3.connect(path)) as source, closing(sqlite3.connect(part)) as target:
+            source.backup(target)
+        part.replace(copy)
+        copies = sorted(folder.glob(f"{path.stem}-v*.db"), key=lambda f: f.stat().st_mtime)
+        for extra in copies[:-BACKUPS]:
+            extra.unlink()
+    except (OSError, sqlite3.Error) as e:
+        raise CabanaError(
+            f"Could not back up {path} to {folder}, so it was not upgraded: {e}"
+        ) from e
+
+
 class Store:
     def __init__(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -275,6 +298,7 @@ class Store:
             raise CabanaError(f"{path} was made by a newer cabana (version {version}).")
         elif version < VERSION:
             check_merged(path)
+            back_up(path, version)
             for v in range(version, VERSION):
                 for statement in MIGRATIONS[v]:
                     self.db.execute(statement)
