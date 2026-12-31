@@ -3,7 +3,7 @@
 from playwright.sync_api import expect
 from test_ui import button, composer, ui, w  # noqa: F401
 
-NOTICE = "Cursor’s plan had no usage left for {} just now. You can still start the task, or pick another model."
+NOTICE = "Cursor’s plan had no usage left for {} just now. You can still start the task."
 
 
 def notice(page, model):

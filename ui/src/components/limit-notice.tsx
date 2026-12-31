@@ -1,6 +1,5 @@
 import type { Lead, ServerState } from '@/api';
 import { Icon } from '@/components/icons';
-import { Button } from '@/components/ui/button';
 import { age } from '@/format';
 import { cn } from '@/lib/utils';
 import { planModel } from '@/models';
@@ -21,11 +20,18 @@ export function LimitNotice({ state, lead, className }: { state: ServerState; le
       <Icon name="bad" tone="need" className="mt-0.5 size-4" />
       <p className="flex-1 wrap-anywhere">
         {state.agents[limit.agent] ?? limit.agent}’s plan had no usage left for {limit.model}{' '}
-        {ago === 'now' ? 'just now' : `${ago} ago`}. You can still start the task, or pick another model.
+        {ago === 'now' ? 'just now' : `${ago} ago`}. You can still start the task.
       </p>
-      <Button variant="quiet" disabled={busy.has('limit')} onClick={() => void dismissLimit(limit)}>
-        Dismiss
-      </Button>
+      <button
+        type="button"
+        aria-label="Dismiss"
+        title="Dismiss"
+        disabled={busy.has('limit')}
+        onClick={() => void dismissLimit(limit)}
+        className="-my-1 shrink-0 rounded-lg p-1.5 text-muted-foreground transition-colors ease-out hover:bg-field hover:text-foreground"
+      >
+        <Icon name="clear" className="size-4" />
+      </button>
     </div>
   );
 }
