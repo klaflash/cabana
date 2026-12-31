@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect } from 'react';
 import { flushSync } from 'react-dom';
-import { followCard, listenToArrows } from '@/arrows';
+import { followCard, listenToArrows, tabInSidebar, toSidebar } from '@/arrows';
 import { Bar } from '@/components/bar';
 import { CompletedPage, RecentlyCompleted } from '@/components/completed-page';
 import { Dialogs } from '@/components/dialogs';
@@ -74,6 +74,10 @@ function onKey(e: KeyboardEvent): void {
     return;
   }
   if (!ui.server || e.isComposing || ui.dialog || el.tagName === 'TEXTAREA') return;
+  if (ui.menu && byId('menu')?.offsetWidth) {
+    if (e.key === 'Tab' && !e.altKey && !e.ctrlKey && !e.metaKey) tabInSidebar(e);
+    return;
+  }
   if (!taskId() && !onQueue()) return; // no cards here
   if (e.ctrlKey || e.altKey || (e.metaKey && e.key !== 'Enter')) return;
   const { items } = ui.server;
@@ -164,7 +168,7 @@ export function App() {
                 aria-label="Menu"
                 aria-expanded={menu}
                 aria-controls="side"
-                onClick={() => set({ menu: true })}
+                onClick={toSidebar}
                 className={cn(
                   'flex min-h-14.5 shrink-0 items-center p-1 md:hidden',
                   dialog?.kind === 'bar' && 'max-md:hidden', // the open bar needs the room
