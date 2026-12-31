@@ -87,19 +87,16 @@ def fetch() -> bool:
 
 def follow(ops: Ops) -> None:
     """Start an update if there is a new version. Only for those who do not work on cabana itself:
-    with a project for it, `start` updates after each merge."""
+    with a project for it, `start` updates after each merge. Raises CabanaError if it cannot look,
+    most likely because it is offline."""
     if os.environ.get("XPC_SERVICE_NAME") != service.LABEL:
         return
     home = ops.cfg.home
-    try:
-        if own_projects(ops) and followed() == "main":  # `start` sees no release
-            return
-        if not fetch():
-            return
-        new = git(config.REPO, "rev-parse", f"origin/{followed()}").strip()
-    except CabanaError as e:  # offline, most likely. It looks again later
-        print(f"Looking for a new version: {e}", file=sys.stderr, flush=True)
+    if own_projects(ops) and followed() == "main":  # `start` sees no release
         return
+    if not fetch():
+        return
+    new = git(config.REPO, "rev-parse", f"origin/{followed()}").strip()
     tried = home / "update.tried"
     if (tried.exists() and tried.read_text() == new) or not (held := lock(home, "update")):
         return

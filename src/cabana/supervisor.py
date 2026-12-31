@@ -23,7 +23,8 @@ QUIET_SECONDS = 30  # while it waits for you
 CLOUD_SECONDS = 10
 CHECK_SECONDS = 15  # between looks at which projects can run in the cloud
 PRUNE_SECONDS = 60 * 60  # between looks for old tool details to delete
-VERSION_SECONDS = 60 * 60  # between looks for a new version of cabana
+VERSION_SECONDS = 60 * 60  # between looks for a new version of cabana, with time asleep
+OFFLINE_SECONDS = 60  # before the next look if that one failed, as right after the computer wakes
 RETRY = timedelta(seconds=30)
 START_GRACE = timedelta(minutes=2)  # new chats read idle until the agent starts
 IDLE_POLLS = 4  # about 20s: a lead reads idle for 5s between a subagent's end and its wake-up
@@ -229,7 +230,8 @@ def watch_loop(ops: Ops) -> None:
     ops = Ops(ops.cfg, Store(ops.cfg.home / "cabana.db"), ops.runner, ops.cloud)
     seen: dict[int, str] = {}
     pace = Pace()
-    look = prune = 0.0
+    prune = looked = wait = 0.0
+    offline = ""
     while True:
         try:
             ops.approve_routine()
@@ -242,9 +244,16 @@ def watch_loop(ops: Ops) -> None:
             # An agent at work calls cabana, so a new version waits until all are done. Those in the
             # cloud do not.
             idle = not any(s["turn_open"] for s in ops.store.open_sessions())
-            if idle and time.monotonic() >= look:
-                look = time.monotonic() + VERSION_SECONDS
-                update.follow(ops)
+            # `monotonic` stands still while a Mac sleeps. Below 0, the clock was set back.
+            if idle and not 0 <= time.time() - looked < wait:
+                looked, wait = time.time(), VERSION_SECONDS
+                try:
+                    update.follow(ops)
+                    offline = ""
+                except CabanaError as e:
+                    wait = OFFLINE_SECONDS
+                    if offline != (offline := str(e)):  # an outage repeats, as above
+                        print(f"Looking for a new version: {e}", file=sys.stderr, flush=True)
         except Exception as e:  # noqa: BLE001 - this thread must outlive any one bad reply
             print(f"Pull request check: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
         time.sleep(PR_SECONDS)

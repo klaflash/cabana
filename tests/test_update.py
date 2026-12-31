@@ -269,7 +269,8 @@ def test_in_a_terminal_a_new_version_is_left_alone(friend, monkeypatch):
 def test_offline_it_looks_again_later(friend):
     friend.merged_upstream()
     sh("git", "remote", "set-url", "origin", str(friend.tmp / "gone"), cwd=friend.repo)
-    update.follow(friend.ops)
+    with pytest.raises(config.CabanaError):
+        update.follow(friend.ops)
     assert not friend.spawned and friend.error() is None
     sh("git", "remote", "set-url", "origin", str(friend.origin), cwd=friend.repo)
     update.follow(friend.ops)
@@ -291,11 +292,60 @@ def test_a_new_version_waits_for_the_agents(friend, monkeypatch, working):
     def end(seconds):
         raise Stop
 
-    clock = SimpleNamespace(sleep=end, monotonic=time.monotonic)
+    clock = SimpleNamespace(sleep=end, monotonic=time.monotonic, time=time.time)
     monkeypatch.setattr(supervisor, "time", clock)
     with pytest.raises(Stop):
         supervisor.watch_loop(friend.ops)
     assert bool(looked) != working
+
+
+def looks(friend, monkeypatch, clock, follow=lambda ops: None):
+    """When the loop looks for a new version, if each round is at the next time in `clock`."""
+
+    class Stop(Exception):
+        pass
+
+    looked, times = [], iter(clock)
+    at = [next(times)]
+
+    def sleep(seconds):
+        at[0] = next(times, None)
+        if at[0] is None:
+            raise Stop
+
+    def look(ops):
+        looked.append(at[0])
+        follow(ops)
+
+    monkeypatch.setattr(supervisor, "watch_prs", lambda *a: None)
+    monkeypatch.setattr(update, "follow", look)
+    # `monotonic` stands still, as while the computer sleeps.
+    fake = SimpleNamespace(sleep=sleep, monotonic=lambda: 1.0, time=lambda: at[0])
+    monkeypatch.setattr(supervisor, "time", fake)
+    with pytest.raises(Stop):
+        supervisor.watch_loop(friend.ops)
+    return looked
+
+
+def test_time_asleep_counts_towards_the_next_look(friend, monkeypatch):
+    start = 1_000_000
+    clock = [start, start + 3599, start + 3600, start + 3605]
+    assert looks(friend, monkeypatch, clock) == [start, start + 3600]
+
+
+def test_a_clock_that_was_set_back_does_not_stop_the_looks(friend, monkeypatch):
+    clock = [1_000_000, 500_000, 500_005]
+    assert looks(friend, monkeypatch, clock) == [1_000_000, 500_000]
+
+
+def test_a_failed_look_is_repeated_soon_and_logged_once(friend, monkeypatch, capsys):
+    def follow(ops):
+        raise config.CabanaError("offline")
+
+    start = 1_000_000
+    clock = [start, start + 5, start + 60, start + 65]
+    assert looks(friend, monkeypatch, clock, follow) == [start, start + 60]
+    assert capsys.readouterr().err.count("offline") == 1
 
 
 # the release branch

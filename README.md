@@ -107,7 +107,7 @@ With the name of an environment variable, `cabana` sets it to the task's folder 
 
 ## Later
 
-- Updates: `cabana` looks for a new release every hour and installs it once no agent is working. If you work on `cabana` itself, with a project for it, it updates after each merge instead. By hand: `git pull`, which runs `scripts/setup.sh` by itself.
+- Updates: `cabana` looks for a new release every hour, or on waking if the computer slept through that, and installs it once no agent is working. If you work on `cabana` itself, with a project for it, it updates after each merge instead. By hand: `git pull`, which runs `scripts/setup.sh` by itself.
 - Publish a version: `cabana release` moves the `release` branch up to `main` and tags it, like `release-2026-12-30-1743`. To see what a release brought, run `git fetch --tags`, then `git log --oneline <older tag>..<newer tag>`. Never commit to `release` itself.
 - To get every merge right away on a computer, run `git switch main && git pull && scripts/setup.sh` in its `cabana` folder. To go back, run `cabana release` first, then `git switch release && git pull && scripts/setup.sh`. Otherwise older code can meet a newer database.
 - Check this computer: `cabana doctor`.
