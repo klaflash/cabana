@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import tempfile
 import time
@@ -233,6 +234,18 @@ def test_a_new_version_replaces_the_host_once_idle(acp, home, lead, monkeypatch)
     until(lambda: host_pid(home) is None)
     acp.resume(lead)
     assert host_pid(home) != old
+
+
+def test_a_host_that_ends_answers_those_who_wait(acp, home, lead):
+    with socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(10)
+        s.connect(str(host.socket_path(home)))
+        assert acp._ask("retire", {}, 10) is True
+        with s.makefile("rw") as f:
+            f.write(json.dumps({"do": "status", "args": {}}) + "\n")
+            f.flush()
+            assert json.loads(f.readline()) == {"closing": True}
+    until(lambda: host_pid(home) is None)
 
 
 def test_a_lost_chat(acp, home, lead):

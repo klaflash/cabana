@@ -16,6 +16,7 @@ import threading
 import time
 import traceback
 from collections import deque
+from contextlib import suppress
 from pathlib import Path
 
 from cabana.config import lock
@@ -25,6 +26,7 @@ from cabana.runner.chats import LINE, PREFIX, Chat, now
 from cabana.runner.client import Agent
 from cabana.worktree import NO_PUSH
 
+LAST_SECONDS = 2  # for those who still wait when the host ends
 SAMPLE_SECONDS = 2  # between looks at what the agents started
 TOGETHER_SECONDS = 1  # sub-agents that end this close together wake the lead once
 CANCEL_SECONDS = 3  # for a turn to end by itself before its process is ended
@@ -322,6 +324,7 @@ class Host:
         self.home, self.env, self.version = home, clean_env(), version()
         self.lock = threading.Lock()
         self.closing = False
+        self.over = False  # retired: `serve` answers those who wait and ends
         self.busy = 0  # requests that must not be cut off
         self.lives: dict[str, Live] = {}
         for id_, meta in chats.read(home).items():
@@ -470,8 +473,10 @@ class Host:
             except (OSError, ValueError):
                 pass  # the caller is gone
         if retired:
-            socket_path(self.home).unlink(missing_ok=True)
-            os._exit(0)
+            self.over = True
+            # `serve` waits for a connection. This fails only if another one came first.
+            with suppress(OSError), socket.socket(socket.AF_UNIX) as wake:
+                wake.connect(str(socket_path(self.home)))
 
     def watch(self) -> None:
         while True:
@@ -495,9 +500,31 @@ class Host:
                 os.umask(old)
             server.listen(64)
             threading.Thread(target=self.watch, daemon=True).start()
-            while True:
+            answers: list[threading.Thread] = []
+
+            def take() -> None:
                 connection, _ = server.accept()
-                threading.Thread(target=self.answer, args=(connection,), daemon=True).start()
+                answers[:] = [x for x in answers if x.is_alive()]
+                answers.append(
+                    threading.Thread(target=self.answer, args=(connection,), daemon=True)
+                )
+                answers[-1].start()
+
+            while not self.over:
+                take()
+            # Whoever is connected by now hears that this host closes, and asks the next one.
+            # Without an answer they could not tell whether their request was carried out.
+            path.unlink(missing_ok=True)
+            server.setblocking(False)
+            try:
+                while True:
+                    take()
+            except BlockingIOError:
+                pass
+            end = time.monotonic() + LAST_SECONDS
+            for one in answers:
+                one.join(max(0, end - time.monotonic()))
+            os._exit(0)
 
 
 def main() -> None:
