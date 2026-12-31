@@ -40,12 +40,13 @@ By default, nothing is pushed until you approve. Under Settings > Pushes you can
 
 You are still asked if:
 
+- something you asked for failed its test, could not be tested or needs your eye (only in workflows that test it, like `verified`),
 - the agent names a major risk, shows a picture or mockup, or lists steps to do before merging,
 - it takes back what a finished task merged,
 - the project is not on GitHub or GitLab,
 - you wrote to the agent and it has not read that yet, or the push fails.
 
-You can change all but the last in `~/.cabana/automerge.md`: set a line in its header to `merge` instead of `ask`. It counts from the next push request. With `before_merge: merge`, work merges before you have done its steps. If the file has a mistake, everything in it asks, and Settings > Pushes says what is wrong.
+You can change all but the first and the last in `~/.cabana/automerge.md`: set a line in its header to `merge` instead of `ask`. It counts from the next push request. With `before_merge: merge`, work merges before you have done its steps. If the file has a mistake, everything in it asks, and Settings > Pushes says what is wrong.
 
 Under the header you can add rules in your own words:
 
@@ -85,7 +86,9 @@ Start an auditor, then ask the user which findings to fix. Report with `cabana d
 - `skills: false`: the lead loads no `cabana` skill first. Only for a file that explains everything itself, like `quick.md`.
 - `TASK` in the text becomes the task's ID.
 
-Sub-agent roles are files in `~/.cabana/agents/`, with the keys `description`, `model`, `step` (what its work is called) and `edits: true` if it changes the repository. Only one of those runs at a time in the task's folder. More can run beside it with `cabana subagent --worktree`, each in its own copy of the repository.
+Sub-agent roles are files in `~/.cabana/agents/`, with the keys `description`, `model`, `step` (what its work is called), `edits: true` if it changes the repository, and `proves: true` if it tests the result, like `verifier.md`. Only one that edits runs at a time in the task's folder. More can run beside it with `cabana subagent --worktree`, each in its own copy of the repository.
+
+`/verified` is for a change with several requirements, or one where you would not notice a mistake. A second, cheap agent turns your task, answers and messages into a checklist and tests each item. The lead fixes what failed, that is checked once more, and the push card shows every item with its evidence. It adds screenshots only if the project's README, `CLAUDE.md` or `AGENTS.md` says how to start its app. Your own workflow does the same if it has a step for a role with `proves: true`: `cabana` then refuses a push request until that role has tested its commit. Not in the cloud yet.
 
 `cabana workflows` lists them and says what is wrong with a file. An update never replaces a file you changed: it tells you there is a newer version. Delete your copy and run `cabana sync` to get the original back.
 

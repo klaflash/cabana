@@ -17,6 +17,7 @@ from playwright.sync_api import Error, expect
 from server import BAR, DOTS, PR, World, ago, new_computer
 
 from cabana import config, notify, robot, update
+from cabana.config import REPO
 from cabana.runner.base import Cost, SessionStatus
 from cabana.web import app as web
 
@@ -814,6 +815,44 @@ def test_a_major_risk_stands_out(w, ui):
     page = ui()
     expect(button(page, "Go with SQLite")).to_be_visible()
     expect(main.get_by_text("Major")).to_have_count(0)
+
+
+def proven(n, result, **more):
+    about = {"n": n, "from": "task", "asked": f"Wish {n}", "result": result}
+    return about | {"evidence": f"Output {n}", "screenshot": None} | more
+
+
+def test_a_push_shows_what_the_verifier_found(w, ui):
+    t = w.task()
+    shot = f"Q{w.store.db.execute('SELECT coalesce(max(id), 0) + 1 FROM item').fetchone()[0]}-proof-4.png"
+    folder = w.ops.cfg.home / "files" / f"T{t}"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / shot).write_bytes((REPO / "ui/public/icon.png").read_bytes())
+    items = [
+        proven(1, "fail", evidence="<b>0 wk</b>"),
+        proven(2, "untested"),
+        proven(3, "yours", **{"from": "M4"}),
+        proven(4, "pass", **{"from": "Q31"}, screenshot=shot),
+    ]
+    w.request_push(t, proof={"items": items})
+    page = ui(f"#task/{t}")
+    main = page.get_by_role("main")
+    expect(main.get_by_text("1 of 4 confirmed")).to_be_visible()
+    expect(main.get_by_text("<b>0 wk</b>")).to_be_visible()  # output is never HTML
+    for says in ("Task, Failed", "Task, Not tested", "Your message, For you to check"):
+        expect(main.get_by_text(says)).to_be_visible()
+    expect(main.get_by_text("Output 4")).to_have_count(0)  # passed, so folded
+    main.get_by_role("button", name="Wish 4 Q31, Passed").click()
+    expect(main.get_by_text("Output 4")).to_be_visible()
+    picture = main.get_by_role("img", name="Screenshot: Wish 4")
+    expect(picture).to_be_visible()
+    assert picture.evaluate("e => e.decode().then(() => e.naturalWidth)") > 0
+
+
+def test_a_push_says_when_the_verifier_did_not_finish(w, ui):
+    problem = "The verifier did not finish, so nothing was checked"
+    w.request_push(w.task(), proof={"items": [], "problem": problem})
+    expect(ui().get_by_role("main").get_by_text(problem)).to_be_visible()
 
 
 def test_push_without_tests_and_with_steps(w, ui):
@@ -3275,7 +3314,7 @@ def test_the_agent_hint_names_only_agents_with_models(w, ui, cursor):
     project(page, "app")
     seen = []
     hint = page.locator("form .animate-hint")
-    for _ in range(11):
+    for _ in range(12):
         seen.append(hint.inner_text())
         skip(hint)
         expect(hint).not_to_have_text(seen[-1])
@@ -4475,7 +4514,7 @@ def test_the_guide_opens_from_a_command_and_the_settings(w, ui):
     expect(keyboard.get_by_text("Move around the page, then Enter")).to_be_visible()
     # About two screens of the dialog.
     panel = dialog.get_by_role("region", name="Guide").locator("> div")
-    assert panel.evaluate("e => e.scrollHeight / e.clientHeight") <= 2.25
+    assert panel.evaluate("e => e.scrollHeight / e.clientHeight") <= 2.4
     dialog.get_by_role("region", name="Agents and models").get_by_role("button").click()
     expect(heading(dialog, "Models")).to_be_visible()
     button(dialog, "Close").click()

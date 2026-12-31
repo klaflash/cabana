@@ -289,6 +289,7 @@ def test_browser_shows_the_facts_and_approves(ops, task, tree, remote, host, sup
         "before_merge": None,
         "error": None,
         "ruling": None,
+        "proof": None,
         "undone": False,
     }
     assert item["decided"] == [{"code": "D1", "html": "Kept it simple"}]

@@ -50,6 +50,7 @@ const taskHints = (agents: string[], workflows: string[]) => [
   ...[
     ['quick', 'Type /quick for a small task, done as fast as possible'],
     ['simple', 'Type /simple to have the lead do it alone'],
+    ['verified', 'Type /verified to have a second agent test it against your request'],
     ['complex', 'Type /complex to plan, build and review'],
     ['epic', 'Type /epic for work too big for one agent session'],
   ].flatMap(([name, says]) => (workflows.includes(name) ? [says] : [])),

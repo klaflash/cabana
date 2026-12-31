@@ -37,7 +37,22 @@ export interface Push {
   error: string | null;
   before_merge: string | null; // HTML
   ruling?: { says: 'ask' | 'merge'; why: string } | null; // your own automerge rule that applied
+  proof?: Proof | null; // null: the workflow has no verifier
   undone?: boolean; // you took your approval back before it merged
+}
+
+/** What a second agent found when it tested the change against your request. */
+export interface Proof {
+  problem: string | null; // nothing was checked
+  items: ProofItem[]; // what needs you comes first
+}
+export interface ProofItem {
+  n: number;
+  from: string; // task, Q31 or M12
+  asked: string; // your words
+  result: 'fail' | 'untested' | 'yours' | 'pass';
+  evidence: string; // program output, so plain text
+  screenshot: string | null;
 }
 
 /** A risk or decision, numbered within its task so you can refer to it. */

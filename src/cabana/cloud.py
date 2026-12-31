@@ -255,7 +255,7 @@ def start(ops: "Ops", task_id: int, text: str | None = None) -> str:
     it continues for an agent that is gone. Safe to repeat: it never starts two."""
     store, t = ops.store, ops.store.task(task_id)
     ready(ops, t["project"])
-    project, files = ops._setup(t), ops.files(task_id)
+    project, files = ops._setup(t), ops.files(task_id).for_cloud()
     url, repo, branch = address(project), project.path, ops.branch_name(t)
     model = t["lead"] or project.models[files.setting(t["workflow"])]
     fetch(repo, project.base)

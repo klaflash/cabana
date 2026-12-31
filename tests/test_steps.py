@@ -340,3 +340,15 @@ def test_a_late_look_does_not_restart_a_finished_task(ops, task):
     ops.done(task)
     ops.store.stage(task, "Build")
     assert [e["body"] for e in ops.store.events(task, "stage")] == ["Build", ""]
+
+
+def test_a_verified_task_with_a_recheck(ops, task, seen):
+    begin(ops, task, "verified")
+    end = "-Run tests, -Your approval"
+    assert seen() == f">Build, -Verify, -Fix what failed, {end}"
+    first = ("Verifier", "done")
+    assert seen(("Verifier", "working")) == f"+Build, >Verify, -Fix what failed, {end}"
+    assert seen(first) == f"+Build, +Verify, >Fix what failed, {end}"
+    again = f"+Build, +Verify, >Verify, -Fix what failed, {end}"
+    assert seen(first, ("Verifier", "working")) == again
+    assert seen(first, first) == f"+Build, +Verify, +Verify, >Fix what failed, {end}"

@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 from conftest import sh
+from fastapi.testclient import TestClient
 
 from cabana import cloud, forge, prompts, undo
 from cabana.config import CabanaError
@@ -15,9 +16,10 @@ from cabana.runner.base import RunnerError, SessionLost, SessionStatus
 from cabana.runner.cursor_cloud import CursorCloud, KeyRefused, Refused
 from cabana.store import Store
 from cabana.supervisor import Supervisor
-from cabana.web.app import view
+from cabana.web.app import create_app, view
 from cabana.worktree import git
 
+HOST = "http://127.0.0.1:4317"
 KEY = "key_never-shown-anywhere"
 ASK = {
     "kind": "ask",
@@ -822,3 +824,24 @@ def test_a_rejected_reply_goes_back_while_the_rest_is_held(world):
     world.end({"kind": "nonsense"})
     world.watch.round()
     assert "Your report was rejected" in world.agent.runs[-1]["text"]
+
+
+def test_a_workflow_with_a_verifier_does_not_run_there(world, monkeypatch, sup):
+    monkeypatch.setattr(cloud, "ready", lambda *a: None)
+    with pytest.raises(CabanaError, match="does not run in the cloud"):
+        world.start(workflow="verified")
+    web = TestClient(create_app(sup), base_url=HOST, headers={"Origin": HOST})
+    data = {"title": "x", "project": "app", "workflow": "verified", "cloud": True}
+    assert "does not run in the cloud" in web.post("/api/tasks", json=data).text
+    world.start()
+    first = world.agent.runs[0]["text"]
+    assert (
+        "- complex:" in first
+        and "- verified:" not in first
+        and "<workflow name='verified'>" not in first
+    )
+    assert "- verifier:" not in first and "verifier" not in json.dumps(
+        world.agent.body["customSubagents"]
+    )
+    with pytest.raises(CabanaError, match="does not run in the cloud"):
+        world.ops.choose_workflow(world.task, "verified")

@@ -216,6 +216,13 @@ def show_item(store: Store, i) -> None:
         passed = ", ".join(f"{c} passed" for c in p["checks"]) or "No tests configured"
         size = f"{p['files']} files, +{p['added']} -{p['removed']}"
         print(f"  {passed}. {size}. Commit {p['commit'][:7]}")
+        if proof := p.get("proof"):
+            confirmed = sum(x["result"] == "pass" for x in proof["items"])
+            print(f"  {proof.get('problem') or f'{confirmed} of {len(proof["items"])} confirmed'}")
+            for x in proof["items"]:
+                print(f"    {x['result']}: {x['asked']} ({x['from']})")
+                if x["result"] != "pass":
+                    print(f"      {x['evidence']}")
         if p.get("error"):
             what = "PR" if p.get("pushed") else "Merge" if p.get("local") else "Push"
             print(f"  {what} failed: {p['error']}")
@@ -473,6 +480,7 @@ def run(a) -> None:
                 workflows.Catalog(cfg.home).workflow(a.workflow)  # refuses an unknown one
             if a.cloud:
                 cloud.ready(ops, project)
+                workflows.Catalog(cfg.home).check_cloud(a.workflow)
             with store.tx():
                 task_id = store.new_task(
                     *(a.title, project, a.body),

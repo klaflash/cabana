@@ -155,7 +155,15 @@ def view_push(now: Settings, t, p: dict) -> dict:
         "ruling": rule if (rule := p.get("ruling")) and rule["says"] != "none" else None,
         "undone": p.get("undone", False),
         "before_merge": render(p["before_merge"]) if p.get("before_merge") else None,
+        "proof": view_proof(t["id"], p.get("proof")),
     }
+
+
+def view_proof(task_id: int, proof: dict | None) -> dict | None:
+    if not proof:
+        return None
+    items = [i | {"screenshot": visual_url(task_id, i["screenshot"])} for i in proof["items"]]
+    return {"problem": proof.get("problem"), "items": items}
 
 
 def view_points(points: list[dict] | None) -> list[dict] | None:
@@ -847,7 +855,7 @@ def create_app(supervisor: Supervisor) -> FastAPI:
     @app.get("/files/{folder}/{name}")
     def visual(folder: str, name: str):
         if not re.fullmatch(r"T\d+", folder) or not re.fullmatch(
-            r"Q\d+(-([a-d]|\d+))?\.(html|png|svg)", name
+            r"Q\d+(-([a-d]|(proof-)?\d+))?\.(html|png|svg)", name
         ):
             raise HTTPException(404)
         path = cfg.home / "files" / folder / name
@@ -963,6 +971,7 @@ def create_app(supervisor: Supervisor) -> FastAPI:
                 workflows.Catalog(cfg.home).workflow(body.workflow)  # refuses an unknown one
             if body.cloud:
                 cloud.ready(ops, body.project)
+                workflows.Catalog(cfg.home).check_cloud(body.workflow)
             with ops.store.tx():
                 # The first line names the task until it has a short name.
                 title, _, rest = body.title.strip().partition("\n")

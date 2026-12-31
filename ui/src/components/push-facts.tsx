@@ -1,5 +1,6 @@
 import type { Push } from '@/api';
 import { Icon } from '@/components/icons';
+import { Proof } from '@/components/proof';
 import { Md, Sub } from '@/components/text';
 
 export function Checks({ push: { checks, files, added, removed } }: { push: Push }) {
@@ -24,7 +25,7 @@ export function Checks({ push: { checks, files, added, removed } }: { push: Push
 
 /** On the task page the checks sit next to Merge and the commit is in the task menu. */
 export function PushFacts({ push, review = false }: { push: Push; review?: boolean }) {
-  const { commit, error, before_merge, local, repo, more, ruling, review_reason } = push;
+  const { commit, error, before_merge, local, repo, more, ruling, review_reason, proof } = push;
   return (
     <>
       {review && review_reason && (
@@ -47,6 +48,7 @@ export function PushFacts({ push, review = false }: { push: Push; review?: boole
           <span className="font-label">Your automerge rule says {ruling.says}:</span> {ruling.why}
         </p>
       )}
+      {proof && <Proof proof={proof} />}
       {before_merge && (
         <div className="mt-8">
           <Sub className="mb-1.5 text-sm/5 font-label">{local && !review ? 'Do this before you approve' : 'Do this before merging'}</Sub>

@@ -326,3 +326,29 @@ def test_the_command_line_sets_it(ops, monkeypatch, repo, capsys):
     monkeypatch.setenv("AO_SESSION_ID", "s1")
     with pytest.raises(CabanaError, match="for the user"):
         cli.run(cli.parser().parse_args(["new", "Fix it", "-p", "app", "--automerge"]))
+
+
+@pytest.mark.parametrize("rule", [False, True])
+@pytest.mark.parametrize("result", ["pass", "fail", "untested", "yours", None])
+def test_what_is_not_confirmed_asks(ops, task, tree, remote, host, result, rule):
+    from test_proof import item, verify
+
+    turn_on(ops, task)
+    ops.store.set("task", task, workflow="verified")
+    said = {}
+    if rule:  # yours says merge, and cannot override it
+        text = "Merge everything."
+        ops.cfg.home.mkdir(exist_ok=True)
+        (ops.cfg.home / "automerge.md").write_text(f"---\nrevert: ask\n---\n{text}\n")
+        known = automerge.code(text, datetime.now())
+        said = {"automerge": {"rules": known, "says": "merge", "why": "It says so"}}
+    if result:
+        verify(ops, task, item(1), item(2, result))
+    else:
+        verify(ops, task)
+        verify(ops, task)
+    q = ops.request_push(task, request(**said))
+    p = json.loads(ops.store.item(q)["payload"])
+    assert automatic(ops.store.item(q)) is (result == "pass")
+    why = "1 of 2 items is not confirmed." if result else "did not finish"
+    assert result == "pass" or why in p["review_reason"]

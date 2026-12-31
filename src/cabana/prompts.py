@@ -82,9 +82,10 @@ def subagent(
     job: str,
     worktree: bool = False,
     repos: list[str] | None = None,
+    proof: str = "",
 ) -> str:
     """The whole brief. A subagent knows nothing else about the task. `repos` describes each
-    repository, if the task has several."""
+    repository, if the task has several. `proof` is what only a role that tests the result gets."""
     checks = ", ".join(f"`{c}`" for c in [*project.test, *project.lint]) or "none configured"
     place = (
         "in your own worktree and branch, while others may change other parts in theirs. Commit "
@@ -108,8 +109,45 @@ def subagent(
     )
     if repos:
         where += "\n\nThe task changes several repositories:\n" + "\n".join(repos)
+    if proof:
+        rules += f"\n\n{proof}"
     return "\n\n".join(
         [role.text, rules, where, context(store, task_id), f"# Your job\n{job.strip()}"]
+    )
+
+
+def asked(store: Store, task_id: int) -> str:
+    """Everything the user said they want, in their own words and each under its code."""
+    t = store.task(task_id)
+    out = [("", f"## task\n{t['title']}\n\n{t['body']}".strip())]
+    answered = store.answered(task_id)
+    changed = {json.loads(i["payload"] or "{}").get("reverses") for i in answered}
+    for i in answered:
+        approved = i["kind"] == "push" and i["answer"].startswith(("Approved. ", "Merged into "))
+        if i["id"] in changed or approved:
+            continue
+        said = f"## Q{i['id']}\nThe agent: {i['title']}\n{i['brief']}\n\nThe user: {i['answer']}"
+        out.append((i["answered_at"], said))
+    out += [(m["created_at"], f"## M{m['id']}\n{m['body']}") for m in store.notes(task_id)]
+    return "\n\n".join(text for _, text in sorted(out, key=lambda x: x[0]))
+
+
+PROOF_FORMAT = (
+    '{"items": [{"n": 1, "from": "Q31", "asked": "Hidden at 0", "result": "pass", '
+    '"evidence": "...", "screenshot": "/absolute/path.png"}]}'
+)
+
+
+def checklist(store: Store, task_id: int, file: Path, failed: list[dict]) -> str:
+    """What the verifier gets beside the task. `failed` is what a recheck is about."""
+    save = f"Save your result as {file}, as JSON in this format:\n\n```json\n{PROOF_FORMAT}\n```"
+    if not failed:
+        return f"{save}\n\n# What the user asked for, oldest first\n\n{asked(store, task_id)}"
+    keys = ("n", "from", "asked", "evidence")
+    listed = json.dumps([{k: i[k] for k in keys} for i in failed], indent=2, ensure_ascii=False)
+    return (
+        f"{save}\n\n# Recheck\n\nThese items failed before, with that evidence. The lead has changed "
+        f"the code since. Test only these again, under the same numbers:\n\n```json\n{listed}\n```"
     )
 
 

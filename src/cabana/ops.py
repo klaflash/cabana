@@ -13,7 +13,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from cabana import automerge, cloud, config, forge, local, projects, prompts, repos, revert
+from cabana import automerge, cloud, config, forge, local, projects, prompts, proof, repos, revert
 from cabana.config import FAST_MODE, CabanaError, Config, Project, agents_known, locked
 from cabana.runner import chats
 from cabana.runner.base import (
@@ -39,6 +39,7 @@ SECOND_SECONDS = 15  # a new pull request can get more checks than its commit ha
 LATE_SECONDS = 120  # after a merge, keep looking for a check this long, also once the task is done
 IN_USE = timedelta(hours=1)  # how long a merged branch waits for its folder to go
 KEEP_DETAILS = timedelta(days=30)  # after its task ended, for the tool details of a chat
+REJECTED = "Push request rejected. "
 INTERRUPT_SECONDS = 10  # for an interrupted agent to stop working
 SEND_BYTES = 4000  # of messages that go out as one. `ao send` refuses much more
 CLOUD_LOG = (
@@ -154,6 +155,7 @@ class Ops:
         files = Catalog(self.cfg.home).copy_to(kept)  # later changes are for later tasks
         try:
             if t["cloud"]:
+                files.check_cloud(t["workflow"])
                 return cloud.start(self, task_id)
             return self._spawn(task_id, prompts.start(self.store, task_id, files, self._setup(t)))
         except BaseException:
@@ -174,6 +176,12 @@ class Ops:
         flow = self.files(task_id).workflow(name)
         if not flow.auto:
             raise CabanaError(f"Only the user chooses {name}.")
+        t = self.store.task(task_id)
+        if t["cloud"]:
+            self.files(task_id).check_cloud(name)
+        now_on = self.files(task_id).workflows.get(t["workflow"])
+        if now_on and now_on.proves and name != now_on.name and proof.runs(self.store, task_id):
+            raise CabanaError(f"T{task_id} has been checked, so it stays on {now_on.name}.")
         self.store.choose_workflow(task_id, name)
         return prompts.instructions(flow, task_id)
 
@@ -1141,6 +1149,9 @@ class Ops:
         if self.store.pending(task_id):
             payload["review_reason"] = "The agent has not read your latest message yet."
             return False
+        if why := proof.unconfirmed(payload.get("proof")):  # your own rules cannot override it
+            payload["review_reason"] = why
+            return False
         found = {
             "major_risk": payload["major"],
             "visual": visual,
@@ -1878,9 +1889,12 @@ class Ops:
         files = self.files(task_id)
         does = files.role(role)
         editors = {r.label for r in files.roles.values() if r.edits}
+        provers = {r.label for r in files.roles.values() if r.proves}
         doing = " ".join(doing.split())
         if not doing or not job.strip():
             raise CabanaError("Say what it is doing in a few words, and send its job on stdin.")
+        if does.proves and worktree:
+            raise CabanaError(f"The {role} checks your own folder. Start it without --worktree.")
         t = self._named_task(task_id)
         for a in self.runner.subagents():
             if a.id == parent:
@@ -1889,6 +1903,10 @@ class Ops:
             other = a.name.partition(": ")[0]
             if busy and does.edits and other in editors and not worktree:
                 raise CabanaError(f"{other} is already running. End your turn and wait for it.")
+            # What it tests must not change under it.
+            clash = provers if does.edits else provers | editors if does.proves else ()
+            if busy and other in clash:
+                raise CabanaError(f"{other} is still running. End your turn and wait for it.")
         flow = files.workflows.get(t["workflow"])
         splits = flow and any(s.parts and s.role == does.name for s in flow.steps)
         if worktree and splits and not self.store.events(task_id, "parts"):
@@ -1897,13 +1915,46 @@ class Ops:
                 f"`cabana parts T{task_id}` with one `ROUND: name` per line on stdin. "
                 'Then start each builder as "part N: name".'
             )
-        folder = self.cfg.home / "files" / f"T{task_id}" / "work"
+        folder = self._work(task_id)
         folder.mkdir(parents=True, exist_ok=True)
         project = self._setup(t)
+        run, checks = None, ""
+        if does.proves:
+            commits = {}
+            for name, tree in self._folders(t).items():
+                self._clean(tree, "Commit it first, so that what is checked is what you push")
+                commits[name] = git(tree, "rev-parse", "HEAD").strip()
+            run, failed = proof.next_run(self.store, task_id, folder, commits)
+            file = proof.path(folder, run["n"])
+            file.unlink(missing_ok=True)
+            checks = prompts.checklist(self.store, task_id, file, failed)
         others = [] if worktree else self._repo_lines(t)
-        brief = prompts.subagent(self.store, task_id, does, project, folder, job, worktree, others)
+        brief = prompts.subagent(
+            *(self.store, task_id, does, project, folder, job, worktree, others), proof=checks
+        )
         model = project.models[does.model]
         self.runner.start_subagent(project, f"{does.label}: {doing}", brief, model, worktree)
+        if run:
+            self.store.event(task_id, "proof", json.dumps(run))
+
+    def _work(self, task_id: int) -> Path:
+        """Where the task's agents keep their notes."""
+        return self.cfg.home / "files" / f"T{task_id}" / "work"
+
+    def _proof(self, t, project: str, commit: str) -> dict | None:
+        """What the push card shows of the tests against your request, if the workflow has them."""
+        files = self.files(t["id"])
+        flow = files.workflows.get(t["workflow"])
+        if not flow or not flow.proves or t["cloud"] or revert.running(self.store, t):
+            return None
+        role, s = files.role(flow.proves), self.store.session(t["id"])
+        busy = s and any(
+            a.parent == s["runner_id"]
+            and a.state not in FINISHED
+            and a.name.partition(": ")[0] == role.label
+            for a in self.runner.subagents()
+        )
+        return proof.of_push(self.store, t, self._work(t["id"]), project, commit, role, bool(busy))
 
     def show(self, item_id: int) -> str:
         """Put a question's visuals in the agent's own chat. Returns what to tell the agent."""
@@ -2026,7 +2077,7 @@ class Ops:
             judged = automerge.load(self.cfg.home).text
             ruling = automerge.verdict(judged, name, q.get("automerge")) if judged else None
         with self._tree(t, q) as tree:
-            self._clean(tree, "Commit or remove it, then retry")
+            self._clean(tree, "Commit or remove it, then retry", REJECTED)
             commit = git(tree, "rev-parse", "HEAD").strip()
             alone = local.no_remote(project.path)
             size = diff_size(tree, project.base, alone)
@@ -2034,6 +2085,7 @@ class Ops:
                 raise CabanaError(
                     "Push request rejected: the branch changes nothing. Use `cabana done-step`."
                 )
+            proven = self._proof(t, name, commit)
             checks = [("Tests", c) for c in project.test] + [("Lint", c) for c in project.lint]
             session = self.store.session(task_id)
             if session and checks:
@@ -2050,7 +2102,7 @@ class Ops:
             finally:
                 if session:
                     self.store.set("session", session["id"], checks_pid=None)
-            self._clean(tree, "The test or lint commands left it")
+            self._clean(tree, "The test or lint commands left it", REJECTED)
             if git(tree, "rev-parse", "HEAD").strip() != commit:
                 raise CabanaError(
                     "Push request rejected: the branch moved during the tests. Retry."
@@ -2063,6 +2115,8 @@ class Ops:
             payload |= {"try_it": try_it.strip(), "before_merge": before_merge.strip()}
             if ruling:
                 payload["ruling"] = ruling
+            if proven:
+                payload["proof"] = proven
             if alone:
                 payload["local"] = project.base
             if several:
@@ -2088,6 +2142,11 @@ class Ops:
                 task_id, "push", title.strip(), brief, payload=json.dumps(payload)
             )
             self.store.set("item", item_id, visual=self._keep(task_id, f"Q{item_id}", visual))
+            if proven:
+                for x in proven["items"]:
+                    shot = Path(x["screenshot"]) if x["screenshot"] else None
+                    x["screenshot"] = self._keep(task_id, f"Q{item_id}-proof-{x['n']}", shot)
+                self.store.set("item", item_id, payload=json.dumps(payload))
             return item_id
 
     def _which_repo(self, t, name, last) -> bool:
@@ -2131,9 +2190,9 @@ class Ops:
         project = self.cfg.projects.get(t["project"])
         return self.runner.url(project, s["runner_id"]) if project else None
 
-    def _clean(self, tree: Path, hint: str) -> None:
+    def _clean(self, tree: Path, hint: str, what: str = "") -> None:
         if changes := git(tree, "status", "--porcelain").rstrip():
-            raise CabanaError(f"Push request rejected: uncommitted work. {hint}.\n{changes[:1000]}")
+            raise CabanaError(f"{what}There is uncommitted work. {hint}.\n{changes[:1000]}")
 
     def _agent_task(self, task_id: int):
         t = self.store.task(task_id)

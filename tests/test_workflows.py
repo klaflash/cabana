@@ -40,9 +40,10 @@ def audit(ops):
 def test_what_cabana_ships_is_valid():
     files = Catalog(REPO)
     assert files.problems == []
-    assert list(files.workflows) == ["quick", "simple", "complex", "epic"]
-    assert [w.name for w in files.for_lead()] == ["simple", "complex", "epic"]
+    assert list(files.workflows) == ["quick", "simple", "verified", "complex", "epic"]
+    assert [w.name for w in files.for_lead()] == ["simple", "verified", "complex", "epic"]
     assert files.workflows["quick"].model == "quick"
+    assert [w.name for w in files.workflows.values() if w.proves] == ["verified"]
     assert files.workflows["complex"].steps[0] == Step("Plan", "planner", ask=True, optional=True)
     assert files.workflows["epic"].steps[:2] == (
         Step("Plan", "planner", ask=True),
@@ -129,6 +130,11 @@ def test_only_one_editing_role_at_a_time(ops, task):
         ("mine", "---\ndescription: x\nmodel: gpt\n---\nDo", "model must be one of"),
         ("mine", "---\ndescription: x\nauto: maybe\n---\nDo", "auto must be true or false"),
         ("mine", "---\ndescription: x\nsteps:\n  - A (painter)\n---\nDo", "agents/: painter"),
+        (
+            "mine",
+            "---\ndescription: x\nsteps:\n  - A (verifier, optional)\n---\nDo",
+            "optional step",
+        ),
         ("mine", "---\ndescription: x\nsteps:\n  - A (parts)\n---\nDo", "parts but no role"),
         ("mine", "---\ndescription: x\nsteps:\n  - A\n  - A\n---\nDo", "same name"),
         ("save", "---\ndescription: x\n---\nDo", "another command"),
@@ -138,7 +144,13 @@ def test_only_one_editing_role_at_a_time(ops, task):
 def test_a_bad_file_says_why_and_stops_nothing(ops, sup, name, text, problem):  # noqa: F811
     put(ops.cfg.home, f"workflows/{name}.md", text)
     state = view(ops, sup)
-    assert [w["name"] for w in state["workflows"]] == ["quick", "simple", "complex", "epic"]
+    assert [w["name"] for w in state["workflows"]] == [
+        "quick",
+        "simple",
+        "verified",
+        "complex",
+        "epic",
+    ]
     [said] = state["workflow_problems"]
     assert said.startswith(f"workflows/{name}.md") and problem in said
 
@@ -191,3 +203,16 @@ def test_the_list(ops, audit, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "quick: As fast as possible (only you choose it)" in out
     assert "audit: Audit and report" in out
+
+
+def test_a_role_cannot_both_edit_and_prove(ops):
+    both = "---\ndescription: x\nedits: true\nproves: true\n---\nDo"
+    put(ops.cfg.home, "agents/both.md", both)
+    [problem] = Catalog(ops.cfg.home).problems
+    assert "both edits and proves" in problem
+
+
+def test_a_role_of_yours_can_prove(ops):
+    put(ops.cfg.home, "agents/tester.md", "---\ndescription: x\nproves: true\n---\nTest it")
+    put(ops.cfg.home, "workflows/mine.md", "---\ndescription: x\nsteps:\n  - T (tester)\n---\nDo")
+    assert Catalog(ops.cfg.home).workflow("mine").proves == "tester"

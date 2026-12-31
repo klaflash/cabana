@@ -8,14 +8,15 @@ import hashlib
 import json
 import re
 import shutil
-from dataclasses import dataclass
+from copy import copy
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from cabana.config import REPO, ROLES, CabanaError
 
 KINDS = ("workflows", "agents")
 AUTOMERGE = "automerge.md"  # copied like them (automerge.py)
-ORDER = ("quick", "simple", "complex", "epic")  # then your own, by name
+ORDER = ("quick", "simple", "verified", "complex", "epic")  # then your own, by name
 # Other commands in the bar, and "auto", which means that the lead chooses.
 TAKEN = {
     *("auto", "automerge", "ask", "cloud", "mockup", "model", "name", "save", "done", "guide"),
@@ -49,6 +50,7 @@ class Workflow:
     skills: bool  # false: the first message holds all the lead needs, so it loads no skill
     steps: tuple[Step, ...]
     text: str
+    proves: str | None = None  # the role whose result a push request needs (proof.py)
 
     @property
     def label(self) -> str:
@@ -63,6 +65,7 @@ class Role:
     step: str  # what its work is called on the task page
     edits: bool  # it changes the repository, so only one such runs in the lead's folder
     text: str
+    proves: bool = False  # it tests the result, and a push request needs what it found
 
     @property
     def label(self) -> str:
@@ -164,9 +167,12 @@ def role_of(path: Path) -> Role:
         model=h.model("strong", ROLES),  # not quick, which belongs to one agent
         step=h.text("step", name.replace("-", " ").capitalize()),
         edits=h.flag("edits", False),
+        proves=h.flag("proves", False),
         text=text,
     )
     h.end()
+    if role.edits and role.proves:
+        raise CabanaError("cannot have both edits and proves.")
     if name == "lead":
         raise CabanaError("cannot be called lead.")
     return role
@@ -192,11 +198,14 @@ def workflow_of(path: Path, roles: dict[str, Role]) -> Workflow:
         raise CabanaError(f"cannot be called {path.stem}, which is another command.")
     if unknown := [s.role for s in steps if s.role and s.role not in roles]:
         raise CabanaError(f"names a role without a working file in agents/: {', '.join(unknown)}.")
+    proving = [s for s in steps if s.role and roles[s.role].proves]
+    if any(s.optional for s in proving):
+        raise CabanaError("has an optional step for a role that proves the result.")
     names = [s.name for s in steps]
     used = [s.role for s in steps if s.role]
     if len({*names}) < len(names) or len({*used}) < len(used):
         raise CabanaError("has two steps with the same name or role.")
-    return flow
+    return replace(flow, proves=proving[0].role if proving else None)
 
 
 class Catalog:
@@ -254,6 +263,17 @@ class Catalog:
 
     def for_lead(self) -> list[Workflow]:
         return [w for w in self.workflows.values() if w.auto]
+
+    def for_cloud(self) -> "Catalog":
+        """Without what needs a proof, whose result cabana reads from this computer."""
+        out = copy(self)
+        out.workflows = {n: w for n, w in self.workflows.items() if not w.proves}
+        out.roles = {n: r for n, r in self.roles.items() if not r.proves}
+        return out
+
+    def check_cloud(self, name: str | None) -> None:
+        if name in self.workflows and self.workflows[name].proves:
+            raise CabanaError(f"{name} does not run in the cloud yet. Pick another workflow.")
 
     def copy_to(self, folder: Path) -> "Catalog":
         """Keep all files as they are now. The lead may choose its workflow later."""
