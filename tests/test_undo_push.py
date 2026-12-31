@@ -407,3 +407,12 @@ def test_change_decision_waits_for_a_merge_under_way(ops, task, github, sup, mon
     [told] = ops.store.pending(task)
     assert "decided by" in told["body"] and url not in told["body"]  # it merged, so not "open"
     assert github.prs[url]["state"] == "merged"
+
+
+def test_a_chat_that_had_ended_is_not_told_it_was_stopped(ops, task, github, sup):
+    q, _ = ship(ops, task)
+    assert ops.store.session(task)["closed_at"]
+    undo.undo(ops, q)
+    ops.answer(q, "Add tests")
+    sent = deliver(ops, sup)
+    assert "Add tests" in sent and "stopped your last turn" not in sent

@@ -4,6 +4,8 @@ import pytest
 from playwright.sync_api import expect
 from test_ui import button, card, opened, option, ui, w  # noqa: F401
 
+from cabana import prompts
+
 
 def toast(page):
     return page.locator("[data-sonner-toast]")
@@ -217,3 +219,17 @@ def test_the_row_and_the_buttons_fit_a_narrow_window(w, ui, page, width):  # noq
     button(page, "Change decision").click()
     choices(page).get_by_role("radio", name="Postgres").click()
     fits(button(page, "Keep it"), button(page, "Change to Postgres"))
+
+
+def test_a_note_below_an_option_keeps_both(w, ui):  # noqa: F811
+    t = w.task()
+    q = w.ask(t, "Which store?")
+    w.ops.answer(q, prompts.option_text(w.store.item(q), "a") + "\n\nOnly for now")
+    w.ask(t, "Which cache?", ("Memory", "Disk"))
+    page = ui(f"#task/{t}")
+    decision(page, "Which store?")
+    main = page.get_by_role("main")
+    expect(main.get_by_text("SQLite: Only for now")).to_be_visible()
+    expect(main.get_by_text("Only for now", exact=True)).to_be_visible()
+    button(page, "Change decision").click()
+    expect(main.get_by_text("Your choice until now")).to_be_visible()

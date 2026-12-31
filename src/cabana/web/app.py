@@ -197,11 +197,12 @@ def view_item(ops: Ops, i) -> dict:
 def view_answered(ops: Ops, i) -> dict:
     """A card you answered, to read again."""
     keys = [o["key"] for o in json.loads(i["options"])]
+    said = i["answer"].partition("\n\n")[0]  # anything you typed is below the option's text
     offered = undo.offers(ops.store, i)
     return view_item(ops, i) | {
         "answer": i["answer"],
         "answered_at": i["answered_at"],
-        "picked": next((k for k in keys if prompts.option_text(i, k) == i["answer"]), None),
+        "picked": next((k for k in keys if prompts.option_text(i, k) == said), None),
         "can_undo": offered == "undo",
         "can_change": offered == "change",
         "changed_in": undo.changed_in(ops.store, i),

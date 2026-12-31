@@ -1591,8 +1591,8 @@ class Ops:
 
     def _joined(self, messages: list, s) -> str:
         # While the rest is held, a follow-up must not tell the agent to carry on. The delivery that
-        # releases the rest says that you stopped it.
-        stopped = bool(s and s["stopped"] and not s["held_at"])
+        # releases the rest says that you stopped it. A closed chat had no turn to stop.
+        stopped = bool(s and s["stopped"] and not s["held_at"] and not s["closed_at"])
         return prompts.together([self._text(m) for m in messages], stopped)
 
     def _text(self, message) -> str:

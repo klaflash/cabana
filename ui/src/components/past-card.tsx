@@ -17,8 +17,11 @@ import { act, useUi } from '@/state';
 const pickedOf = (i: Answered) => i.options.find((o) => o.key === i.picked);
 const prOf = (i: Answered) => i.push && /^Approved\. (https:\S+)$/.exec(i.answer)?.[1];
 const approvedOf = (i: Answered) => (i.push?.automatic ? 'Approved automatically' : 'Approved');
+/** What you typed: below the option you picked, or your whole answer. */
+const typedOf = (i: Answered) => (pickedOf(i) ? i.answer.split('\n\n').slice(1).join('\n\n') : i.answer);
 /** Your answer, in one line. */
-const saidOf = (i: Answered) => (prOf(i) ? approvedOf(i) : (pickedOf(i)?.label ?? i.answer));
+const saidOf = (i: Answered) =>
+  prOf(i) ? approvedOf(i) : [pickedOf(i)?.label, typedOf(i)].filter(Boolean).join(': ');
 
 /** Changing the answer of a card: the options can be picked again, with keys as on an open card. */
 function useChange(i: Answered) {
@@ -73,7 +76,7 @@ export function PastCard({ card: i, open = false }: { card: Answered; open?: boo
   const ui = useUi();
   const change = useChange(i);
   const busy = ui.busy.has(i.id);
-  const picked = pickedOf(i);
+  const typed = typedOf(i);
   const pr = prOf(i);
   const approved = approvedOf(i);
   const merged = !!i.push?.local && /^Merged into \S+ as [0-9a-f]+\.$/.test(i.answer);
@@ -127,7 +130,7 @@ export function PastCard({ card: i, open = false }: { card: Answered; open?: boo
             <span className="text-sm">{i.answer}</span>
           </div>
         ) : (
-          !picked && <Yours>{i.answer}</Yours>
+          typed && <Yours>{typed}</Yours>
         )}
         {(i.can_undo || i.can_change) && (
           <div data-row className="mt-5 flex flex-wrap items-center gap-x-3.5 gap-y-2">
