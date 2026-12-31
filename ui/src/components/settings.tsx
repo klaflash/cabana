@@ -83,6 +83,7 @@ function Choice({ look, label, of }: { look: 'theme' | 'counts'; label: string; 
 }
 
 const ASKS: Values = [['false', 'Ask me'], ['true', 'Automerge']];
+const LIST = new Intl.ListFormat('en-US');
 /** Whether routine pushes merge without asking, in all projects and in each one. */
 function Pushes() {
   const [saved, setSaved] = useState<Saved['automerge']>();
@@ -104,10 +105,13 @@ function Pushes() {
         <Segments label="Routine pushes" value={`${saved.all}`} of={ASKS} onPick={(v) => void pick(null, v)} />
       </Row>
       <p className="text-sm/5 text-muted-foreground">
-        With automerge, work is pushed and merges once its checks pass. You are still asked if it has a major risk, a
-        picture or mockup, or steps to do first, and in projects without GitHub or GitLab. For one task, type /automerge
-        or /ask.
+        With automerge, work is pushed and merges once its checks pass. You are still asked about{' '}
+        {LIST.format([...saved.asks, 'a message the agent has not read'])}. Change that in{' '}
+        <code className="font-mono text-xs">~/.cabana/automerge.toml</code>. For one task, type /automerge or /ask.
       </p>
+      {saved.problem && (
+        <p role="status" className="text-sm/5 text-pretty wrap-anywhere text-bad">{saved.problem}</p>
+      )}
       {names.length > 0 && (
         <div className="grid gap-3.5 border-t pt-4">
           {names.length > 1 && (

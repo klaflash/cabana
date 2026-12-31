@@ -20,7 +20,18 @@ from fastapi.staticfiles import StaticFiles
 from markdown_it import MarkdownIt
 from pydantic import BaseModel
 
-from cabana import cloud, config, onboard, projects, prompts, revert, undo, update, workflows
+from cabana import (
+    automerge,
+    cloud,
+    config,
+    onboard,
+    projects,
+    prompts,
+    revert,
+    undo,
+    update,
+    workflows,
+)
 from cabana.config import (
     QUICK_AGENT,
     ROLES,
@@ -459,9 +470,10 @@ def view_completed(ops: Ops, t) -> dict:
     }
 
 
-def view_settings(now: Settings) -> dict:
+def view_settings(now: Settings, home: Path) -> dict:
     """The agent and models of all projects, and of each one."""
     names = agents_known(now)
+    asks, problem = automerge.checked(home)
     return {
         "agents": [{"id": k, "label": label} for k, label in names.items()],
         "quick": now.quick,  # of every project, by agent
@@ -470,6 +482,8 @@ def view_settings(now: Settings) -> dict:
         "automerge": {
             "all": now.automerge,
             "projects": {name: p.automerge for name, p in sorted(now.projects.items())},
+            "asks": [says for rule, says in automerge.RULES.items() if rule in asks],
+            "problem": problem,
         },
         "all": {"agent": now.harness, "models": {r: now.models[r] for r in ROLES}},
         # The other agents, for tasks that you switch to one. null: not set yet.
@@ -1016,7 +1030,7 @@ def create_app(supervisor: Supervisor) -> FastAPI:
     @app.get("/api/settings")
     def settings():
         cfg.reload()
-        return view_settings(cfg.now)
+        return view_settings(cfg.now, cfg.home)
 
     # Before the next one, which would take "cloud" for an agent.
     @app.get("/api/models/cloud")
@@ -1033,21 +1047,21 @@ def create_app(supervisor: Supervisor) -> FastAPI:
         save_all(cfg.home, body.agent, body.models, body.quick, body.cloud)
         cfg.reload()
         with opened() as ops:
-            return shown(ops, task) | {"settings": view_settings(cfg.now)}
+            return shown(ops, task) | {"settings": view_settings(cfg.now, cfg.home)}
 
     @app.post("/api/settings/automerge")
     def set_automerge(body: Automerge, task: int | None = None):
         save_automerge(cfg.home, body.project, body.value)
         cfg.reload()
         with opened() as ops:
-            return shown(ops, task) | {"settings": view_settings(cfg.now)}
+            return shown(ops, task) | {"settings": view_settings(cfg.now, cfg.home)}
 
     @app.post("/api/settings/project")
     def save_project(body: ProjectModels, task: int | None = None):
         save_models(cfg.home, body.project, body.agent, body.models)
         cfg.reload()
         with opened() as ops:
-            return shown(ops, task) | {"settings": view_settings(cfg.now)}
+            return shown(ops, task) | {"settings": view_settings(cfg.now, cfg.home)}
 
     @app.get("/api/repositories")
     def repositories():

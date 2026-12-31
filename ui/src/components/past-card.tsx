@@ -126,7 +126,7 @@ export function PastCard({ card: i, open = false }: { card: Answered; open?: boo
           </div>
         ) : merged ? (
           <div className="mt-3 flex items-center gap-3">
-            <Tag tone="ok">Approved</Tag>
+            <Tag tone="ok">{approved}</Tag>
             <span className="text-sm">{i.answer}</span>
           </div>
         ) : (

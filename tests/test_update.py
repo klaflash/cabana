@@ -336,6 +336,16 @@ def test_release_works_from_main_and_leaves_the_checkout_alone(released):
     assert released.head() == before
 
 
+def test_each_release_is_tagged(released):
+    assert update.release() == []
+    assert not out("git", "tag", cwd=released.origin)
+    released.merged_upstream()
+    update.release()
+    tag = out("git", "tag", "--list", "release-*", cwd=released.origin)
+    tip = out("git", "rev-parse", "refs/heads/release", cwd=released.origin)
+    assert out("git", "rev-parse", f"refs/tags/{tag}", cwd=released.origin) == tip
+
+
 def test_a_release_with_its_own_commits_is_refused(released):
     released.merged_upstream()
     sh("git", "checkout", "release", cwd=released.origin)

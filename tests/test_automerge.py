@@ -9,11 +9,11 @@ from conftest import sh
 from fastapi.testclient import TestClient
 from test_push import HOST, PR, configure, host, pushed, remote, request, tree  # noqa: F401
 
-from cabana import cli, config
+from cabana import automerge, cli, config, workflows
 from cabana.config import CabanaError
 from cabana.store import automatic
 from cabana.supervisor import Supervisor
-from cabana.web.app import create_app, view
+from cabana.web.app import create_app, view, view_settings
 
 
 def turn_on(ops, task):
@@ -63,8 +63,80 @@ def test_without_a_remote_it_asks(ops, task, tree, repo, host):
     assert not automatic(ops.store.item(ops.request_push(task, request())))
 
 
+def rules(ops, text):
+    (ops.cfg.home / automerge.FILE).write_text(text)
+
+
+@pytest.mark.parametrize(
+    ("rule", "changes"),
+    [
+        ("major_risk", {"major_risks": ["Deletes old logins."]}),
+        ("before_merge", {"before_merge": "Run it."}),
+        ("visual", {"visual": "v.png"}),
+    ],
+)
+def test_the_file_can_let_these_merge(ops, task, tree, remote, host, tmp_path, rule, changes):
+    turn_on(ops, task)
+    rules(ops, f'{rule} = "merge"')
+    if "visual" in changes:
+        (tmp_path / "v.png").write_bytes(b"x")
+        changes = {"visual": str(tmp_path / "v.png")}
+    q = ops.request_push(task, request(**changes))
+    ops.approve_routine()
+    assert pushed(remote, ops, task)
+    assert json.loads(ops.store.item(q)["payload"])["auto"]  # it also merges, with steps too
+
+
+def test_one_rule_that_asks_is_enough(ops, task, tree, host):
+    turn_on(ops, task)
+    rules(ops, 'major_risk = "merge"')
+    q = ops.request_push(task, request(major_risks=["Deletes logins."], before_merge="Run it."))
+    assert not automatic(ops.store.item(q))
+
+
+def test_the_file_does_not_turn_automerge_on(ops, task, tree, host):
+    rules(ops, 'major_risk = "merge"')
+    assert not automatic(ops.store.item(ops.request_push(task, request())))
+
+
+def test_without_a_remote_the_file_can_let_it_merge(ops, task, tree, repo, host):
+    turn_on(ops, task)
+    rules(ops, 'no_remote = "merge"')
+    sh("git", "remote", "remove", "origin", cwd=repo)
+    q = ops.request_push(task, request())
+    ops.approve_routine()
+    assert ops.store.item(q)["answer"].startswith("Merged into main")
+    assert ops.store.task(task)["state"] == "done"
+
+
+@pytest.mark.parametrize(
+    ("text", "says"),
+    [
+        ('major_risk = "never"', "must be"),
+        ("major_risk = true", "must be"),
+        ('risk = "merge"\nmajor_risk = "merge"', "unknown keys: risk"),
+        ("major_risk = merge", "cannot be read"),
+    ],
+)
+def test_a_broken_file_asks_and_says_so(ops, task, tree, host, text, says):
+    turn_on(ops, task)
+    rules(ops, text)
+    q = ops.request_push(task, request(major_risks=["Deletes old logins."]))
+    assert not automatic(ops.store.item(q))
+    seen = view_settings(ops.cfg.now, ops.cfg.home)["automerge"]
+    assert says in seen["problem"] and seen["asks"] == list(automerge.RULES.values())
+
+
+def test_the_shipped_file_asks_about_everything(tmp_path):
+    assert automerge.FILE in workflows.install(tmp_path)
+    assert automerge.asks(tmp_path) == set(automerge.RULES)
+    text = (tmp_path / automerge.FILE).read_text()
+    assert all(f'{rule} = "ask"' in text for rule in automerge.RULES)
+
+
 def test_a_message_the_agent_has_not_read_asks(ops, task, tree, host):
     turn_on(ops, task)
+    rules(ops, "\n".join(f'{rule} = "merge"' for rule in automerge.RULES))
     ops.note(task, "Also change the title.")
     assert not automatic(ops.store.item(ops.request_push(task, request())))
     assert ops.store.pending(task)

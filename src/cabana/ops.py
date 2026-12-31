@@ -13,7 +13,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from cabana import cloud, config, forge, local, projects, prompts, repos, revert
+from cabana import automerge, cloud, config, forge, local, projects, prompts, repos, revert
 from cabana.config import FAST_MODE, CabanaError, Config, Project, agents_known, locked
 from cabana.runner.base import (
     FINISHED,
@@ -1055,7 +1055,8 @@ class Ops:
             self.store.add_link(task_id, url, "PR")
             if self.store.item(item_id)["state"] != "open":
                 return url  # you asked for changes meanwhile, so the task goes on
-            p["auto"] = not p.get("before_merge")
+            # Approved by itself, it does not wait for the steps: automerge.toml allows that.
+            p["auto"] = not p.get("before_merge") or bool(p.get("automatic"))
             p.pop("undone", None)
             self.store.set(
                 "item",
@@ -1100,10 +1101,18 @@ class Ops:
         """Whether a push request can go ahead without you."""
         own = self.store.task(task_id)["automerge"]
         on = self.cfg.now.automerge_for(project) if own is None else bool(own)
-        looks = payload["major"] or payload["before_merge"] or payload.get("local") or visual
-        looks = looks or payload.get("reverts")
         # What you wrote to the agent while it worked would be lost with its chat.
-        return on and not looks and not self.store.pending(task_id)
+        if not on or self.store.pending(task_id):
+            return False
+        found = {
+            "major_risk": payload["major"],
+            "visual": visual,
+            "before_merge": payload["before_merge"],
+            "revert": payload.get("reverts"),
+            "no_remote": payload.get("local"),
+        }
+        asks, _ = automerge.checked(self.cfg.home)
+        return not any(found[rule] for rule in asks)
 
     def _merge_local(self, item_id: int, project: Project, branch: str) -> str:
         """Merge the approved commit into the local base branch, and finish the task unless more is

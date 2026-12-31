@@ -1,0 +1,11 @@
+# What automerge does with a push that is not routine: "ask" shows you a card, "merge" merges it without asking.
+# This counts only where automerge is on, under Settings > Pushes or with /automerge. It applies from the next push
+# request. If a push matches several lines, one "ask" is enough to ask you.
+#
+# A message the agent has not read yet always asks, because merging would lose it. So does a push that failed.
+
+major_risk = "ask"    # the agent names a major risk
+visual = "ask"        # it shows a picture or mockup, as for UI changes
+before_merge = "ask"  # it lists steps to do before merging. With "merge", it merges before you have done them
+revert = "ask"        # it takes back what a finished task merged
+no_remote = "ask"     # the project is not on GitHub or GitLab, so it merges into your local base branch
