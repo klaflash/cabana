@@ -5,6 +5,7 @@ import json
 import pytest
 from test_cabana import question
 from test_push import PR, host, remote, request, tree  # noqa: F401
+from test_web import web  # noqa: F401
 
 from cabana import prompts, undo
 from cabana.config import CabanaError
@@ -413,3 +414,34 @@ def test_a_changed_decision_is_not_the_answer_a_step_waits_for(ops, started, sup
     agent = {"role": "Designer", "state": "done", "done_at": None, "started_at": started_at}
     undo.change(ops, q, "b")
     assert where(ops.store, ops.store.task(started), steps, [agent]) == 0
+
+
+# the page
+
+
+def test_the_page_can_undo_and_change(ops, started, sup, web):  # noqa: F811
+    q = answered(ops, sup, started)
+
+    def shown():
+        return {
+            d["card"]["id"]: [
+                d["card"][k] for k in ("can_undo", "can_change", "changed_in", "changes")
+            ]
+            for d in view(ops, sup, task_id=started)["detail"]["decisions"]
+            if d["card"]
+        }
+
+    assert shown() == {q: [True, False, None, None]}
+    state = web.post(f"/api/items/{q}/undo", params={"task": started}).json()
+    assert [i["id"] for i in state["items"]] == [q] and state["detail"]["decisions"] == []
+    assert web.post(f"/api/items/{q}/undo").status_code == 409
+    ops.answer(q, "a")
+    deliver(ops, sup)
+    answered(ops, sup, started)
+    assert shown()[q] == [False, True, None, None]
+    assert web.post(f"/api/items/{q}/change", json={"option": "a"}).status_code == 409
+    r = web.post(f"/api/items/{q}/change", json={"option": "b"}, params={"task": started})
+    new = r.json()["detail"]["decisions"][0]["card"]
+    assert (new["changes"], new["picked"], new["risks"]) == (q, "b", None)
+    assert shown()[q] == [False, False, new["id"], None]
+    assert shown()[new["id"]] == [False, True, None, q]

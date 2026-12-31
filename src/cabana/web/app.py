@@ -20,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from markdown_it import MarkdownIt
 from pydantic import BaseModel
 
-from cabana import cloud, config, onboard, projects, prompts, update, workflows
+from cabana import cloud, config, onboard, projects, prompts, undo, update, workflows
 from cabana.config import (
     QUICK_AGENT,
     ROLES,
@@ -196,10 +196,15 @@ def view_item(ops: Ops, i) -> dict:
 def view_answered(ops: Ops, i) -> dict:
     """A card you answered, to read again."""
     keys = [o["key"] for o in json.loads(i["options"])]
+    offered = undo.offers(ops.store, i)
     return view_item(ops, i) | {
         "answer": i["answer"],
         "answered_at": i["answered_at"],
         "picked": next((k for k in keys if prompts.option_text(i, k) == i["answer"]), None),
+        "can_undo": offered == "undo",
+        "can_change": offered == "change",
+        "changed_in": undo.changed_in(ops.store, i),
+        "changes": json.loads(i["payload"] or "{}").get("reverses"),
     }
 
 
@@ -616,6 +621,10 @@ class Done(BaseModel):
     force: bool = False
 
 
+class Option(BaseModel):
+    option: str
+
+
 class Link(BaseModel):
     url: str
     note: str = ""
@@ -819,6 +828,18 @@ def create_app(supervisor: Supervisor) -> FastAPI:
     def dismiss(item_id: int, task: int | None = None):
         with opened() as ops:
             ops.dismiss(item_id)
+            return shown(ops, task)
+
+    @app.post("/api/items/{item_id}/undo")
+    def undo_answer(item_id: int, task: int | None = None):
+        with opened() as ops:
+            undo.undo(ops, item_id)
+            return shown(ops, task)
+
+    @app.post("/api/items/{item_id}/change")
+    def change_answer(item_id: int, body: Option, task: int | None = None):
+        with opened() as ops:
+            undo.change(ops, item_id, body.option)
             return shown(ops, task)
 
     @app.post("/api/tasks/{task_id}/resume")
