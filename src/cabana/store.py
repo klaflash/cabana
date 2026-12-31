@@ -762,9 +762,9 @@ class Store:
                 return [m for m in waiting if (m["kind"], m["item_id"]) == same]
         else:
             s = self.session(task_id)
-            if s and s["held_at"]:  # only what you asked since goes out
+            if s and s["held_at"]:  # only what you asked since goes out, or what came of that
                 new = [m for m in waiting if m["created_at"] > s["held_at"]]
-                return [m for m in new if m["kind"] == "followup"][:1]
+                return [m for m in new if m["kind"] in ("followup", "nudge")][:1]
             if not (s and s["stopped"]):
                 return waiting[:1]
         return sorted(waiting, key=lambda m: (m["kind"] != "answer", m["id"]))

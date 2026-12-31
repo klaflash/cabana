@@ -23,7 +23,7 @@ def name_it(task_id: int) -> str:
 # Why cabana refuses a command of an agent whose turn you stopped.
 STOPPED = (
     "The user stopped you. End your turn now. If they wrote to you here since, ask them to press "
-    "Resume chat in cabana."
+    "Resume chat in cabana, or to answer the card that waits there."
 )
 AFTER_STOP = (
     "The user stopped your last turn. Sub-agents that still ran were stopped too and will not report "
@@ -357,11 +357,11 @@ def answer(item, text: str, added: str | None = None) -> str:
 
 
 def changed(
-    old, new: int, text: str, withdrawn: list[int], open_: list[int], url: str | None
+    old, new: int, text: str, withdrawn: list[int], open_: dict[int, str | None], url: str | None
 ) -> str:
     """You used Change decision on `old`, and the card `new` holds the choice. `withdrawn` are the
-    cards that rested on the old one, `open_` the questions that stay, `url` an approved pull request
-    that is not merged."""
+    cards that rested on the old one. `open_` has the questions that stay, each with the answer the
+    agent had before you used Undo. `url` is an approved pull request that is not merged."""
     first = f"The user changed the answer to Q{old['id']} ({old['title']}),"
     first += f" which is now decided by Q{new}."
     out = [f"{first} {_changed_from(old['answer'], text)}"]
@@ -371,11 +371,20 @@ def changed(
     if url:
         out.append(
             f"The pull request {url} is open and its automatic merge is off. If the new choice "
-            "changes it, commit and run `cabana request-push` again."
+            "changes it, commit and run `cabana request-push` again. Add new commits. Do not rewrite the "
+            "pushed ones."
         )
     out += [
         f"Q{i} is still open. If this changes it, say how with `cabana reply Q{i}` when you are done."
-        for i in open_
+        for i, was in open_.items()
+        if not was
+    ]
+    out += [
+        f"The user also reopened Q{i} and has not decided it yet. Your earlier answer no longer "
+        f"counts:\n{was}\n\nDo nothing that depends on it, and do not request a push, until Q{i} is "
+        "answered. If nothing else is left, end your turn."
+        for i, was in open_.items()
+        if was
     ]
     return "\n\n".join([*out, RULES])
 
@@ -433,6 +442,7 @@ def revert(task_id: int, own: str, branch: str, pushes: list[dict], cloud: bool)
         listed.append(
             f"- {p['project']}: {p['title']}. {p['merged']}. "
             f"Approved commit {p['commit'][:7]}{span}."
+            + (" Check whether it merged. If not, leave it out." if p["unsure"] else "")
         )
     starts = []
     for name, base, local_only in dict.fromkeys(

@@ -284,3 +284,20 @@ def test_a_queued_message_leaves_the_task_at_work(ops, started, sup):
     ops.store.end_turn(started)
     ops.store.set("session", ops.store.session(started)["id"], status=SessionStatus.IDLE)
     assert line(ops, sup, started) == "Sending"
+
+
+def test_the_next_message_does_not_join_a_turn_that_just_began(ops, started, sup):
+    queue(ops, started, "First", "Second")
+    [first, _] = ops.store.pending(started)
+    status = ops.runner.status
+
+    def meanwhile():
+        ops.runner.sessions["s1"] = SessionStatus.IDLE
+        seen = status()
+        ops.runner.status = status
+        ops.send_now(first["id"])  # you press it after the agent was seen idle
+        return seen
+
+    ops.runner.status = meanwhile
+    sup.tick()
+    assert waiting(ops) == ["Second"] and len(ops.runner.sent) == 1

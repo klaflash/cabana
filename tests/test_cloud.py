@@ -8,10 +8,10 @@ from types import SimpleNamespace
 import pytest
 from conftest import sh
 
-from cabana import cloud, forge, prompts
+from cabana import cloud, forge, prompts, undo
 from cabana.config import CabanaError
 from cabana.ops import Ops
-from cabana.runner.base import RunnerError, SessionLost
+from cabana.runner.base import RunnerError, SessionLost, SessionStatus
 from cabana.runner.cursor_cloud import CursorCloud, KeyRefused, Refused
 from cabana.store import Store
 from cabana.supervisor import Supervisor
@@ -795,3 +795,30 @@ def test_after_a_stop_only_what_was_tried_counts_as_tried(world):
     world.end({"kind": "tell", "text": "Done."})
     world.watch.round()
     assert "Also log out" in world.agent.runs[-1]["text"] and not world.store.pending(world.task)
+
+
+def test_a_failed_stop_can_be_tried_again(world, monkeypatch):
+    world.start()
+
+    def down(*a):
+        raise RunnerError("network")
+
+    monkeypatch.setattr(world.ops.cloud, "cancel", down)
+    with pytest.raises(RunnerError):
+        world.ops.stop(world.task)
+    assert world.session["status"] == SessionStatus.WORKING and not world.session["turn_open"]
+    assert view(world.ops, Supervisor(world.ops), world.task)["detail"]["busy"]  # so Stop is there
+
+
+def test_a_rejected_reply_goes_back_while_the_rest_is_held(world):
+    world.start()
+    world.end(ASK)
+    q = world.store.open_items(world.task)[0]["id"]
+    world.ops.answer(q, "a")
+    world.watch.round()
+    undo.undo(world.ops, q)
+    world.ops.followup(q, "Why?")
+    world.watch.round()
+    world.end({"kind": "nonsense"})
+    world.watch.round()
+    assert "Your report was rejected" in world.agent.runs[-1]["text"]

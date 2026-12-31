@@ -4,7 +4,7 @@ import json
 from contextlib import ExitStack
 from typing import TYPE_CHECKING
 
-from cabana import forge, prompts
+from cabana import forge, prompts, revert
 from cabana.config import CabanaError, locked
 from cabana.store import Store, now
 
@@ -59,7 +59,7 @@ def offers(store: Store, item) -> str | None:
             return None
     if "reverses" not in payload and not any(_next_card(i) for i in store.later(item)):
         return "undo"
-    if item["kind"] == "decision" and "project" not in payload:
+    if item["kind"] == "decision" and "project" not in payload and not revert.running(store, t):
         return "change"
     return None
 
@@ -219,11 +219,13 @@ def change(ops: "Ops", item_id: int, option: str) -> int:
                 opened = store.open_items(task_id)
                 # Finished work and a push request rest on the old choice. A question stays.
                 withdrawn = [i["id"] for i in opened if i["kind"] in ("push", "finished")]
-                open_ = [i["id"] for i in opened if i["kind"] == "decision"]
+                open_ = {i["id"]: _payload(i).get("was") for i in opened if i["kind"] == "decision"}
+                undone = any(i["kind"] == "push" and _payload(i).get("undone") for i in opened)
                 store.withdraw(task_id, "push", "finished")
                 t = store.task(task_id)
                 merged = json.loads(t["pr"] or "{}").get("state") == "merged"
-                url = t["pr_url"] if store.pr_open(task_id) and not merged else None
+                left = undone or store.pr_open(task_id)
+                url = t["pr_url"] if left and not merged else None
                 ops._stop_auto_merge(task_id)
                 ops._activate(task_id)
                 if not store.pipeline_item(task_id):

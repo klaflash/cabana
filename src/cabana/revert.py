@@ -50,7 +50,7 @@ def revert(ops: "Ops", task_id: int) -> None:
             done = t["state"] == "done"
             raise CabanaError("Nothing to revert." if done else f"T{task_id} is not done.")
         pushes = merged_pushes(ops, t)
-        text = _message(ops, t, pushes)
+        text = _message(ops, t, pushes, _unsure(ops, t, pushes))
         pr = json.loads(t["pr"] or "{}")
         pr.pop("late", None)
         before = {"pr": json.dumps(pr) if pr else None, "pr_url": t["pr_url"]}
@@ -92,9 +92,21 @@ def _go_on(store: Store, push, dropped: bool) -> None:
     store.set("item", push["id"], payload=json.dumps(p | ({"dropped": True} if dropped else {})))
 
 
-def _message(ops: "Ops", t, pushes: list) -> str:
+def _unsure(ops: "Ops", t, pushes: list) -> list:
+    """Approved pushes with a pull request of their own that may have merged, which older versions of
+    `cabana` did not record."""
+    known, out = {i["answer"] for i in pushes}, []
+    for i in ops.store.answered(t["id"]):
+        if i["kind"] != "push" or not i["answer"].startswith("Approved. ") or i["answer"] in known:
+            continue
+        if not json.loads(i["payload"] or "{}").get("dropped"):
+            out.append(i)
+    return out
+
+
+def _message(ops: "Ops", t, pushes: list, unsure: list) -> str:
     listed = []
-    for i in reversed(pushes):
+    for i in sorted([*pushes, *unsure], key=lambda i: i["id"], reverse=True):
         p = json.loads(i["payload"])
         project, _ = ops._pushed_to(t, p)
         url = i["answer"].removeprefix("Approved. ")
@@ -107,6 +119,7 @@ def _message(ops: "Ops", t, pushes: list) -> str:
                 "title": i["title"],
                 "merged": url if url.startswith("http") else url.rstrip("."),
                 "commit": p["commit"],
+                "unsure": i in unsure,
                 "range": f"{before[:7]}..{after[:7]}" if before and before != after else None,
             }
         )

@@ -66,6 +66,7 @@ class Supervisor:
     def tick(self) -> None:
         self._reminders()
         self._notify()
+        turns = {t["id"]: self.ops.turn(t["id"]) for t in self.store.tasks()}
         try:
             statuses = self.runner.status()
         except CabanaError as e:  # old statuses stay and show their age
@@ -91,7 +92,7 @@ class Supervisor:
             self.store.set("session", s["id"], status=status, status_at=now())
             if s["turn_open"] and not self.store.due(s["task_id"]):
                 self._check_turn(s, status)
-        self._deliver(statuses)
+        self._deliver(statuses, turns)
 
     def stages(self) -> None:
         """Save which step each task is at, for the times on its page."""
@@ -137,7 +138,8 @@ class Supervisor:
                 self.store.add_item(s["task_id"], "stopped", title, brief)
                 self.store.end_turn(s["task_id"])
 
-    def _deliver(self, statuses: dict[str, SessionStatus]) -> None:
+    def _deliver(self, statuses: dict[str, SessionStatus], turns: dict[int, tuple | None]) -> None:
+        """`turns` are from before `statuses`, so a turn that began since is not taken as over."""
         for task_id in dict.fromkeys(m["task_id"] for m in self.store.pending()):
             if self.store.task(task_id)["cloud"]:
                 continue  # `cloud_loop` sends these
@@ -151,7 +153,7 @@ class Supervisor:
             if busy or not due or (tried and not older_than(tried, RETRY)):
                 continue
             try:
-                self.ops.send(task_id)
+                self.ops.send(task_id, seen=turns.get(task_id))
             except CabanaError as e:
                 print(f"T{task_id}: not delivered: {e}", file=sys.stderr, flush=True)
 

@@ -416,3 +416,35 @@ def test_a_chat_that_had_ended_is_not_told_it_was_stopped(ops, task, github, sup
     ops.answer(q, "Add tests")
     sent = deliver(ops, sup)
     assert "Add tests" in sent and "stopped your last turn" not in sent
+
+
+def test_a_changed_decision_is_heard_before_the_task_ends(ops, task, github, sup):
+    decision, _, url = decide_then_ship(ops, task, sup)
+    github.checks = "passed"
+    github.after = "running"
+    follow(ops)
+    assert github.prs[url]["state"] == "merged" and ops.store.task(task)["state"] == "active"
+    undo.change(ops, decision, "b")
+    github.after = "passed"
+    follow(ops)
+    assert ops.store.task(task)["state"] == "active" and ops.store.pending(task)
+    assert "Postgres" in deliver(ops, sup)
+
+
+def test_approving_after_a_merge_on_the_website_opens_no_second_one(ops, task, github):
+    github.checks = "running"
+    q, url = ship(ops, task)
+    undo.undo(ops, q)
+    github.of(ops.cfg.projects["app"]).merge(url, payload(ops, q)["commit"])
+    assert ops.approve(q) == url and len(github.prs) == 1
+    follow(ops)
+    assert ops.store.task(task)["state"] == "done"
+
+
+def test_change_decision_names_the_pull_request_of_an_undone_push(ops, task, github, sup):
+    github.checks = "running"
+    decision, q, url = decide_then_ship(ops, task, sup)
+    undo.undo(ops, q)
+    undo.change(ops, decision, "b")
+    sent = deliver(ops, sup)
+    assert f"The pull request {url} is open" in sent and "Do not rewrite the pushed ones" in sent

@@ -437,3 +437,22 @@ def test_the_page_can_undo_and_change(ops, started, sup, web):  # noqa: F811
     assert (new["changes"], new["picked"], new["risks"]) == (q, "b", None)
     assert shown()[q] == [False, False, new["id"], None]
     assert shown()[new["id"]] == [False, True, None, q]
+
+
+def test_change_says_that_a_reopened_answer_does_not_count(ops, started, sup):
+    first = answered(ops, sup, started)
+    second = answered(ops, sup, started, "b", title="Which cache?")
+    undo.undo(ops, second)
+    undo.change(ops, first, "b")
+    deliver(ops, sup)
+    said = texts(ops)[-1]
+    assert f"reopened Q{second}" in said and "no longer counts" in said
+    assert f"until Q{second} is answered" in said and f"Q{second} is still open" not in said
+
+
+def test_a_running_revert_offers_no_change(ops, started, sup):
+    q = answered(ops, sup, started)
+    answered(ops, sup, started, title="Which cache?")
+    assert offered(ops, q) == "change"
+    ops.store.event(started, "revert", "{}")
+    assert offered(ops, q) is None

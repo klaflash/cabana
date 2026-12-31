@@ -230,7 +230,7 @@ def test_cancel_goes_back_to_the_done_task(ops, task, tree, repo, server):
     assert not ops.store.pr_open(task)
 
 
-def test_a_push_that_never_merged_is_left_out(ops, task, tree, server):
+def test_the_agent_checks_a_push_that_was_still_open(ops, task, tree, server):
     """You marked the task done while its last pull request was still open."""
     ship(ops, task, tree, last=False)
     commit(tree, "extra")
@@ -239,7 +239,8 @@ def test_a_push_that_never_merged_is_left_out(ops, task, tree, server):
     ops.approve(q)
     ops.done(task)
     revert.revert(ops, task)
-    assert "feat: extra" not in told(ops, task)
+    [line] = [x for x in told(ops, task).splitlines() if "feat: extra" in x]
+    assert "Check whether it merged. If not, leave it out." in line
     assert not ops.store.pr_open(task)
     assert [i["title"] for i in revert.merged_pushes(ops, ops.store.task(task))] == ["feat: login"]
 
@@ -280,3 +281,22 @@ def test_the_revert_can_be_pushed_over_a_branch_that_is_still_there(ops, task, t
     ship(ops, task, tree)
     revert.revert(ops, task)
     assert f"git merge -s ours origin/{ops.store.task(task)['branch']}" in told(ops, task)
+
+
+@pytest.mark.parametrize("recorded", [True, False])
+def test_a_fix_after_a_failed_pipeline_does_not_hide_the_first(ops, task, tree, server, recorded):
+    server.after = "failed"
+    first = ship(ops, task, tree)
+    server.after = "passed"
+    ship(ops, task, tree, "fix")
+    assert ops.store.task(task)["state"] == "done"
+    assert payload(ops, first)["over"]
+    if not recorded:  # as an older version left it
+        p = payload(ops, first)
+        del p["over"]
+        ops.store.set("item", first, payload=json.dumps(p))
+    revert.revert(ops, task)
+    lines = [x for x in told(ops, task).splitlines() if x.startswith("- app: feat")]
+    assert ["fix" in lines[0], "login" in lines[1], len(lines)] == [True, True, 2]
+    assert ("Check whether it merged" in lines[1]) is not recorded
+    assert "Check whether" not in lines[0]

@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -429,7 +429,11 @@ class Ops:
         if not s or s["closed_at"]:
             return
         if self.store.task(task_id)["cloud"]:
-            cloud.cancel(self, s)
+            try:
+                cloud.cancel(self, s)
+            except CabanaError:  # it still works, so you can press Stop again
+                self.store.set("session", s["id"], status=SessionStatus.WORKING, status_at=now())
+                raise
             return
         rid = s["runner_id"]
         try:
@@ -762,9 +766,14 @@ class Ops:
                 except SessionLost:  # it ended by itself
                     pass
 
-    def done(self, task_id: int, force: bool = False) -> None:
+    def done(self, task_id: int, force: bool = False, answered: bool = False) -> None:
+        """`answered`: only if nothing you wrote still waits for the agent."""
+        if answered and self.store.pending(task_id):
+            return
         self.close(task_id, "done", force=force)
         with self.store.tx():
+            if answered and self.store.pending(task_id):
+                return  # its delivery opens the chat again
             self._finish(task_id)
         self._delete_branch(task_id)
         self._note_kept(task_id, self._clear_repos(task_id))
@@ -995,7 +1004,10 @@ class Ops:
             if into:
                 return self._merge_local(item_id, project, branch)
         host = forge.forge_for(project)
-        if not p.get("pushed"):
+        # After Undo, you can still have merged its pull request on the website.
+        again = bool(p.get("undone") and t["pr_url"])
+        landed = again and host.status(t["pr_url"]).state == "merged"
+        if not p.get("pushed") and not landed:
             if t["cloud"]:
                 cloud.bring(project.path, branch)
             tip = git(project.path, "rev-parse", f"refs/heads/{branch}").strip()
@@ -1004,16 +1016,20 @@ class Ops:
                 self.answer(item_id, f"{moved} Check the new commits.")
                 raise CabanaError(f"Not pushed. {moved} The agent will request it again.")
         try:
-            if not p.get("pushed"):
+            if not p.get("pushed") and not landed:
                 forge.push(project.path, p["commit"], branch)
                 p["pushed"] = True
-            url = host.find_pr(branch) or host.create_pr(
-                branch, project.base, item["title"], self._message(item)
-            )
+            url = t["pr_url"] if landed else host.find_pr(branch)
+            url = url or host.create_pr(branch, project.base, item["title"], self._message(item))
         except CabanaError as e:
             self.store.set("item", item_id, payload=json.dumps(p | {"error": str(e)}))
             raise
         with self.store.tx():
+            before, last = self.store.task(task_id), self.store.shipped(task_id)
+            if last and before["pr_url"] != url and self.merged(before):
+                # Its pull request merged and the task went on, such as after a failed pipeline.
+                over = json.loads(last["payload"] or "{}") | {"over": True}
+                self.store.set("item", last["id"], payload=json.dumps(over))
             self.store.set("task", task_id, pr_url=url, pr=None)
             self.store.withdraw_ready(task_id)
             self.store.add_link(task_id, url, "PR")
@@ -1300,13 +1316,15 @@ class Ops:
             if approval.get("more"):
                 self._hand_back(task_id, push, pr)
             else:
-                self.done(task_id)
+                self.done(task_id, answered=True)
             return
+        if self.store.pending(task_id):
+            return  # the agent has to hear it first
         # On GitLab, one status covers all jobs. Anything else can still get a check.
         sure = project.forge == "gitlab" and pr.complete
         if pr.no_ci or (age < timedelta(seconds=LATE_SECONDS) and not sure):
             self.store.set("task", task_id, pr=json.dumps(known | {"late": True}))
-        self.done(task_id)  # refuses while the agent is working, and is tried again
+        self.done(task_id, answered=True)  # refuses while the agent works, and is tried again
 
     def _ready(self, task_id: int, push, brief: str) -> None:
         payload = json.dumps(
@@ -1487,10 +1505,9 @@ class Ops:
 
     def unsend(self, message_id: int) -> None:
         """Take back a message of yours before it goes out."""
-        m = self._yours(message_id)
-        # A stop does not end a delivery that is under way, so wait for one of a tried message.
-        wait = locked(self.cfg.home, f"task-{m['task_id']}") if m["tried_at"] else nullcontext()
-        with wait, self.store.tx():
+        task_id = self._yours(message_id)["task_id"]
+        # A stop does not end a delivery that is under way, so wait for that.
+        with locked(self.cfg.home, f"task-{task_id}"), self.store.tx():
             m = self._yours(message_id)
             if m["delivered_at"] or m["unsent"]:
                 raise CabanaError("Already sent.")
@@ -1547,12 +1564,21 @@ class Ops:
         return item
 
     # delivery
-    def send(self, task_id: int, upto: int | None = None) -> None:
+    def turn(self, task_id: int) -> tuple | None:
+        """Which turn of which chat is the last one."""
+        s = self.store.session(task_id)
+        return (s["id"], s["turn_at"]) if s else None
+
+    def send(self, task_id: int, upto: int | None = None, seen: tuple | None = None) -> None:
         """Deliver what is due (`Store.due`). Without `upto`, it leaves this to a delivery or a stop
-        that is under way."""
+        that is under way. `seen` is the `turn` that the caller knows to be over."""
         with locked(self.cfg.home, f"task-{task_id}", wait=upto is not None) as free:
-            if free:
-                self._send(task_id, upto)
+            if not free or (seen and self.turn(task_id) != seen):
+                return
+            s = self.store.session(task_id)
+            if upto is None and s and s["turn_open"] and self.store.task(task_id)["cloud"]:
+                return  # Cursor would refuse it
+            self._send(task_id, upto)
 
     def _send(self, task_id: int, upto: int | None) -> None:
         """`send`, for who holds the task's lock."""
