@@ -4,7 +4,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { toast } from 'sonner';
-import { type Detail, get, type Model, type Item, type Lead, listen, type Past, type ServerState, type Settings, type Setup, send, type Task } from '@/api';
+import { type Detail, get, type Model, type Item, type Lead, listen, type Past, type Runner, type ServerState, type Settings, type Setup, send, type Task } from '@/api';
 import { isOver } from '@/format';
 import type { Spoken } from '@/spoken';
 
@@ -338,8 +338,8 @@ export const act = {
 export const saveModels = (all: { agent: string; models: Record<string, Setup['models']>; quick: Record<string, string>; cloud?: Settings['cloud'] }) =>
   post('settings', '/api/settings', all, 'Saved');
 /** Without a setup, the project goes back to what all projects use. */
-export const saveProject = (project: string, setup: Setup | null) =>
-  post('settings', '/api/settings/project', { project, ...setup }, 'Saved');
+export const saveProject = (project: string, setup: Setup | null, runner: Runner) =>
+  post('settings', '/api/settings/project', { project, ...setup, runner }, 'Saved');
 /** Whether routine pushes merge without asking. Without a project, in all of them. */
 export const saveAutomerge = (project: string | null, value: boolean | null) =>
   post('settings', '/api/settings/automerge', { project, value }, 'Saved');

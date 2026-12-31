@@ -429,7 +429,7 @@ def doctor(cfg: config.Config) -> bool:
             check(False, problem)
     for p in cfg.projects.values():
         check(p.path.is_dir(), f"project {p.name} at {p.path}")
-        if p.runner == "acp":
+        if p.runner == "acp" and cursor:
             works = "ACP" in run("cursor-agent", "acp", "--help")
             check(works, f"{p.name} can run without Orchestrator (cursor-agent acp)")
         try:

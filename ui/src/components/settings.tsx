@@ -1,7 +1,7 @@
 import { type Dispatch, type ReactNode, type SetStateAction, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { COUNTS, lookOf, setLook, THEMES } from '@/appearance';
-import { get, type Role, type Settings as Saved, type Setup } from '@/api';
+import { get, type Role, type Runner, type Settings as Saved, type Setup } from '@/api';
 import { Guide } from '@/components/guide';
 import { Icon, type IconName } from '@/components/icons';
 import { AgentLogo } from '@/components/model-name';
@@ -82,6 +82,7 @@ function Choice({ look, label, of }: { look: 'theme' | 'counts'; label: string; 
   return <Segments label={label} value={value} of={of} onPick={pick} />;
 }
 
+const RUNNERS: Values = [['ao', 'Orchestrator'], ['acp', 'Cabana']];
 const ASKS: Values = [['false', 'Ask me'], ['true', 'Automerge']];
 const LIST = new Intl.ListFormat('en-US');
 /** Whether routine pushes merge without asking, in all projects and in each one. */
@@ -220,6 +221,7 @@ function Models({ hidden, agent }: { hidden: boolean; agent?: string }) {
   const [tab, setTab] = useState(agent); // none yet: the default agent
   const [footer, setFooter] = useState<HTMLElement | null>(null);
   const [own, setOwn] = useState<Record<string, Own | undefined>>({});
+  const [runners, setRunners] = useState<Record<string, Runner | undefined>>({});
   useEffect(() => {
     get<Saved>('/api/settings').then(setSaved, (e: Error) => setError(e.message));
   }, []);
@@ -267,6 +269,8 @@ function Models({ hidden, agent }: { hidden: boolean; agent?: string }) {
           {...{ hidden, footer, saved, setSaved, project }}
           draft={own[project]}
           setDraft={(next) => setOwn((all) => ({ ...all, [project]: typeof next === 'function' ? next(all[project]) : next }))}
+          runner={runners[project] ?? saved.projects[project].runner}
+          setRunner={(next) => setRunners((all) => ({ ...all, [project]: next }))}
         />
       )}
     </Section>
@@ -448,10 +452,12 @@ function SharedModels({ hidden, footer, saved, setSaved, tab: picked, setTab, dr
 }
 
 /** One project: the same as all projects, or its own agent and models. */
-function ProjectModels({ hidden, footer, saved, setSaved, project, draft: changes, setDraft }: Part & {
+function ProjectModels({ hidden, footer, saved, setSaved, project, draft: changes, setDraft, runner, setRunner }: Part & {
   project: string;
   draft?: Own;
   setDraft: Dispatch<SetStateAction<Own | undefined>>;
+  runner: Runner;
+  setRunner: (runner: Runner) => void;
 }) {
   const { busy } = useUi();
   const before = saved.projects[project];
@@ -460,12 +466,13 @@ function ProjectModels({ hidden, footer, saved, setSaved, project, draft: change
   const { list, retry } = useModels(hidden ? undefined : shown.agent);
   const change = (next: Partial<Own>) => setDraft({ ...draft, ...next });
   const changed =
+    runner !== before.runner ||
     draft.own !== before.own ||
     (draft.own && (draft.agent !== before.agent || ROLES.some(([role]) => draft.models[role] !== before.models[role])));
   const disabled = !changed || (draft.own && !isWhole(draft.models)) || busy.has('settings');
   const save = async () => {
     if (disabled) return;
-    const out = await saveProject(project, draft.own ? { agent: draft.agent, models: draft.models } : null);
+    const out = await saveProject(project, draft.own ? { agent: draft.agent, models: draft.models } : null, runner);
     if (!out?.settings) return;
     setSaved(out.settings);
     setDraft((now) => (now === changes ? undefined : now));
@@ -511,6 +518,18 @@ function ProjectModels({ hidden, footer, saved, setSaved, project, draft: change
           <span className="flex items-center gap-2"><AgentLogo agent={shown.agent} />{agentName(saved, shown.agent)}</span>
         )}
       </Row>
+      {shown.agent === 'cursor' && (
+        <>
+          <Row label="Runs in" hint="New tasks">
+            <Segments label="Runs in" value={runner} of={RUNNERS} onPick={(v) => setRunner(v as Runner)} />
+          </Row>
+          {runner === 'acp' && (
+            <p className="text-sm/5 text-muted-foreground">
+              Cabana runs Cursor itself, which is new. Tasks you switch to another agent still run in Orchestrator.
+            </p>
+          )}
+        </>
+      )}
       <div className="grid gap-3.5 border-t pt-4">
         {ROLES.map(([role, label, hint]) => (
           <Row key={role} label={label} hint={hint}>

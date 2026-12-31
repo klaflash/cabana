@@ -267,6 +267,9 @@ export interface Setup {
   models: Record<Role, string>;
 }
 
+/** What runs a project's Cursor tasks: Orchestrator, or Cabana itself. */
+export type Runner = 'ao' | 'acp';
+
 export interface Settings {
   agents: { id: string; label: string }[];
   all: Setup;
@@ -280,7 +283,7 @@ export interface Settings {
     problem: string | null; // of that file
   };
   others: Record<string, Setup['models'] | null>; // agents that are not the one in `all`
-  projects: Record<string, Setup & { own: boolean }>; // not own: the same as `all`
+  projects: Record<string, Setup & { own: boolean; runner: Runner }>; // not own: the same as `all`
 }
 
 export interface Model {

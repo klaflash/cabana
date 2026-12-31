@@ -99,7 +99,8 @@ class Project:
     # How it finds other projects on this computer: by project, an environment variable or a hint.
     finds: dict[str, str] = field(default_factory=dict)
     automerge: bool | None = None  # None: the one in [push]
-    # What runs its agents: Orchestrator ("ao"), or cabana itself ("acp"), which knows only Cursor.
+    # What runs its agents: Orchestrator ("ao"), or cabana itself ("acp"). That knows only Cursor, so
+    # tasks on another agent still go to Orchestrator.
     runner: str = "ao"
 
 
@@ -280,8 +281,6 @@ def parse(home: Path, text: str) -> Config:
             )
         if p.runner not in ("ao", "acp"):
             raise CabanaError(f"{path}: {p.name}.runner must be ao or acp.")
-        if p.runner == "acp" and (p.harness or harness) != "cursor":
-            raise CabanaError(f"{path}: {p.name}.runner acp works only with cursor.")
         if p.forge not in ("github", "gitlab"):
             raise CabanaError(f"{path}: {p.name}.forge must be github or gitlab.")
         if p.merge not in ("squash", "merge", "rebase"):
@@ -361,10 +360,14 @@ def append_project(home: Path, p: Project) -> None:
 
 
 def save_models(
-    home: Path, project: str, harness: str | None, models: dict[str, str] | None
+    home: Path,
+    project: str,
+    harness: str | None,
+    models: dict[str, str] | None,
+    runner: str | None = None,
 ) -> None:
     """Change the agent and all four models of one project. Without them it goes back to the
-    global ones."""
+    global ones. Without a runner it keeps the one it has."""
     with locked(home):
         text = read(home)
         old = parse(home, text).now
@@ -378,6 +381,8 @@ def save_models(
         agent = old.harness_for(project)
         if new.models_set(agent) is None:
             text = edited_agent(text, agent, old.models_for(project))
+        if runner is not None:
+            text = edited_runner(text, project, runner)
         parse(home, text)
         _write(home / "config.toml", text)
 
@@ -647,6 +652,22 @@ def edited_finds(text: str, project: str, other: str, how: str) -> str:
         _put(lines, (*table, "finds"), other, how)
     else:
         _put(lines, table, "finds", finds)
+    return _joined(lines, end, want)
+
+
+def edited_runner(text: str, project: str, runner: str) -> str:
+    """The same for what runs a project's agents."""
+    if "\r\n" in text and text.count("\r\n") == text.count("\n"):
+        return edited_runner(text.replace("\r\n", "\n"), project, runner).replace("\n", "\r\n")
+    want = copy.deepcopy(tomllib.loads(text))
+    own = want["projects"][project]
+    own.pop("runner", None)
+    value = None if runner == Project.runner else runner
+    if value:
+        own["runner"] = value
+    lines = text.split("\n")
+    end = lines.pop() if lines[-1] == "" else None
+    _put(lines, ("projects", project), "runner", value)
     return _joined(lines, end, want)
 
 

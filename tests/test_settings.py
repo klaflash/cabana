@@ -371,6 +371,7 @@ def test_settings_in_the_browser(web, live, home):
         "agent": "claude-code",
         "models": NEW,
         "own": True,
+        "runner": "ao",
     }
     assert out["leads"]["plain"] == {"agent": "claude-code", "model": "n-lead@high"}
     assert live.cfg.harness_for("plain") == "claude-code"

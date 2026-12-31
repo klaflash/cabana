@@ -553,5 +553,23 @@ def test_the_setting(tmp_path):
     with pytest.raises(CabanaError, match="must be ao or acp"):
         config.parse(tmp_path, text + '"other"')
     more = "\nharness = \"codex\"\nmodels = {lead='a', cheap='a', strong='a', review='a'}"
-    with pytest.raises(CabanaError, match="only with cursor"):
-        config.parse(tmp_path, text + '"acp"' + more)
+    config.parse(tmp_path, text + '"acp"' + more)  # its tasks go to Orchestrator
+
+
+@pytest.mark.parametrize("ends", ["\n", "\r\n"])
+def test_saving_the_setting(tmp_path, ends):
+    file = tmp_path / "config.toml"
+    text = (config.REPO / "config.example.toml").read_text()
+    text += f'\n[projects.x]  # mine\npath = "{tmp_path}"\n'
+    file.write_bytes(text.replace("\n", ends).encode())
+    models = {r: "a" for r in config.ROLES}
+    config.save_models(tmp_path, "x", None, None, "acp")
+    assert config.load(tmp_path).projects["x"].runner == "acp"
+    config.save_models(tmp_path, "x", "codex", models)  # another agent keeps the choice
+    assert config.load(tmp_path).projects["x"].runner == "acp"
+    config.save_models(tmp_path, "x", None, None, "ao")
+    assert config.load(tmp_path).projects["x"].runner == "ao"
+    left = file.read_bytes().decode()
+    assert "# mine" in left and 'runner = "acp"' not in left
+    with pytest.raises(CabanaError, match="must be ao or acp"):
+        config.save_models(tmp_path, "x", None, None, "other")

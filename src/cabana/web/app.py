@@ -560,6 +560,7 @@ def view_settings(now: Settings, home: Path) -> dict:
                 "agent": now.harness_for(name),
                 "models": now.models_for(name),
                 "own": bool(p.harness or p.models),
+                "runner": p.runner,  # of its tasks on Cursor
             }
             for name, p in sorted(now.projects.items())
         },
@@ -722,6 +723,7 @@ class ProjectModels(BaseModel):
     project: str
     agent: str | None = None  # without an agent and models, it uses the ones of all projects
     models: dict[str, str] | None = None
+    runner: Literal["ao", "acp"] | None = None  # None: as it is
 
 
 class AllModels(BaseModel):
@@ -1125,7 +1127,7 @@ def create_app(supervisor: Supervisor) -> FastAPI:
 
     @app.post("/api/settings/project")
     def save_project(body: ProjectModels, task: int | None = None):
-        save_models(cfg.home, body.project, body.agent, body.models)
+        save_models(cfg.home, body.project, body.agent, body.models, body.runner)
         cfg.reload()
         with opened() as ops:
             return shown(ops, task) | {"settings": view_settings(cfg.now, cfg.home)}

@@ -4556,6 +4556,35 @@ def test_a_project_gets_its_own_agent_and_goes_back(w, ui):
     assert "claude" not in text.split("[agents.claude-code]")[0]  # kept only for tasks on it
 
 
+def test_a_project_runs_without_orchestrator(w, ui):
+    page = ui()
+    dialog = models_dialog(page)
+    scope, save = dialog.get_by_label("Settings for"), button(dialog, "Save")
+    expect(dialog.get_by_role("group", name="Runs in")).to_have_count(0)  # each project has its own
+    choose(page, scope, "app")
+    runs = dialog.get_by_role("group", name="Runs in")
+    expect(button(runs, "Orchestrator")).to_have_attribute("aria-pressed", "true")
+    expect(save).to_be_disabled()
+    button(runs, "Cabana").click()
+    choose(page, scope, "website")  # unsaved changes wait
+    expect(button(runs, "Orchestrator")).to_have_attribute("aria-pressed", "true")
+    choose(page, scope, "app")
+    expect(dialog.get_by_text("Cabana runs Cursor itself")).to_be_visible()
+    save.click()
+    expect(page.get_by_text("Saved", exact=True)).to_be_visible()
+    expect(save).to_be_disabled()
+    projects = w.ops.cfg.projects
+    assert (projects["app"].runner, projects["website"].runner) == ("acp", "ao")
+    assert not projects["app"].harness  # it still uses the agent of all projects
+    dialog.get_by_role("radio", name="Own agent and models").click()
+    choose(page, dialog.get_by_label("Agent", exact=True), "Claude Code")
+    expect(runs).to_have_count(0)
+    with page.expect_response("**/api/settings/project*") as saved:
+        save.click()
+    assert saved.value.ok
+    assert w.ops.cfg.project("app").harness == "claude-code"
+
+
 def test_a_model_that_is_not_listed_stays(w, ui):
     path = w.ops.cfg.home / "config.toml"
     path.write_text(path.read_text().replace('"m-lead"', '"retired-model"'))
