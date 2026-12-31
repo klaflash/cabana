@@ -149,11 +149,21 @@ function home(stops = pageStops()): HTMLElement | undefined {
   return to && entry(to, stops);
 }
 
-function toSidebar(): void {
+export function toSidebar(): void {
   if (getUi().dialog) return;
   flushSync(() => set({ menu: true })); // only a narrow window hides it
   const stops = stopsIn(byId('side')!);
   const to = stops.find((x) => x.matches('[aria-current]')) ?? stops[0];
+  if (to) focus(to);
+}
+
+/** While the sidebar covers the page, wrap at the ends and let the browser handle the rest. */
+export function tabInSidebar(e: KeyboardEvent): void {
+  const stops = stopsIn(byId('side')!);
+  const from = e.target as HTMLElement;
+  if (stops.includes(from) && from !== (e.shiftKey ? stops[0] : stops.at(-1))) return;
+  e.preventDefault();
+  const to = e.shiftKey ? stops.at(-1) : stops[0];
   if (to) focus(to);
 }
 

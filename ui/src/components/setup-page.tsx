@@ -87,7 +87,7 @@ function Item({
 }
 
 const Field = ({ label, children }: { label: string; children: ReactNode }) => (
-  <label className="block min-w-50 flex-1 text-sm">
+  <label className="block min-w-50 flex-1 text-sm [&_input]:border-muted-foreground/75">
     <span className="mb-1 block text-muted-foreground">{label}</span>
     {children}
   </label>
@@ -444,7 +444,6 @@ export function SetupPage({ state }: { state: ServerState }) {
 
   const first = !state.projects.length;
   const signed = !!now?.git.name && !!now.git.email;
-  const ready = !!now?.agent && signed;
   const turnOff = (value: boolean) => {
     setOff(value);
     try {
@@ -453,14 +452,17 @@ export function SetupPage({ state }: { state: ServerState }) {
       // Storage may be blocked. It still holds for this page.
     }
   };
-  // Only the last one does not keep you from going on.
   const missing = now
     ? [
         !now.agent && { at: 'setup-agent', what: 'Connect an agent' },
         !signed && { at: 'setup-commits', what: 'Save your name and email' },
-        !off && { at: 'setup-orchestrator', what: 'Turn off two Orchestrator settings', warn: true },
       ].filter((m) => !!m)
     : [];
+  const goToStep = (id: string) => {
+    const step = byId(id);
+    step?.scrollIntoView({ block: 'start' });
+    step?.querySelector<HTMLElement>('input, button:not(:disabled)')?.focus({ preventScroll: true });
+  };
   const choose = () =>
     set({
       dialog: {
@@ -482,7 +484,7 @@ export function SetupPage({ state }: { state: ServerState }) {
       <Column className="max-w-reading [&_:is(a,button,input)]:scroll-mb-32">
         <Title>Set up Cabana</Title>
         <p className="mt-1 text-muted-foreground">
-          {first ? 'Connect an agent, then choose a repository to work on.' : 'What Cabana uses on this computer.'}
+          {first ? 'Connect an agent and save your name and email to choose a repository.' : 'What Cabana uses on this computer.'}
         </p>
         {error && (
           <p role="alert" className="mt-4 text-sm text-bad wrap-anywhere">
@@ -546,13 +548,13 @@ export function SetupPage({ state }: { state: ServerState }) {
                   <IdentityForm from={now} onSaved={load} />
                 )}
               </Group>
-
-              <Group id="setup-orchestrator" title="Orchestrator" hint="The app that runs your agents." warn={!off}>
-                <OrchestratorItem off={off} onOpen={() => void send('orchestrator')} onChange={turnOff} />
-              </Group>
             </Part>
 
             <Part title="Recommended" hint="Cabana works without these, but better with them.">
+              <Group id="setup-orchestrator" title="Orchestrator" hint="The app that runs your agents." warn={!off}>
+                <OrchestratorItem off={off} onOpen={() => void send('orchestrator')} onChange={turnOff} />
+              </Group>
+
               <Group id="setup-repositories" title="Repositories" hint="Where your projects are. Connect one or both.">
                 <Item
                   logo={<Icon name="github" />}
@@ -616,15 +618,15 @@ export function SetupPage({ state }: { state: ServerState }) {
       {now && (
         <div className="sticky bottom-0 z-5 mt-auto border-t bg-background">
           <div className="mx-auto flex w-full max-w-reading flex-wrap items-center gap-x-5 gap-y-2 px-6 py-3 max-sm:px-3">
-            <Button disabled={!ready} onClick={choose}>
+            <Button disabled={missing.length > 0} onClick={choose}>
               {first ? 'Choose a repository' : 'Add another repository'}
             </Button>
             {missing.length > 0 && (
               <ul aria-label="Still to do" className="flex flex-1 flex-col gap-1 max-sm:order-first max-sm:basis-full">
-                {missing.map(({ at, what, warn }) => (
+                {missing.map(({ at, what }) => (
                   <li key={at} className="flex items-center gap-2">
-                    <Icon name={warn ? 'bad' : 'idle'} tone={warn ? 'need' : 'mute'} />
-                    <Button variant="quiet" className={cn(warn ? 'text-need hover:text-need' : 'text-foreground')} onClick={() => byId(at)?.scrollIntoView({ block: 'start' })}>
+                    <Icon name="idle" tone="mute" />
+                    <Button variant="quiet" className="text-foreground" onClick={() => goToStep(at)}>
                       {what}
                     </Button>
                   </li>

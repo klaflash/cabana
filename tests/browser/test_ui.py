@@ -4794,6 +4794,34 @@ def fresh(tmp_path, monkeypatch, page):
     world.store.db.close()
 
 
+def test_setup_menu_keeps_keyboard_focus_in_a_narrow_window(fresh):
+    page, _, _ = fresh
+    page.set_viewport_size({"width": 800, "height": 700})
+    menu = button(page, "Menu")
+    menu.focus()
+    press(page, "Enter")
+    queue = side(page).get_by_role("link", name="Queue")
+    focused(page, queue)
+    press(page, "Shift+Tab")
+    focused(page, button(side(page), "Settings"))
+    press(page, "Tab")
+    focused(page, queue)
+    press(page, "Tab")
+    focused(page, side(page).get_by_role("link", name="Completed"))
+    press(page, "Escape")
+    focused(page, menu)
+
+
+def test_setup_shortcuts_focus_the_step(fresh):
+    page, _, _ = fresh
+    button(page, "Connect an agent").press("Enter")
+    focused(page, button(page, "Install: Cursor"))
+    button(page, "Save your name and email").press("Enter")
+    focused(page, page.get_by_label("Name", exact=True))
+    press(page, "Tab")
+    focused(page, page.get_by_label("Email", exact=True))
+
+
 def test_set_up_a_new_computer_to_the_first_task(fresh):
     page, w, folder = fresh
     choose = button(page, "Choose a repository")
@@ -4813,10 +4841,10 @@ def test_set_up_a_new_computer_to_the_first_task(fresh):
     expect(page.get_by_label("Name", exact=True)).to_have_value("Sam Lee")
     expect(choose).to_be_disabled()
     todo = page.get_by_role("list", name="Still to do")
-    expect(todo.get_by_role("listitem")).to_have_count(2)
+    expect(todo.get_by_role("listitem")).to_have_text(["Save your name and email"])
     button(page, "Save").click()
     # The settings of Orchestrator are only a warning.
-    expect(todo).to_have_text("Turn off two Orchestrator settings")
+    expect(todo).to_have_count(0)
     expect(choose).to_have_css("background-color", "rgb(255, 255, 255)")
     choose.click()
     dialog = page.get_by_role("dialog", name="Add project", exact=True)
@@ -4848,14 +4876,14 @@ def test_set_up_a_new_computer_to_the_first_task(fresh):
 
 def test_setup_remembers_the_orchestrator_settings(fresh):
     page, _, _ = fresh
-    warning = button(page, "Turn off two Orchestrator settings")
-    warning.click()
-    button(page, "I turned both off").click()
+    recommended = page.get_by_role("region", name="Recommended")
+    warning = recommended.get_by_text("Share usage analytics", exact=True)
+    expect(warning).to_be_visible()
+    button(recommended, "I turned both off").click()
     expect(warning).to_have_count(0)
     page.reload()
     expect(page.get_by_text("Turned off", exact=True)).to_be_visible()
     button(page, "Show steps: Orchestrator").click()
-    expect(page.get_by_text("Share usage analytics")).to_be_visible()
     expect(warning).to_be_visible()
 
 
