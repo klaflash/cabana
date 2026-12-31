@@ -449,6 +449,12 @@ def revert(task_id: int, own: str, branch: str, pushes: list[dict], cloud: bool)
             f"Open the other repositories first, with {commands}, so that T{task_id} stays open "
             "until each is reverted.\n\n"
         )
+    leftover = ""
+    if not cloud and not all(p["local"] for p in pushes):
+        leftover = (
+            f"If the server still has `{branch}`, run `git merge -s ours origin/{branch}` last. It "
+            "changes no file, and without it the push can be rejected.\n\n"
+        )
     return (
         f"T{task_id} is open again: the user wants everything it merged taken back.\n\n"
         "Merged, newest first:\n" + "\n".join(listed) + f"\n\n{opening}"
@@ -457,6 +463,6 @@ def revert(task_id: int, own: str, branch: str, pushes: list[dict], cloud: bool)
         + "\n\nFind each merge commit in the pull request or `git log`, and `git revert` them newest "
         "first (`-m 1` for a merge commit). Keep later changes by others, and resolve conflicts that "
         "way. Check that the result removes exactly this task's changes.\n\n"
-        "Do nothing else. Then run `cabana request-push` with a title that starts with "
+        f"{leftover}Do nothing else. Then run `cabana request-push` with a title that starts with "
         f'"Revert". {RULES}'
     )

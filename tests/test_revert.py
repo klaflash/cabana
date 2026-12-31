@@ -274,3 +274,9 @@ def test_a_task_in_the_cloud(world, monkeypatch):  # noqa: F811
     text = world.agent.runs[-1]["text"]
     assert "taken back" in text and "`git merge origin/main`" in text and "switch -C" not in text
     assert not world.session["closed_at"]
+
+
+def test_the_revert_can_be_pushed_over_a_branch_that_is_still_there(ops, task, tree, server):
+    ship(ops, task, tree)
+    revert.revert(ops, task)
+    assert f"git merge -s ours origin/{ops.store.task(task)['branch']}" in told(ops, task)

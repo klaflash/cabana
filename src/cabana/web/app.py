@@ -336,9 +336,9 @@ def task_status(store: Store, t, items: list, starting: bool) -> tuple[str, str]
     s = store.session(t["id"])
     if s is None:
         return "idle", "Not started"
-    if due:
-        return "working", "Sending"
     working = s["turn_open"] or s["status"] == SessionStatus.WORKING
+    if due and not working:
+        return "working", "Sending"
     if store.pr_open(t["id"]) and (s["closed_at"] or not working):
         return pr_status(t)
     if s["held_at"] and not s["turn_open"]:

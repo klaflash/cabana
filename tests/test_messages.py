@@ -266,3 +266,21 @@ def test_a_message_that_cannot_go_at_once_is_still_saved(ops, started, sup):
     r = web.post(url, json={"text": "Go", "now": True})
     assert r.status_code == 200
     assert [(m["text"], m["state"]) for m in r.json()["detail"]["unsent"]] == [("Go", "failed")]
+
+
+def test_send_now_to_an_idle_agent_does_not_say_it_was_stopped(ops, started):
+    ops.store.end_turn(started)
+    ops.store.set("session", ops.store.session(started)["id"], status=SessionStatus.IDLE)
+    ops.note(started, "Go")
+    [m] = ops.store.pending(started)
+    ops.send_now(m["id"])
+    assert ops.runner.interrupted == []
+    assert "Go" in texts(ops)[-1] and "stopped" not in texts(ops)[-1]
+
+
+def test_a_queued_message_leaves_the_task_at_work(ops, started, sup):
+    ops.note(started, "Go")
+    assert line(ops, sup, started) == "Working"
+    ops.store.end_turn(started)
+    ops.store.set("session", ops.store.session(started)["id"], status=SessionStatus.IDLE)
+    assert line(ops, sup, started) == "Sending"

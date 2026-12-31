@@ -1470,10 +1470,16 @@ class Ops:
                 if m["kind"] == "note":
                     self._refuse_past_a_card(task_id)
                 s = self.store.session(task_id)
-                self.store.halt(task_id, hold=False)
-                if m["kind"] == "followup":  # it goes alone, and what is held stays
-                    self.store.set("session", s["id"], held_at=s["held_at"])
-            self._cut(task_id)
+                at_work = s["status"] in (SessionStatus.WORKING, SessionStatus.STARTING)
+                at_work = at_work or s["turn_open"]
+                if at_work:
+                    self.store.halt(task_id, hold=False)
+                    if m["kind"] == "followup":  # it goes alone, and what is held stays
+                        self.store.set("session", s["id"], held_at=s["held_at"])
+                elif m["kind"] == "note":
+                    self.store.release(task_id)
+            if at_work:
+                self._cut(task_id)
             self._send(task_id, message_id)
 
     def tell(self, task_id: int, text: str) -> int:
