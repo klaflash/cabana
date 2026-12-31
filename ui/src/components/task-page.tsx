@@ -61,7 +61,7 @@ function Acts({ t, d, items, state }: { t: Task; d: Detail; items: Item[]; state
   const off = busy || starting;
   // A stopped or reminder card has its own Resume button.
   const canResume =
-    (d.chat === 'closed' || (d.chat && (t.line === 'Idle' || PR_LINES.includes(t.line)))) &&
+    (d.chat === 'closed' || (d.chat && (['Idle', 'Stopped'].includes(t.line) || PR_LINES.includes(t.line)))) &&
     !items.some((i) => ['stopped', 'reminder'].includes(i.kind) && !i.ready && !i.reply);
   // Under a card these must not compete with its own buttons.
   const under = items.length > 0;
@@ -69,6 +69,11 @@ function Acts({ t, d, items, state }: { t: Task; d: Detail; items: Item[]; state
   const link = cn(buttonVariants({ variant }));
   return (
     <div data-row className={cn('flex flex-wrap items-center', under ? 'ml-auto gap-x-4' : 'mt-4 mb-6.5 gap-2')}>
+      {d.busy && !done && (
+        <Button variant={variant} disabled={off} onClick={() => task.stop(t.id)}>
+          Stop
+        </Button>
+      )}
       {t.status === 'undelivered' && (
         <Button disabled={off} onClick={() => task.retry(t.id)}>
           Retry now

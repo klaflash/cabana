@@ -42,7 +42,18 @@ export interface Point {
   major?: true; // a risk that stands out
 }
 
-export type Message = { by: 'agent'; html: string } | { by: 'you'; text: string };
+/** Where a message of yours is while the agent does not have it. */
+export type MessageState = 'held' | 'failed' | 'sending' | 'queued';
+
+export interface Unsent {
+  id: number;
+  text: string;
+  state: MessageState;
+}
+
+export type Message =
+  | { by: 'agent'; html: string }
+  | { by: 'you'; text: string; id: number; state: MessageState | null }; // null: the agent has it
 
 export interface Item {
   id: number;
@@ -168,7 +179,7 @@ export interface Detail {
   workflow_by: 'user' | 'lead' | null;
   summary: string; // HTML
   links: { url: string; note: string }[];
-  unsent: string[];
+  unsent: Unsent[]; // what you sent from the task page
   decisions: { point: Point | null; card: Answered | null }[]; // a point: the agent decided alone
   branch: string | null;
   pr_url: string | null;
@@ -179,6 +190,7 @@ export interface Detail {
   chat: 'open' | 'closed' | null;
   chat_url: string | null;
   working: boolean;
+  busy: boolean; // there is something to stop
   model: string | null;
   agent: string | null; // like an item's
   lead: Lead | null; // what it will start on. null once it has a chat or is done

@@ -156,8 +156,15 @@ export const toTop = () => byId('main')?.scrollTo(0, 0);
 
 // ---------- news from the server ----------
 
-export function say(text: string): void {
-  toast(text, { id: 'one', duration: 1800 + text.length * 30 });
+/** What a message can offer to do, like a button beside it. */
+export interface Offer {
+  label: string;
+  run: () => void;
+}
+
+export function say(text: string, offer?: Offer): void {
+  const action = offer && { label: offer.label, onClick: offer.run };
+  toast(text, { id: 'one', duration: offer ? 8000 : 1800 + text.length * 30, action });
 }
 
 function receive(next: ServerState): void {
@@ -226,8 +233,9 @@ export function begin(): void {
 
 // ---------- actions ----------
 
-/** `key` is what to disable meanwhile. Returns null if the server refused. */
-async function post(key: Key, path: string, data: object, done?: string): Promise<ServerState | null> {
+/** `key` is what to disable meanwhile. Returns null if the server refused, and then `offer` comes
+    with the reason. */
+async function post(key: Key, path: string, data: object, done?: string, offer?: Offer): Promise<ServerState | null> {
   if (ui.busy.has(key)) return null;
   set({ busy: toggled(ui.busy, key) });
   try {
@@ -240,7 +248,7 @@ async function post(key: Key, path: string, data: object, done?: string): Promis
     return out;
   } catch (e) {
     set({ busy: toggled(ui.busy, key) });
-    say((e as Error).message);
+    say((e as Error).message, offer);
     return null;
   }
 }
@@ -372,9 +380,11 @@ export const task = {
     if (taskId() === id) goTo('queue');
     return true;
   },
-  async message(id: number) {
+  stop: (id: number) => onTask(id, 'stop', {}, 'Stopped'),
+  /** With `now`, stops the agent first. */
+  async message(id: number, now = false) {
     const text = draftOf(`T${id}`);
-    if (text && (await onTask(id, 'message', { text }, 'Saved'))) setDraft(`T${id}`, '');
+    if (text && (await onTask(id, 'message', { text, now }, 'Saved'))) setDraft(`T${id}`, '');
   },
   async create(data: object, start: boolean) {
     const out = await post('new', '/api/tasks', data, start ? undefined : 'Saved for later');
@@ -388,3 +398,13 @@ export const task = {
     return true;
   },
 };
+
+/** Takes back a message of task `of`, into the box `key`, after what is in it. */
+export async function unsend(key: Key, m: { id: number; text: string }, of: number): Promise<void> {
+  const stop = { label: 'Stop', run: () => void task.stop(of) };
+  if (!(await post(key, `/api/messages/${m.id}/unsend`, {}, undefined, stop))) return;
+  const before = (ui.drafts[key] ?? '').trimEnd();
+  flushSync(() => setDraft(key, before ? `${before}\n\n${m.text}` : m.text));
+  byId(`text${key}`)?.focus();
+}
+export const sendNow = (key: Key, m: { id: number }) => post(key, `/api/messages/${m.id}/now`, {});

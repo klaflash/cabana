@@ -556,7 +556,7 @@ def test_followup_thread(w, ui):
     box = page.get_by_label("Your message")
     expect(box).to_have_value("")
     expect(page.get_by_text("Why not files?")).to_be_visible()
-    expect(page.get_by_role("main").get_by_text("Sending", exact=True)).to_be_visible()
+    expect(page.get_by_text("Sends when the agent is free")).to_be_visible()
     w.sup.tick()
     expect(page.get_by_role("main").get_by_text("Replying", exact=True)).to_be_visible()
     w.ops.reply(q, "Files are **slow**.")
@@ -586,7 +586,7 @@ def test_quick_questions(w, ui):
     q = w.ask(w.task())
     page = ui()
     button(page, "Show me a mockup").click()
-    expect(page.get_by_role("main").get_by_text("Sending", exact=True)).to_be_visible()
+    expect(page.get_by_text("Sends when the agent is free")).to_be_visible()
     assert w.store.thread(q)[0]["body"] == "Show me a mockup"
 
 
@@ -1199,7 +1199,7 @@ def test_message_box(w, ui):
     w.working(t)
     page = ui(f"#task/{t}")
     box = page.get_by_label("Message the agent")
-    expect(button(page, "Send")).to_be_disabled()
+    expect(button(page, "Queue")).to_be_disabled()  # the agent is at work
     box.click()
     page.keyboard.type("Use tabs")
     page.keyboard.press("Shift+Enter")

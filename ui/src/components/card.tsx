@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import type { Item } from '@/api';
 import { Chevron, Icon } from '@/components/icons';
-import { DraftBox, Yours } from '@/components/message-box';
+import { DraftBox, Queued, Yours } from '@/components/message-box';
 import { Options } from '@/components/options';
 import { CardPoints } from '@/components/points';
 import { PushFacts } from '@/components/push-facts';
@@ -160,6 +160,9 @@ function Body({ item: i, page }: { item: Item; page: boolean }) {
       text
     );
   };
+  const last = i.thread.at(-1);
+  // Then the line under your message says where it is.
+  const queued = last?.by === 'you' && !!last.state;
   return (
     <div className={cn(!page && PAD, !page && 'pb-3.5')}>
       {/* On a question or push request this is a subtitle. Otherwise it is what there is to read. */}
@@ -173,12 +176,14 @@ function Body({ item: i, page }: { item: Item; page: boolean }) {
       )}
       <Options item={i} />
       <CardPoints item={i} />
-      {i.thread.map((m, n) =>
-        m.by === 'you' ? <Yours key={n}>{m.text}</Yours> : wrote(m.html, 'my-4', n),
-      )}
-      {i.waiting && (
+      {i.thread.map((m, n) => {
+        if (m.by === 'agent') return wrote(m.html, 'my-4', n);
+        if (!m.state) return <Yours key={n}>{m.text}</Yours>;
+        return <Queued key={n} m={{ id: m.id, text: m.text, state: m.state }} task={i.task} box={i.id} atOnce />;
+      })}
+      {i.waiting && (!queued || i.error) && (
         <div className="my-2.5 max-w-reading wrap-anywhere">
-          <Tag tone={WAITING[i.waiting][0]}>{WAITING[i.waiting][1]}</Tag>
+          {!queued && <Tag tone={WAITING[i.waiting][0]}>{WAITING[i.waiting][1]}</Tag>}
           {i.error && <Sub>{i.error}</Sub>}
         </div>
       )}
