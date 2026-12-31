@@ -13,7 +13,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from cabana import cloud, config, forge, local, projects, prompts, repos
+from cabana import cloud, config, forge, local, projects, prompts, repos, revert
 from cabana.config import FAST_MODE, CabanaError, Config, Project, agents_known, locked
 from cabana.runner.base import FINISHED, Runner, RunnerError, SessionLost, SessionStatus
 from cabana.runner.cursor_cloud import CursorCloud
@@ -548,17 +548,8 @@ class Ops:
 
     def _merged_commits(self, t, name: str) -> set[str]:
         """The approved commits that are in this repository's base branch, also after a squash."""
-        out, last = set(), self.store.shipped(t["id"]) if self.merged(t) else None
-        for i in self.store.answered(t["id"]):
-            if i["kind"] != "push":
-                continue
-            p = json.loads(i["payload"] or "{}")
-            # `landed` is also set right before a local merge, which can still fail.
-            landed = i["answer"].startswith("Merged into ")
-            landed = landed or p.get("over") or (last and i["id"] == last["id"])
-            if landed and (p.get("repo") or t["project"]) == name:
-                out.add(p["commit"])
-        return out
+        pushes = [json.loads(i["payload"] or "{}") for i in revert.merged_pushes(self, t)]
+        return {p["commit"] for p in pushes if (p.get("repo") or t["project"]) == name}
 
     def _unfinished(self, t, besides: str) -> list[str]:
         """The task's other repositories that hold work which is not merged yet."""
@@ -755,7 +746,8 @@ class Ops:
 
     def cancel(self, task_id: int) -> None:
         """Stop a started task and end it without counting it as completed. Its folder and branch
-        go too, unless they hold work that is saved nowhere else."""
+        go too, unless they hold work that is saved nowhere else. A cancelled revert only goes back
+        to the task as it was done."""
         t = self.store.task(task_id)
         if t["state"] == "done":
             raise CabanaError(f"T{task_id} is done.")
@@ -763,9 +755,13 @@ class Ops:
             raise CabanaError(f"T{task_id} has not started. Delete it instead.")
         if self.merged(t):
             raise CabanaError(f"T{task_id} is already merged. Mark it done instead.")
+        reverting = revert.running(self.store, t)
         self.close(task_id, force=True)
         with self.store.tx():
-            self.store.set("task", task_id, cancelled=1)
+            if reverting:
+                revert.restore(self, task_id)
+            else:
+                self.store.set("task", task_id, cancelled=1)
             self._finish(task_id)
         try:
             kept = self._clear(task_id)
@@ -800,7 +796,8 @@ class Ops:
                 return f"{stay} the branch is checked out in your own folder. {where}"
             if git(tree, "status", "--porcelain", "--untracked-files=all").strip():
                 return f"{stay} there are uncommitted changes. {where}"
-        if not self._saved(project, branch, tip):
+        merged = tip in self._merged_commits(t, project.name)  # also after a squash
+        if not (merged or self._saved(project, branch, tip)):
             return f"{stay} some commits are not merged or on the server. {where}"
         self.runner.discard(self.store.session(task_id)["runner_id"])  # can remove the folder too
         if worktree_for(repo, branch):
@@ -1042,6 +1039,7 @@ class Ops:
         own = self.store.task(task_id)["automerge"]
         on = self.cfg.now.automerge_for(project) if own is None else bool(own)
         looks = payload["major"] or payload["before_merge"] or payload.get("local") or visual
+        looks = looks or payload.get("reverts")
         # What you wrote to the agent while it worked would be lost with its chat.
         return on and not looks and not self.store.pending(task_id)
 
@@ -1061,6 +1059,8 @@ class Ops:
                     )
                     self.answer(item_id, f"{moved} Check the new commits.")
                     raise CabanaError(f"Not merged. {moved} The agent will request it again.")
+                ref = f"refs/heads/{base}"
+                p["landed_on"] = git(repo, "for-each-ref", "--format=%(objectname)", ref).strip()
                 try:
                     p["landed"] = local.build(
                         project, p["commit"], f"{item['title']}\n\n{self._message(item)}"
@@ -1911,7 +1911,9 @@ class Ops:
             if more:
                 payload["more"] = True
         with self.store.tx():
-            self._agent_task(task_id)  # you may have marked it done during the tests
+            current = self._agent_task(task_id)  # you may have marked it done during the tests
+            if revert.running(self.store, current):
+                payload["reverts"] = True
             s = self.store.session(task_id)
             if chat and (s["id"], s["stops"]) != (chat["id"], chat["stops"]):
                 raise CabanaError(prompts.STOPPED)  # also if you wrote to it again since

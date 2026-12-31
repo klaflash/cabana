@@ -649,6 +649,7 @@ def test_completed_tasks_show_their_last_approved_push(ops, task, web):
             "try_it": "Open <code>/a</code>",
             "visual": f"/files/T{task}/Q2.png",
             "pr_url": "https://example.com/pull/2",
+            "can_revert": False,
         },
         {
             "id": merged,
@@ -658,6 +659,7 @@ def test_completed_tasks_show_their_last_approved_push(ops, task, web):
             "try_it": None,
             "visual": None,
             "pr_url": None,
+            "can_revert": True,
         },
         {
             "id": plain,
@@ -667,6 +669,7 @@ def test_completed_tasks_show_their_last_approved_push(ops, task, web):
             "try_it": None,
             "visual": None,
             "pr_url": None,
+            "can_revert": False,
         },
     ]
 

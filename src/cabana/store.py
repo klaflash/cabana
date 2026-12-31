@@ -234,7 +234,8 @@ def check_name(name: str) -> str:
 # A push request that you approved, not one you answered with changes.
 SHIPPED = (
     "kind = 'push' AND state = 'answered' "
-    "AND (answer GLOB 'Approved. http*' OR answer GLOB 'Merged into * as *')"
+    "AND (answer GLOB 'Approved. http*' OR answer GLOB 'Merged into * as *') "
+    "AND json_extract(payload, '$.dropped') IS NULL"  # its revert or pull request never merged
 )
 
 
@@ -477,6 +478,9 @@ class Store:
 
     def repos(self, task_id: int) -> list[sqlite3.Row]:
         return self.all("SELECT * FROM repo WHERE task_id = ? ORDER BY id", task_id)
+
+    def drop_repo(self, repo_id: int) -> None:
+        self.db.execute("DELETE FROM repo WHERE id = ?", (repo_id,))
 
     # sub-agents
     def subagent_done(self, runner_id: str, at: str) -> None:

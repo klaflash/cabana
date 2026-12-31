@@ -418,3 +418,45 @@ def option_text(item, choice: str) -> str:
         if o["key"].lower() == choice.strip().lower():
             return f"{o['key']}. {o['label']}: {o['detail']}"
     return choice
+
+
+def revert(task_id: int, own: str, branch: str, pushes: list[dict], cloud: bool) -> str:
+    """The user takes back what a finished task merged. `pushes` has the newest first, and `own`
+    names the task's own project."""
+    listed = []
+    for p in pushes:
+        span = f", on {p['base']} {p['range']}" if p["range"] else ""
+        listed.append(
+            f"- {p['project']}: {p['title']}. {p['merged']}. "
+            f"Approved commit {p['commit'][:7]}{span}."
+        )
+    starts = []
+    for name, base, local_only in dict.fromkeys(
+        (p["project"], p["base"], p["local"]) for p in pushes
+    ):
+        if cloud:  # its branch is the only one it may use
+            how = f"`git fetch origin` and `git merge origin/{base}`"
+        elif local_only:
+            how = f"`git switch -C {branch} {base}`"
+        else:
+            how = f"`git fetch origin` and `git switch -C {branch} origin/{base}`"
+        starts.append(f"- {name}: {how}")
+    others = dict.fromkeys(p["project"] for p in pushes if p["project"] != own)
+    opening = ""
+    if others:
+        commands = ", ".join(f"`cabana repo T{task_id} {name}`" for name in others)
+        opening = (
+            f"Open the other repositories first, with {commands}, so that T{task_id} stays open "
+            "until each is reverted.\n\n"
+        )
+    return (
+        f"T{task_id} is open again: the user wants everything it merged taken back.\n\n"
+        "Merged, newest first:\n" + "\n".join(listed) + f"\n\n{opening}"
+        "Start clean. `git status` must be empty in each repository, then:\n"
+        + "\n".join(starts)
+        + "\n\nFind each merge commit in the pull request or `git log`, and `git revert` them newest "
+        "first (`-m 1` for a merge commit). Keep later changes by others, and resolve conflicts that "
+        "way. Check that the result removes exactly this task's changes.\n\n"
+        "Do nothing else. Then run `cabana request-push` with a title that starts with "
+        f'"Revert". {RULES}'
+    )

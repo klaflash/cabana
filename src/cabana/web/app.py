@@ -20,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from markdown_it import MarkdownIt
 from pydantic import BaseModel
 
-from cabana import cloud, config, onboard, projects, prompts, undo, update, workflows
+from cabana import cloud, config, onboard, projects, prompts, revert, undo, update, workflows
 from cabana.config import (
     QUICK_AGENT,
     ROLES,
@@ -404,6 +404,7 @@ def view_task(ops: Ops, supervisor: Supervisor, t, line: str) -> dict:
         "branch": t["branch"],
         "pr_url": t["pr_url"],
         "merged": ops.merged(t),
+        "can_revert": revert.offered(ops, t),
         "kept": kept[-1]["body"] if kept else None,
         "wake_at": t["wake_at"],
         "waiting": f"{t['state'].capitalize()}: {t['waiting_on'] or 'no reason given'}"
@@ -436,7 +437,7 @@ def all_links(store: Store) -> dict:
     }
 
 
-def view_completed(t) -> dict:
+def view_completed(ops: Ops, t) -> dict:
     """What a done task shipped. The task's own summary is a note for agents, so it is not here."""
     payload = json.loads(t["payload"] or "{}")
     return {
@@ -449,6 +450,7 @@ def view_completed(t) -> dict:
         "pr_url": url
         if (url := (t["answer"] or "").removeprefix("Approved. ")).startswith("http")
         else None,
+        "can_revert": revert.offered(ops, ops.store.task(t["id"])),
     }
 
 
@@ -803,7 +805,7 @@ def create_app(supervisor: Supervisor) -> FastAPI:
     @app.get("/api/completed")
     def completed():
         with opened() as ops:
-            return [view_completed(t) for t in ops.store.completed()]
+            return [view_completed(ops, t) for t in ops.store.completed()]
 
     # Every action returns the new state, so the page does not wait for the stream.
     @app.post("/api/items/{item_id}/answer")
@@ -986,6 +988,12 @@ def create_app(supervisor: Supervisor) -> FastAPI:
     def merge(task_id: int, task: int | None = None):
         with opened() as ops:
             ops.merge(task_id)
+            return shown(ops, task)
+
+    @app.post("/api/tasks/{task_id}/revert")
+    def take_back(task_id: int, task: int | None = None):
+        with opened() as ops:
+            revert.revert(ops, task_id)
             return shown(ops, task)
 
     @app.post("/api/tasks/{task_id}/retry")
