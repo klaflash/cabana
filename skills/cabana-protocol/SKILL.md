@@ -228,11 +228,14 @@ cabana request-push T12 <<'EOF'
 EOF
 ```
 
-The brief says what changes for the user, in at most 40 words. Title, brief and risks become the pull
-request. Follow the project's commit title style. The user
+The brief says what changes for the user, in at most 40 words. Follow the project's commit title style. The user
 approves in cabana. cabana then pushes that exact commit and merges it once the checks pass, so this is
 the user's last look. If the repository has no remote, there is no push or pull request: cabana merges
 the commit into the local base branch, title, brief and risks become the commit message, and the task is done.
+
+The pull request gets this title, and its description is built only from the brief and the risks. Your commit
+messages never reach it. If the project's instructions or CI require something in the description, such as a
+ticket line, put it in the brief, on its own line with `\n` if it needs one. It counts towards the 40 words.
 
 `try_it` is required: how the user can test the change once it is done, in one line of at most 20 words. Say
 where to go, what to do and what they should see. Send `""` if there is nothing to try, such as for a change

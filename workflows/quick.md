@@ -40,5 +40,8 @@ git add -A && git commit -qm "Show a weekly streak on habit cards" && cabana req
 EOF
 ```
 
+The pull request's description is built only from the brief and the risks, never from commit messages. If the
+project requires a line in the description, put it in the brief, within the 40 words.
+
 If it is rejected, fix what it names and run it again. Once it succeeds, change nothing more and end with one line.
 Load the cabana-protocol skill only to ask a question, or when a later message arrives.
