@@ -121,7 +121,7 @@ export interface Step {
   state: 'done' | 'now' | 'next' | 'failed';
   agent: Subagent | null; // null: the lead or you do it
   time: StepTime | null; // of a step without a sub-agent. null: not recorded, or not started
-  part: { number: number; round: number; name: string } | null; // of the plan, that nobody has begun
+  part: { number: number; round: number; name: string } | null; // of a step that the lead split
 }
 
 export interface Task {

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { Detail, Item, ServerState, Task } from '@/api';
+import type { Detail, Item, ServerState, Step, Task } from '@/api';
 import { Card } from '@/components/card';
 import { Chevron, Icon } from '@/components/icons';
 import { LinkRow } from '@/components/links-page';
@@ -14,7 +14,7 @@ import { Column, Empty, External, Md, StepName, Sub, Tag, Title } from '@/compon
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { age, agentLineOf, dollars, isOver, labelOf, lineOf, projectOf, standardsOf, STATUS, stepCount, stepLine, stepTime, totalOf, worked } from '@/format';
+import { age, agentLineOf, clockTime, dollars, grouped, isOver, labelOf, lineOf, partCount, projectOf, roundsOf, standardsOf, stateOf, STATUS, stepCount, stepLine, stepTime, totalOf, worked } from '@/format';
 import { cn } from '@/lib/utils';
 import { endHandoff, getUi, set, task, toggled, useUi } from '@/state';
 
@@ -161,6 +161,107 @@ function Acts({ t, d, items, state }: { t: Task; d: Detail; items: Item[]; state
   );
 }
 
+const ROW = 'grid grid-cols-[16px_1fr_auto] items-start gap-2.5 py-1.5';
+const NARROW = 'max-sm:grid-cols-[16px_1fr] max-sm:gap-y-0.5';
+
+/** `name` stands in for the step's own, for a row inside a split step. */
+function StepRow({ s, t, name }: { s: Step; t: Task; name?: string }) {
+  const line = stepLine(s, t);
+  return (
+    <li aria-current={s.state === 'now' && !name ? 'step' : undefined} className={cn(ROW, NARROW)}>
+      <Icon name={line.icon} tone={line.tone} className="mt-0.75" />
+      <span>
+        <StepName step={name ? { ...s, name } : s} says={line.says} />
+        {!name && line.text && <Mute> {line.text}</Mute>}
+      </span>
+      {s.agent && (
+        <Sub className="text-right max-sm:col-start-2 max-sm:text-left">
+          {s.agent.model}
+          <span title="Time worked" className="block tabular-nums">
+            {worked(s.agent)}
+          </span>
+        </Sub>
+      )}
+      {s.time && (
+        <Sub className="text-right max-sm:col-start-2 max-sm:text-left">
+          <span
+            title={s.name === 'Your approval' ? 'Time it waited for you' : 'Time worked'}
+            className="block tabular-nums"
+          >
+            {stepTime(s.time)}
+          </span>
+        </Sub>
+      )}
+    </li>
+  );
+}
+
+/** A step that the lead split into parts. It is open while they are built. */
+function SplitStep({ rows, t }: { rows: Step[]; t: Task }) {
+  const { flippedSections } = useUi();
+  const state = stateOf(rows);
+  const key = `T${t.id} ${rows[0].name} ${state === 'done'}`;
+  const whole: Step = { name: rows[0].name, state, agent: null, time: null, part: null };
+  const line = stepLine(whole, t);
+  const words = (s: Step) => {
+    const text = stepLine(s, t).text;
+    return text ? text[0].toUpperCase() + text.slice(1) : 'Lead, between the parts';
+  };
+  return (
+    <Collapsible
+      render={<li aria-current={state === 'now' ? 'step' : undefined} />}
+      open={flippedSections.has(key) === (state === 'done')}
+      onOpenChange={() => set({ flippedSections: toggled(getUi().flippedSections, key) })}
+    >
+      <CollapsibleTrigger className={cn(ROW, 'group w-full rounded-lg text-left')}>
+        <Icon name={line.icon} tone={line.tone} className="mt-0.75" />
+        <span className="flex items-center gap-2">
+          <span>
+            <StepName step={whole} says={line.says} />
+            <Mute>
+              {' '}
+              {partCount(rows, true)} of {partCount(rows)} parts
+            </Mute>
+          </span>
+          <Chevron />
+        </span>
+        <Sub>
+          <span title="Time on the clock. Parts built at once count once." className="tabular-nums">
+            {clockTime(rows)}
+          </span>
+        </Sub>
+      </CollapsibleTrigger>
+      <CollapsibleContent className="pl-6.5">
+        {roundsOf(rows).map(([round, own]) => (
+          <section key={round} aria-label={`Round ${round}`} className="pb-2">
+            <Sub className="flex justify-between py-1">
+              <span>
+                Round {round}
+                {partCount(own) > 1 && ', in parallel'}
+              </span>
+              <span title="Time on the clock" className="tabular-nums">
+                {clockTime(own)}
+              </span>
+            </Sub>
+            <ol className="border-l pl-3">
+              {own.map((s, n) => (
+                <StepRow key={n} s={s} t={t} name={words(s)} />
+              ))}
+            </ol>
+          </section>
+        ))}
+        <ol>
+          {rows
+            .filter((s) => !s.part)
+            .map((s, n) => (
+              <StepRow key={n} s={s} t={t} name={words(s)} />
+            ))}
+        </ol>
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
 export function TaskPage({ id, state }: { id: number; state: ServerState }) {
   const t = state.tasks.find((x) => x.id === id);
   const d = state.detail;
@@ -279,43 +380,9 @@ export function TaskPage({ id, state }: { id: number; state: ServerState }) {
       {d.steps.length > 0 && (
         <Section name="Steps" count={stepCount(d.steps)} closed={over}>
           <ol>
-            {d.steps.map((s, n) => {
-              const line = stepLine(s, t);
-              return (
-                <li
-                  key={n}
-                  aria-current={s.state === 'now' ? 'step' : undefined}
-                  className="grid grid-cols-[16px_1fr_auto] items-start gap-2.5 py-1.5 max-sm:grid-cols-[16px_1fr] max-sm:gap-y-0.5"
-                >
-                  <Icon name={line.icon} tone={line.tone} className="mt-0.75" />
-                  <span>
-                    <StepName step={s} says={line.says} />
-                    {line.text && <Mute> {line.text}</Mute>}
-                  </span>
-                  {s.agent && (
-                    <Sub className="text-right max-sm:col-start-2 max-sm:text-left">
-                      {s.agent.model}
-                      <span title="Time worked" className="block tabular-nums">
-                        {worked(s.agent)}
-                      </span>
-                    </Sub>
-                  )}
-                  {s.part && (
-                    <Sub className="text-right max-sm:col-start-2 max-sm:text-left">Round {s.part.round}</Sub>
-                  )}
-                  {s.time && (
-                    <Sub className="text-right max-sm:col-start-2 max-sm:text-left">
-                      <span
-                        title={s.name === 'Your approval' ? 'Time it waited for you' : 'Time worked'}
-                        className="block tabular-nums"
-                      >
-                        {stepTime(s.time)}
-                      </span>
-                    </Sub>
-                  )}
-                </li>
-              );
-            })}
+            {grouped(d.steps).map((s, n) =>
+              Array.isArray(s) ? <SplitStep key={n} rows={s} t={t} /> : <StepRow key={n} s={s} t={t} />,
+            )}
           </ol>
         </Section>
       )}

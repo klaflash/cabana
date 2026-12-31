@@ -99,8 +99,8 @@ def part_of(agent: dict) -> int:
 
 
 def steps_of(ops: Ops, t, agents: list[dict], line: str) -> list[dict]:
-    """Each step's name, state (done, now, next or failed) and the sub-agent that does it, or the
-    part of the plan that no sub-agent has begun.
+    """Each step's name, state (done, now, next or failed) and the sub-agent that does it, and
+    the part of the plan it is, if the lead split the step. No sub-agent: nobody has begun that part.
     A step without one has its own time, or None if cabana did not record it."""
     store = ops.store
     session = store.session(t["id"])
@@ -156,18 +156,27 @@ def steps_of(ops: Ops, t, agents: list[dict], line: str) -> list[dict]:
     said = {e["body"] for e in store.events(t["id"], "step")}
     out = [of_agent(a) for a in agents if a["role"].lower() not in {s.role for s in steps}]
     split = store.events(t["id"], "parts")
-    parts = list(enumerate(json.loads(split[-1]["body"]), 1)) if split else []
+    split_in = {
+        number: {"number": number, **part}
+        for number, part in enumerate(json.loads(split[-1]["body"]) if split else [], 1)
+    }
     skipped = False  # the last step before this one
     for n, s in enumerate(steps):
         own = [of_agent(a, s.name) for a in agents if s.role == a["role"].lower()]
+        if s.parts:
+            for x in own:
+                x["part"] = split_in.get(part_of(x["agent"]))
         begun = {part_of(s["agent"]) for s in own}
+        # While a part is built, the lead's own work on the step still counts in its time.
+        between = [step(s.name, "done")] if s.parts and split_in and s.name in timed else []
         to_come = [
-            step(s.name, "next") | {"part": {"number": number, **part}}
-            for number, part in parts
+            step(s.name, "next") | {"part": part}
+            for number, part in split_in.items()
             if s.parts and n >= at and number not in begun
         ]
         # Parts of a round start in any order. What is not a part comes after them.
-        out += sorted(own, key=lambda x: part_of(x["agent"]) or len(parts) + 1) if parts else own
+        last = len(split_in) + 1
+        out += sorted(own, key=lambda x: part_of(x["agent"]) or last) if split_in else own
         if own and own[-1]["state"] != "failed":
             skipped = False
             if n == at and not waits:
@@ -175,13 +184,17 @@ def steps_of(ops: Ops, t, agents: list[dict], line: str) -> list[dict]:
                     out.append(by_lead(n, s.name))
                 else:
                     own[-1]["state"] = "now"
+            else:
+                out += between
             out += to_come
             continue
         seen = own or n >= at or s.name in said
         # What the lead does after a skipped step, like fixing what a review found, went with it.
         skipped = not seen and (s.optional or (skipped and not s.role))
         lead = by_lead(n, s.name)
-        if not skipped and not (to_come and lead["state"] == "next"):
+        if own and lead["state"] == "next" and between:
+            out += between
+        elif not skipped and not (to_come and lead["state"] == "next"):
             out.append(lead)
         out += to_come
     if changing:

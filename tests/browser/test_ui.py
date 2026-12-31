@@ -1264,14 +1264,29 @@ def test_only_the_page_scrolls_not_the_window(w, ui):
     assert page.evaluate("document.documentElement.scrollHeight - innerHeight") == 0
 
 
-def test_steps_list_the_parts_still_to_come(w, ui):
+def test_a_split_build_shows_its_rounds_and_time_on_the_clock(w, ui):
     t = w.task(workflow="epic")
-    w.ops.parts(t, "1: the storage\n2: the settings page")
-    w.helper(t, "Builder: part 1: the storage", "m-cheap", "working")
-    rows = ui(f"#task/{t}").get_by_role("main").get_by_role("listitem").filter(has_text="Build")
-    expect(rows).to_have_count(2)
-    expect(rows.first).to_contain_text("part 1: the storage")
-    expect(rows.last).to_have_text("Build (Not started) part 2: the settings pageRound 2")
+    w.ops.parts(t, "1: storage\n1: import\n2: page\n2: export\n3: docs")
+    w.helper(t, "Builder: part 1: storage", "m", minutes=5, ended=25)
+    w.helper(t, "Builder: part 2: import", "m", minutes=10, ended=20)
+    w.helper(t, "Builder: part 3: page", "m", minutes=5, ended=5)
+    w.helper(t, "Builder: part 4: export", "m", "working", minutes=10)
+    main = ui(f"#task/{t}").get_by_role("main")
+    build = main.get_by_role("button", name="Build")
+    expect(build).to_have_text(re.compile(r"^Build \(Now\) 3 of 5 parts20m$"))
+    expect(main.get_by_role("button", name="Steps")).to_have_text(re.compile("1/6$"))
+    first, second, third = (main.get_by_role("region", name=f"Round {n}") for n in (1, 2, 3))
+    expect(first).to_contain_text("Round 1, in parallel10m")
+    expect(first.get_by_role("listitem")).to_have_text(
+        ["Part 1: storage (Done)m5m", "Part 2: import (Done)m10m"]
+    )
+    expect(second.get_by_role("listitem")).to_have_text(
+        ["Part 3: page (Done)m5m", "Part 4: export (Now)m10m"]
+    )
+    expect(third).to_have_text("Round 3Part 5: docs (Not started)")
+    build.click()
+    expect(first).to_have_count(0)
+    expect(build).to_contain_text("20m")
 
 
 def test_cost_by_subagent(w, ui):

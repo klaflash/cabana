@@ -137,6 +137,22 @@ def test_the_parts_still_to_come_show_under_build(ops, sup, task):
     assert rows(one) == [built]  # the lead went on without the others
 
 
+def test_the_leads_own_time_on_a_split_build_stays(ops, sup, task, clock):
+    begin(ops, task, "epic")
+    ops.parts(task, "1: store\n2: page")
+    ops.step(task, "Build")
+    clock(4)
+    sup.subagents = [Subagent("b1", "s1", "Builder: part 1: store", "m", "working", "t", None)]
+    clock(30)
+    rows = [s for s in view(ops, sup, task)["detail"]["steps"] if s["name"] == "Build"]
+    assert [(s["state"], (s["part"] or {}).get("round")) for s in rows] == [
+        ("now", 1),
+        ("done", None),
+        ("next", 2),
+    ]
+    assert rows[1]["time"]["spent"] == 4 * 60
+
+
 def test_only_a_workflow_with_parts_takes_them(ops, task):
     begin(ops, task, "simple")
     with pytest.raises(CabanaError, match="no step with parts"):

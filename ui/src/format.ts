@@ -130,21 +130,73 @@ export function stepLine(s: Step, t: Task): { tone: Tone; icon: IconName; text: 
   return { tone, icon, text, says: 'Now' };
 }
 
+/** The steps as the page lists them. One that the lead split into parts holds its rows. */
+export function grouped(steps: Step[]): (Step | Step[])[] {
+  const split = new Set(steps.filter((s) => s.part).map((s) => s.name));
+  const out: (Step | Step[])[] = [];
+  for (const s of steps) {
+    const last = out.at(-1);
+    if (!split.has(s.name)) out.push(s);
+    else if (Array.isArray(last) && last[0].name === s.name) last.push(s);
+    else out.push([s]);
+  }
+  return out;
+}
+
+/** Where a split step is. A part that failed and was not tried again went on without it. */
+export function stateOf(step: Step | Step[]): Step['state'] {
+  if (!Array.isArray(step)) return step.state;
+  if (step.every((s) => s.state === 'next')) return 'next';
+  return step.some((s) => s.state === 'now' || s.state === 'next') ? 'now' : 'done';
+}
+
+/** The rows of each round, in order. */
+export function roundsOf(rows: Step[]): [number, Step[]][] {
+  const rounds = new Map<number, Step[]>();
+  for (const s of rows) if (s.part) rounds.set(s.part.round, [...(rounds.get(s.part.round) ?? []), s]);
+  return [...rounds].sort(([a], [b]) => a - b);
+}
+
+export const partCount = (rows: Step[], done = false) =>
+  new Set(rows.filter((s) => s.part && (!done || s.state === 'done')).map((s) => s.part!.number)).size;
+
 /** How many steps are done, like 2/6. */
-export const stepCount = (steps: Step[]) =>
-  `${steps.filter((s) => s.state === 'done').length}/${steps.length}`;
+export function stepCount(steps: Step[]): string {
+  const all = grouped(steps);
+  return `${all.filter((s) => stateOf(s) === 'done').length}/${all.length}`;
+}
+
+/** When a sub-agent began and ended, or now if it still works. Null if that is not known. */
+function spanOf(a: Subagent): [number, number] | null {
+  const running = a.state === 'working' || a.state === 'needs_input';
+  const end = running ? Date.now() : a.done_at && new Date(a.done_at).getTime();
+  return a.started_at && end ? [new Date(a.started_at).getTime(), end] : null;
+}
+
+/** The time on the clock: what ran at once counts once. The lead works between its sub-agents, so its time is added. */
+export function clockTime(rows: Step[]): string {
+  const spans = rows.flatMap((s) => (s.agent && spanOf(s.agent) ? [spanOf(s.agent)!] : []));
+  const leads = rows.flatMap((s) => s.time ?? []);
+  if (!spans.length && !leads.length) return '';
+  let total = leads.reduce((sum, t) => sum + msOf(t), 0);
+  let until = 0;
+  for (const [start, end] of spans.sort(([a], [b]) => a - b)) {
+    total += Math.max(0, end - Math.max(start, until));
+    until = Math.max(until, end);
+  }
+  return duration(total);
+}
 
 /** How long a sub-agent worked, or has worked so far. Empty if that is not known. */
 export function worked(a: Subagent): string {
-  const running = a.state === 'working' || a.state === 'needs_input';
-  const end = running ? Date.now() : a.done_at && new Date(a.done_at).getTime();
-  if (!a.started_at || !end) return '';
-  return duration(end - new Date(a.started_at).getTime());
+  const span = spanOf(a);
+  return span ? duration(span[1] - span[0]) : '';
 }
 
 /** The same for a step without a sub-agent. */
-export const stepTime = (t: StepTime) =>
-  duration(t.spent * 1000 + (t.since ? Date.now() - new Date(t.since).getTime() : 0));
+export const stepTime = (t: StepTime) => duration(msOf(t));
+
+const msOf = (t: StepTime) => t.spent * 1000 + (t.since ? Date.now() - new Date(t.since).getTime() : 0);
 
 function duration(ms: number): string {
   const m = Math.floor(ms / 60_000);

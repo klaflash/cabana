@@ -392,8 +392,8 @@ class World:
         self.runner.sessions[self.store.session(task)["runner_id"]] = SessionStatus.WORKING
         self.sup.tick()
 
-    def helper(self, task: int, name: str, model: str, state="done", minutes=0) -> None:
-        end = datetime.now(UTC)
+    def helper(self, task: int, name: str, model: str, state="done", minutes=0, ended=0) -> None:
+        end = datetime.now(UTC) - timedelta(minutes=ended)
         start = end - timedelta(minutes=minutes, seconds=5)
         times = (start.isoformat(), end.isoformat())
         chat = self.store.session(task)["runner_id"]
