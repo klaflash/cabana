@@ -148,11 +148,11 @@ function placed(fresh: Fresh, next: Fresh): Fresh {
 }
 
 /** A workflow can be for certain projects only. Without a project, each can be chosen. */
-const fitsProject = (w: Workflow, project?: string) => !w.projects.length || !project || w.projects.includes(project);
+export const fitsProject = (w: Workflow, project?: string) => !w.projects.length || !project || w.projects.includes(project);
 /** The same words as the server's. */
 const onlyFor = ({ projects }: Workflow) => `Only for ${[projects.slice(0, -1).join(', '), projects.at(-1)].filter(Boolean).join(' and ')}`;
 /** What its row says beside its name. */
-const aboutWorkflow = (w: Workflow, project?: string) =>
+export const aboutWorkflow = (w: Workflow, project?: string) =>
   !fitsProject(w, project) ? onlyFor(w) : w.projects.length && !project ? `${w.description} · ${onlyFor(w)}` : w.description;
 
 /** Keeps the project and the workflow together: choosing a workflow for one project chooses that

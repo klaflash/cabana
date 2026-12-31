@@ -1,6 +1,8 @@
 import { Menu } from '@base-ui/react/menu';
 import type { ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import type { Detail, Doing, Item, ServerState, Step, Task } from '@/api';
+import { aboutWorkflow, fitsProject } from '@/components/bar';
 import { Card } from '@/components/card';
 import { Chevron, Icon } from '@/components/icons';
 import { LinkRow, useCopy } from '@/components/links-page';
@@ -14,10 +16,10 @@ import { Working } from '@/components/working';
 import { Column, Empty, Md, StepName, Sub, Tag, Title } from '@/components/text';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import { ITEM, POPUP, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { ITEM, ItemNote, POPUP, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { age, agentLineOf, clockTime, doingLine, dollars, grouped, isOver, labelOf, lineOf, partCount, projectOf, roundsOf, standardsOf, stateOf, STATUS, stepCount, stepLine, stepTime, totalOf, worked } from '@/format';
 import { cn } from '@/lib/utils';
-import { endHandoff, getUi, set, task, toggled, useUi } from '@/state';
+import { byId, endHandoff, getUi, set, setEdit, task, toggled, useUi } from '@/state';
 
 // Lines a task shows while its pull request is what is left.
 const PR_LINES = [
@@ -143,10 +145,106 @@ function TaskMenu({ t, d, commit, pr }: { t: Task; d: Detail; commit?: string; p
   );
 }
 
+/** The workflow of a task that has not started. */
+function WorkflowPicker({ t, d, state, disabled }: { t: Task; d: Detail; state: ServerState; disabled: boolean }) {
+  const auto = 'auto'; // no workflow can have this name
+  return (
+    <Select
+      modal={false}
+      disabled={disabled}
+      value={d.workflow ?? auto}
+      onValueChange={(w) => w && void task.workflow(t.id, w === auto ? null : w)}
+    >
+      <SelectTrigger aria-label="Workflow" className="max-w-52 pl-2.5">
+        <Icon name="models" className="size-4" />
+        <SelectValue className="truncate">{(w: string) => (w === auto ? 'Auto' : labelOf(state, w))}</SelectValue>
+      </SelectTrigger>
+      <SelectContent className="max-w-90">
+        <SelectItem value={auto} className="py-1.5">
+          Auto
+          <ItemNote>Let the lead choose</ItemNote>
+        </SelectItem>
+        {state.workflows.map((w) => (
+          <SelectItem key={w.name} value={w.name} disabled={!fitsProject(w, t.project)} className="py-1.5 data-disabled:cursor-default data-disabled:opacity-50">
+            {w.label}
+            <ItemNote>{aboutWorkflow(w, t.project)}</ItemNote>
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+/** What you asked for. Until the task starts, you can change it. */
+function Brief({ t, d }: { t: Task; d: Detail }) {
+  const { busy, edits } = useUi();
+  const off = busy.has(`T${t.id}`) || t.line === 'Starting';
+  const edit = edits[t.id];
+  const end = () => {
+    flushSync(() => setEdit(t.id));
+    byId('edit-brief')?.focus();
+  };
+  if (d.text === null || edit === undefined)
+    return (
+      <>
+        {(t.title !== t.name || !d.body) && <p className="max-w-reading font-serif text-read wrap-anywhere">{t.title}</p>}
+        {d.body && <Md html={d.body} className="not-first:mt-3.75" />}
+        {d.text !== null && (
+          <Button
+            id="edit-brief"
+            variant="outline"
+            className="mt-3.75"
+            disabled={off}
+            onClick={() => {
+              flushSync(() => setEdit(t.id, d.text!));
+              byId('brief')?.focus();
+            }}
+          >
+            Edit
+          </Button>
+        )}
+      </>
+    );
+  const save = async () => {
+    if (!off && edit.trim() && (await task.edit(t.id, edit))) byId('edit-brief')?.focus();
+  };
+  return (
+    <div className="max-w-reading">
+      <textarea
+        id="brief"
+        aria-label="Task description"
+        value={edit}
+        disabled={off}
+        onChange={(e) => setEdit(t.id, e.target.value)}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === 'Escape') e.currentTarget.blur();
+          if (e.key === 'Enter' && e.metaKey) {
+            e.preventDefault();
+            void save();
+          }
+        }}
+        className="block field-sizing-content max-h-120 min-h-30 w-full resize-none rounded-2xl border border-input bg-field px-3.5 py-2.5 outline-none focus:border-muted-foreground"
+      />
+      <div data-row className="mt-2.5 flex gap-2">
+        <Button disabled={off || !edit.trim()} onClick={() => void save()}>
+          Save
+        </Button>
+        <Button variant="outline" disabled={off} onClick={end}>
+          Cancel
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function Acts({ t, d, items, state }: { t: Task; d: Detail; items: Item[]; state: ServerState }) {
   const { projects } = state;
   const standards = standardsOf(state, t.project, d.workflow);
-  const busy = useUi().busy.has(`T${t.id}`);
+  const ui = useUi();
+  const busy = ui.busy.has(`T${t.id}`);
+  const edit = d.text === null ? undefined : ui.edits[t.id];
+  const changed = edit !== undefined && edit !== d.text;
   const done = isOver(t);
   const starting = t.line === 'Starting';
   const off = busy || starting;
@@ -189,10 +287,20 @@ function Acts({ t, d, items, state }: { t: Task; d: Detail; items: Item[]; state
         </Select>
       )}
       {t.project && !d.chat && !done && (
-        <Button disabled={off} onClick={() => task.start(t.id)}>
-          {starting ? 'Starting' : 'Start'}
+        // While you edit, Save is the main button. What you changed must not be left out of the start.
+        <Button
+          variant={edit === undefined ? 'default' : 'outline'}
+          disabled={off || (changed && !edit.trim())}
+          onClick={async () => {
+            if (changed && !(await task.edit(t.id, edit))) return;
+            setEdit(t.id);
+            void task.start(t.id);
+          }}
+        >
+          {starting ? 'Starting' : changed ? 'Save and start' : 'Start'}
         </Button>
       )}
+      {d.text !== null && <WorkflowPicker t={t} d={d} state={state} disabled={off} />}
       {d.lead && <LeadPicker cloud={t.cloud} lead={d.lead} standards={standards} disabled={off} onChange={(lead) => void task.lead(t.id, lead)} />}
       {canResume && !done && (
         <Button variant={variant} disabled={off} onClick={() => task.resume(t.id)}>
@@ -447,10 +555,9 @@ export function TaskPage({ id, state }: { id: number; state: ServerState }) {
         </Section>
       )}
       {over && decisions}
-      {(d.body || t.title !== t.name) && (
+      {(d.body || t.title !== t.name || d.text !== null) && (
         <Section name="Original brief" closed={!!d.summary || items.length > 0}>
-          {t.title !== t.name && <p className="max-w-reading font-serif text-read wrap-anywhere">{t.title}</p>}
-          {d.body && <Md html={d.body} className="not-first:mt-3.75" />}
+          <Brief t={t} d={d} />
         </Section>
       )}
       {d.steps.length > 0 && (

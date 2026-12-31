@@ -190,6 +190,7 @@ class Ops:
             config.check_cursor()  # only now, so the bar can still show the old answer
         kept = self._kept_files(task_id)
         files = Catalog(self.cfg.home).copy_to(kept)  # later changes are for later tasks
+        t = self.store.task(task_id)  # from here on it cannot be edited, but it could until now
         try:
             files.check_project(t["workflow"], t["project"])
             if t["cloud"]:
@@ -380,6 +381,46 @@ class Ops:
             else:
                 self.store.set("task", task_id, project=project)
             return dropped
+
+    def _editable(self, task_id: int):
+        """The task, if it has not started. Its files are copied as soon as it starts, which can be
+        minutes before it has a chat."""
+        t = self.store.task(task_id)
+        if t["state"] == "done":
+            raise CabanaError(f"T{task_id} is done.")
+        if self.store.session(task_id):
+            raise CabanaError(f"T{task_id} has started, so it cannot be edited.")
+        if self._kept_files(task_id).is_dir():
+            raise CabanaError(f"T{task_id} is starting, so it cannot be edited.")
+        return t
+
+    def describe(self, task_id: int, title: str | None = None, body: str | None = None) -> None:
+        """Change what a task that has not started asks for. Call it in a transaction."""
+        self._editable(task_id)
+        if title is not None:
+            if not title.strip():
+                raise CabanaError("A task needs a title.")
+            self.store.set("task", task_id, title=title.strip())
+        if body is not None:
+            self.store.set("task", task_id, body=body)
+
+    def pick_workflow(self, task_id: int, name: str | None) -> None:
+        """Your choice for a task that has not started, which the lead cannot change. None: the lead
+        chooses. One on the quick model drops the model you picked, and an agent without a quick
+        one, like in the bar. Call it in a transaction."""
+        t = self._editable(task_id)
+        if name:
+            files = self.files(task_id)
+            setting = files.workflow(name).model  # refuses an unknown one
+            files.check_project(name, t["project"])
+            if t["cloud"]:
+                files.check_cloud(name)
+            if setting == "quick":
+                now, agent = self.cfg.now, t["lead_agent"]
+                stays = not t["cloud"] and agent and now.quick_on(agent, t["project"])
+                self.store.set("task", task_id, lead=None, lead_agent=agent if stays else None)
+        by = "user" if name else None
+        self.store.set("task", task_id, workflow=name or None, workflow_by=by)
 
     def pick_lead(self, task_id: int, agent: str, model: str) -> None:
         """Choose the agent and lead model of a task that has not started. What is the same as the

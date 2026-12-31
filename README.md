@@ -64,6 +64,10 @@ The agent judges what a major risk is, so a mistake can go live without you seei
 
 Answered wrong? Undo opens the card again until the agent's next one, and after that Change decision picks another option on an older question. Revert on a finished task has the agent take back what it merged, and asks you before it pushes, unless `automerge.md` says otherwise.
 
+## Change a task before it starts
+
+Until a task starts, its page lets you edit its description and pick its workflow. An agent can do it for you, for example if you ask in another chat: `cabana edit T12 --body "..." --workflow simple`. A workflow picked this way counts as your choice, so the lead cannot switch it. `--workflow auto` lets the lead choose again.
+
 ## Your own workflows
 
 A workflow says how the lead works on a task. Each is a Markdown file in `~/.cabana/workflows/`, and its file name is its command: `lock-audit.md` becomes `/lock-audit`. Changes count from the next task you start. A started task keeps the version it began with.

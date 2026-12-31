@@ -31,6 +31,7 @@ interface Ui {
   open: number | null | undefined; // expanded item. undefined: open the first. null: you closed it
   picks: Record<number, string | undefined>;
   drafts: Record<Key, string>;
+  edits: Record<number, string | undefined>; // by task, its text while you change it
   busy: ReadonlySet<Key>;
   shut: ReadonlySet<string>; // projects folded in the sidebar, like "paused/app"
   flippedSections: ReadonlySet<string>; // on a task page, opened or closed by you
@@ -69,6 +70,7 @@ let ui: Ui = {
   open: undefined,
   picks: {},
   drafts: {},
+  edits: {},
   busy: new Set(),
   shut: new Set(),
   flippedSections: new Set(),
@@ -204,6 +206,7 @@ const unsaved = () =>
   !!ui.dialog ||
   ui.busy.size > 0 ||
   !!draftOf('new') ||
+  !!ui.server?.tasks.some((t) => t.line === 'Not started' && ui.edits[t.id] !== undefined) ||
   // A finished task has no box for its draft any more.
   !!ui.server?.tasks.some((t) => !isOver(t) && draftOf(`T${t.id}`)) ||
   !!ui.server?.items.some((i) => draftOf(i.id) || ui.picks[i.id]);
@@ -268,6 +271,8 @@ async function post(key: Key, path: string, data: object, done?: string, offer?:
 }
 
 export const draftOf = (key: Key) => (ui.drafts[key] ?? '').trim();
+/** Without a text, the task's text is no longer being edited. */
+export const setEdit = (id: number, text?: string) => set({ edits: { ...ui.edits, [id]: text } });
 export const setDraft = (key: Key, text: string) => set({ drafts: { ...ui.drafts, [key]: text } });
 
 /** With nothing picked or typed, the button answers with the recommendation. */
@@ -387,6 +392,12 @@ export const task = {
     if (out) say(`Saved in ${project}${out.dropped ? `. ${out.dropped} is not for it, so the lead chooses.` : ''}`);
     return out;
   },
+  async edit(id: number, text: string) {
+    const out = await onTask(id, 'text', { text }, 'Saved');
+    if (out) setEdit(id);
+    return out;
+  },
+  workflow: (id: number, workflow: string | null) => onTask(id, 'workflow', { workflow }, 'Saved'),
   lead: (id: number, lead: Lead) => onTask(id, 'lead', lead, 'Saved'),
   start: (id: number) => onTask(id, 'start', {}, 'Started'),
   resume: (id: number) => onTask(id, 'resume', {}, 'Chat open'),
@@ -411,6 +422,7 @@ export const task = {
   async remove(id: number) {
     if (!(await onTask(id, 'delete', {}, 'Deleted'))) return false;
     setDraft(`T${id}`, ''); // the next task can get this number
+    setEdit(id);
     if (taskId() === id) goTo('queue');
     return true;
   },
