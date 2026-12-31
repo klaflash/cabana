@@ -1,5 +1,8 @@
 """The warning that a plan has no usage left, in a real browser."""
 
+import re
+
+import pytest
 from playwright.sync_api import expect
 from test_ui import button, composer, ui, w  # noqa: F401
 
@@ -18,6 +21,18 @@ def test_the_task_page_warns_but_never_blocks(w, ui):  # noqa: F811
     button(page, "Start").click()
     expect(notice(page, "m-lead")).to_have_count(0)
     assert w.runner.started
+
+
+@pytest.mark.browser_context_args(timezone_id="America/New_York")
+def test_it_says_when_the_limit_resets(w, ui, page):  # noqa: F811
+    t = w.task(start=False)
+    w.store.add_limit("cursor", "m-lead", "2126-12-28T22:13:50Z")
+    page.clock.set_fixed_time("2126-12-28T15:00:00Z")
+    ui(f"#task/{t}")
+    expect(page.get_by_text(re.compile(r"Its limit resets at 5:13\sPM\. You can"))).to_be_visible()
+    page.clock.set_fixed_time("2126-12-27T15:00:00Z")
+    page.reload()
+    expect(page.get_by_text(re.compile(r"resets on Dec 28 at 5:13\sPM\."))).to_be_visible()
 
 
 def test_another_model_has_no_warning(w, ui):  # noqa: F811

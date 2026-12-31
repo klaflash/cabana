@@ -1,6 +1,6 @@
 import type { Lead, ServerState } from '@/api';
 import { Icon } from '@/components/icons';
-import { age } from '@/format';
+import { age, timeOf } from '@/format';
 import { cn } from '@/lib/utils';
 import { planModel } from '@/models';
 import { dismissLimit, useUi } from '@/state';
@@ -20,7 +20,8 @@ export function LimitNotice({ state, lead, className }: { state: ServerState; le
       <Icon name="bad" tone="need" className="mt-0.5 size-4" />
       <p className="flex-1 wrap-anywhere">
         {state.agents[limit.agent] ?? limit.agent}’s plan had no usage left for {limit.model}{' '}
-        {ago === 'now' ? 'just now' : `${ago} ago`}. You can still start the task.
+        {ago === 'now' ? 'just now' : `${ago} ago`}.{' '}
+        {limit.resets_at && `Its limit resets ${timeOf(limit.resets_at)}. `}You can still start the task.
       </p>
       <button
         type="button"

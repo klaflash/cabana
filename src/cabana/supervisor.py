@@ -159,9 +159,17 @@ class Supervisor:
     def _gave_up(self, s, tail: Tail) -> None:
         agent = AGENTS.get(s["agent"], "The agent")
         title = NO_USAGE.format(agent) if tail.limit else "Stopped early twice"
-        self._stopped(s, title, tail.said, tail.error, tail.limit)
+        self._stopped(s, title, tail.said, tail.error, tail.limit, tail.resets)
 
-    def _stopped(self, s, title: str, brief: str, problem: str = "", limit: bool = False) -> None:
+    def _stopped(
+        self,
+        s,
+        title: str,
+        brief: str,
+        problem: str = "",
+        limit: bool = False,
+        resets: str = "",
+    ) -> None:
         with self.store.tx():
             current = self.store.session(s["task_id"])
             if current["id"] == s["id"] and current["turn_open"]:
@@ -169,7 +177,7 @@ class Supervisor:
                 self.store.add_item(s["task_id"], "stopped", title, brief, **extra)
                 self.store.end_turn(s["task_id"])
                 if limit:  # the page warns before the next start on this model
-                    self.store.add_limit(s["agent"], s["model"])
+                    self.store.add_limit(s["agent"], s["model"], resets)
 
     def _deliver(self, statuses: Partial, turns: dict[int, tuple | None]) -> None:
         """`turns` are from before `statuses`, so a turn that began since is not taken as over."""

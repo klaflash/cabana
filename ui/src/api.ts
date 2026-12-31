@@ -195,6 +195,7 @@ export interface Limit {
   agent: string;
   model: string; // without its effort, as by planModel()
   since: string;
+  resets_at: string | null; // the server drops it then
 }
 
 /** What a task cost at API prices, in dollars. */

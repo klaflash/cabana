@@ -121,9 +121,10 @@ CREATE TABLE plan_limit (
   agent TEXT NOT NULL,
   model TEXT NOT NULL,
   since TEXT NOT NULL,
+  resets_at TEXT,
   PRIMARY KEY (agent, model)
 );
-PRAGMA user_version = 19;
+PRAGMA user_version = 20;
 """
 # One entry per version: MIGRATIONS[1] turns version 1 into 2.
 MIGRATIONS = {
@@ -218,8 +219,10 @@ MIGRATIONS = {
   PRIMARY KEY (agent, model)
 )"""
     ],
+    # When the plan has usage left again. Empty if the runner did not say.
+    19: ["ALTER TABLE plan_limit ADD COLUMN resets_at TEXT"],
 }
-VERSION = 19
+VERSION = 20
 BACKUPS = 3  # copies of the database to keep
 NAME_LIMIT = 28
 POINTS = {"risk": "R", "decided": "D"}  # event kinds that get a code on the cards
@@ -642,10 +645,16 @@ class Store:
             self.drop_limit(s["agent"], s["model"])
 
     # plans without usage left
-    def add_limit(self, agent: str, model: str) -> None:
+    def add_limit(self, agent: str, model: str, resets: str = "") -> None:
+        at = resets and datetime.fromisoformat(resets).astimezone(UTC)
         self.db.execute(
-            "INSERT OR REPLACE INTO plan_limit (agent, model, since) VALUES (?, ?, ?)",
-            (agent, plan_model(model), now()),
+            "INSERT OR REPLACE INTO plan_limit (agent, model, since, resets_at) VALUES (?, ?, ?, ?)",
+            (
+                agent,
+                plan_model(model),
+                now(),
+                at.isoformat(timespec="microseconds") if at else None,
+            ),
         )
 
     def drop_limit(self, agent: str, model: str) -> None:
@@ -655,12 +664,16 @@ class Store:
         )
 
     def limits(self) -> list[sqlite3.Row]:
-        return self.all("SELECT * FROM plan_limit ORDER BY agent, model")
+        """Without those that have reset since."""
+        return self.all(
+            "SELECT * FROM plan_limit WHERE resets_at IS NULL OR resets_at > ? "
+            "ORDER BY agent, model",
+            now(),
+        )
 
     def limit_on(self, agent: str, model: str) -> sqlite3.Row | None:
-        return self.one(
-            "SELECT * FROM plan_limit WHERE agent = ? AND model = ?", agent, plan_model(model)
-        )
+        name = plan_model(model)
+        return next((x for x in self.limits() if (x["agent"], x["model"]) == (agent, name)), None)
 
     # items
     def add_item(self, task_id: int, kind: str, title: str, brief: str, **extra) -> int:

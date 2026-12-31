@@ -48,6 +48,7 @@ class Tail:
     said: str  # the agent's last messages
     error: str = ""  # why its last turn failed
     limit: bool = False  # the error is that the plan has no usage left
+    resets: str = ""  # when it has some again, if the runner knows
 
 
 NO_USAGE = "{}'s plan has no usage left"  # the title of its card
@@ -73,16 +74,20 @@ def plan_model(model: str) -> str:
     return VARIANT.sub("", re.sub(r"-thinking(?=-|$)", "", name))
 
 
-def tail_of(entries: list[tuple[str | None, bool]], limited: bool = False) -> Tail:
+def tail_of(
+    entries: list[tuple[str | None, bool]], limited: bool = False, resets: str = ""
+) -> Tail:
     """From the last texts of a chat, and whether each is an error. None is a message to the agent:
     without an answer to the last one, an older error says nothing about this turn.
-    `limited`: the runner says that the last turn failed on a usage limit."""
+    `limited`: the runner says that the last turn failed on a usage limit, which ends at `resets`."""
     unanswered = bool(entries) and entries[-1][0] is None
     entries = [(text.strip(), failed) for text, failed in entries if text and text.strip()]
     said = [text for text, failed in entries if not failed and not is_limit(text)]
     last, failed = entries[-1] if entries and not unanswered else ("", False)
     limit = is_limit(last) or failed and (limited or last.startswith(CODEX_LIMIT))
-    return Tail("\n\n".join(said[-3:]), last if failed or limit else "", limit)
+    return Tail(
+        "\n\n".join(said[-3:]), last if failed or limit else "", limit, resets if limit else ""
+    )
 
 
 # A subagent in any other state may still be working.

@@ -1,13 +1,14 @@
 """A plan without usage left: no retry, and a warning before the next start."""
 
 import json
+import re
 
 import pytest
 from fastapi.testclient import TestClient
 from test_cabana import age, question
 from test_cloud import ASK, world  # noqa: F401
 
-from cabana import cli
+from cabana import cli, store
 from cabana.runner import chats
 from cabana.runner.acp import AcpRunner
 from cabana.runner.ao import AoRunner
@@ -93,7 +94,8 @@ def test_ao_tells_a_limit_from_another_error(monkeypatch, error, mark, limit):
     turns = [{"state": "failed", "errorMessage": error, **mark}]
     ao = AoRunner.__new__(AoRunner)
     monkeypatch.setattr(ao, "_ao", lambda *a: {"transcript": {"entries": entries, "turns": turns}})
-    assert ao.tail("x") == Tail("Round 1 is running.", error, limit)
+    resets = "2026-12-28T05:13:50Z" if mark else ""
+    assert ao.tail("x") == Tail("Round 1 is running.", error, limit, resets)
     entries.append({"kind": "message", "role": "user", "text": "Go on"})
     turns.append({"state": "running"})
     assert ao.tail("x") == Tail("Round 1 is running.")
@@ -121,6 +123,18 @@ def test_a_turn_on_another_model_or_agent_leaves_the_warning(ops, task, sup):
     ops.start(task)
     ops.ask(task, question())
     assert limits(ops) == [("codex", "m-lead"), ("cursor", "grok-4.7")]
+
+
+def test_the_warning_ends_when_the_limit_resets(ops, task, sup, monkeypatch):
+    ops.start(task)
+    ends(ops, sup, Tail("", CODEX, True, "2126-12-28T05:13:50Z"))
+    [limit] = ops.store.limits()
+    assert limit["resets_at"] == "2126-12-28T05:13:50.000000+00:00"
+    assert ops.store.limit_on("cursor", "m-lead")
+    monkeypatch.setattr(store, "now", lambda: "2126-12-28T05:13:50.000001+00:00")
+    assert limits(ops) == [] and not ops.store.limit_on("cursor", "m-lead")
+    ops.store.add_limit("cursor", "m-lead")  # a new one, without a time
+    assert limits(ops) == [("cursor", "m-lead")]
 
 
 def test_stopping_a_turn_leaves_the_warning(ops, task, sup):
@@ -167,6 +181,14 @@ def test_the_terminal_warns_and_starts_all_the_same(ops, task, monkeypatch, caps
     out = capsys.readouterr()
     assert out.err == "Warning: Cursor's plan had no usage left for m-lead.\n"
     assert out.out == "Started s1\n"
+
+
+def test_the_terminal_says_when_it_resets(ops, task, capsys):
+    ops.store.add_limit("cursor", "m-lead", "2126-12-28T12:13:50Z")
+    cli.warn_of_limit(ops, task)
+    assert re.search(
+        r"m-lead\. Its limit resets on Dec 2\d at \d\d:\d\d\.\n$", capsys.readouterr().err
+    )
 
 
 def test_an_old_limit_says_nothing_about_a_new_turn(tmp_path, ops, monkeypatch):

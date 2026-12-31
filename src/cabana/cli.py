@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tomllib
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 
 from cabana import (
@@ -310,7 +311,15 @@ def warn_of_limit(ops: Ops, task_id: int) -> None:
     lead = ops.lead(ops.store.task(task_id))
     if limit := ops.store.limit_on(lead["agent"], lead["model"]):
         agent = config.AGENTS.get(limit["agent"], limit["agent"])
-        print(f"Warning: {agent}'s plan had no usage left for {limit['model']}.", file=sys.stderr)
+        resets = ""
+        if at := limit["resets_at"]:
+            resets = (
+                f" Its limit resets on {datetime.fromisoformat(at).astimezone():%b %-d at %H:%M}."
+            )
+        print(
+            f"Warning: {agent}'s plan had no usage left for {limit['model']}.{resets}",
+            file=sys.stderr,
+        )
 
 
 def show_task(store: Store, task_id: int) -> None:
