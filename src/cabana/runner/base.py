@@ -1,6 +1,5 @@
 from dataclasses import dataclass
 from enum import StrEnum
-from pathlib import Path
 from typing import Protocol
 
 from cabana.config import CabanaError, Project
@@ -109,5 +108,6 @@ class Runner(Protocol):
 
     def models(self, agent: str) -> list[Model]: ...
 
-    # Tells the runner about a project and its agent. Returns the runner's project ID.
-    def register(self, path: Path, base: str, setup: list[str], harness: str) -> str: ...
+    # Tells the runner about a project and its agent. Returns the runner's project ID, or "" if it
+    # keeps none.
+    def register(self, project: Project) -> str: ...

@@ -86,7 +86,7 @@ def check_cursor() -> None:
 class Project:
     name: str
     path: Path
-    runner_project: str
+    runner_project: str = ""  # its ID in Orchestrator, if it is there
     base: str = "main"
     forge: str = "github"
     forge_host: str = "github.com"
@@ -342,7 +342,10 @@ def append_project(home: Path, p: Project) -> None:
     del values["harness"], values["models"]
     del values["finds"]  # you add this by hand
     del values["automerge"]  # it starts as the settings say
-    del values["runner"]
+    if p.runner == Project.runner:
+        del values["runner"]
+    if not p.runner_project:
+        del values["runner_project"]
     # JSON strings and string arrays are also valid TOML, except for a bare DEL.
     lines = [
         f"{k} = {json.dumps(v, ensure_ascii=False)}".replace("\x7f", "\\u007F")

@@ -115,10 +115,10 @@ class FakeRunner:
         self._up()
         return self.catalog.get(agent, [])
 
-    def register(self, path, base, setup, harness):
+    def register(self, project):
         self._up()
-        self.registered.append((path.name, harness))
-        return path.name
+        self.registered.append((project.path.name, project.harness))
+        return project.path.name
 
     def tail(self, rid):
         return "last words"

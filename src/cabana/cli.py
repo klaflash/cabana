@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tomllib
+from dataclasses import replace
 from pathlib import Path
 
 from cabana import (
@@ -123,13 +124,14 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--base", default="main")
     c.add_argument("--forge", choices=["github", "gitlab"], help="without it, read from origin")
     c.add_argument("--forge-host", help="without it, read from origin")
+    c.add_argument("--runner", choices=["ao", "acp"], default="ao", help="what runs its agents")
     for f in ("--test", "--lint", "--setup"):
         c.add_argument(f, action="append", default=[], help="command, repeatable")
     cmd("serve", "run the UI, deliver answers and watch chats")
     cmd("open", "show an item in the browser tab that is already open", "item")
     c = cmd("service", "keep `cabana serve` running after login")
     c.add_argument("action", choices=["install", "uninstall"])
-    cmd("sync", "install the skills and apply project settings to ao")
+    cmd("sync", "install the skills and apply project settings")
     cmd("release", "publish cabana: move its release branch up to main")
     cmd("doctor", "check this computer")
     cmd("chat", "where a task's chats are stored, to find out what happened in them", "task")
@@ -310,6 +312,7 @@ def add_project(cfg: config.Config, runner: Runner, a) -> None:
         test=a.test,
         lint=a.lint,
         setup=a.setup,
+        runs_on=a.runner,
     )
     print(f"Added {a.name}.")
 
@@ -340,7 +343,7 @@ def sync(cfg: config.Config) -> None:
             print(f"Linked {link}")
     for p in cfg.projects.values():
         try:
-            BothRunners(cfg).register(p.path, p.base, p.setup, cfg.harness_for(p.name))
+            BothRunners(cfg).register(replace(p, harness=cfg.harness_for(p.name)))
         except CabanaError as e:
             raise CabanaError(forge.without_logins(str(e))) from None
         print(f"Applied settings to {p.name}")

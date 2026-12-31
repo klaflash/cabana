@@ -15,12 +15,12 @@ from pathlib import Path
 import pytest
 from conftest import FakeRunner, sh
 
-from cabana import cli, config
+from cabana import cli, config, projects
 from cabana.config import CabanaError, Config, Project, Settings
 from cabana.ops import Ops
 from cabana.runner import chats, cursor, host, processes
 from cabana.runner.acp import AcpRunner
-from cabana.runner.base import RunnerError, SessionLost, SessionStatus
+from cabana.runner.base import Model, RunnerError, SessionLost, SessionStatus
 from cabana.runner.both import BothRunners
 from cabana.store import Store
 from cabana.supervisor import Supervisor
@@ -454,6 +454,53 @@ def test_another_agent_runs_on_orchestrator(both):
     task = both.store.new_task("One", "app", name="One")
     both.store.set("task", task, lead_agent="codex")
     assert both._setup(both.store.task(task)).runner == "ao"
+
+
+def test_another_agent_makes_the_project_known_to_orchestrator(both):
+    ao = both.runner.by["ao"]
+    project = both.cfg.now.projects["app"]
+    assert both.runner.register(project) == "" and ao.registered == []
+    codex = replace(project, runner="ao", harness="codex", runner_project="")
+    both.runner.start(codex, "One", "x", "m", "b")
+    assert ao.registered == [("repo", "codex")] and len(ao.started) == 1
+
+
+def test_a_project_on_orchestrator_is_not_registered_at_each_start(both):
+    ao, now = both.runner.by["ao"], both.cfg.now
+    known = replace(now.projects["app"], runner="ao", runner_project="app")
+    both.cfg.now = replace(now, projects={"app": known})
+    both.runner.start(known, "One", "x", "m", "b")
+    assert ao.registered == []
+
+
+def test_a_project_is_added_without_orchestrator(both, home, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "me"))
+    both.runner.by["ao"].down = True
+    path = tmp_path / "new"
+    path.mkdir()
+    sh("git", "init", "-b", "main", cwd=path)
+    sh("git", "config", "user.email", "t@example.com", cwd=path)
+    sh("git", "config", "user.name", "t", cwd=path)
+    sh("git", "commit", "--allow-empty", "-m", "x", cwd=path)
+    (home / "config.toml").write_text((config.REPO / "config.example.toml").read_text())
+    cfg = config.load()
+    projects.add(cfg, both.runner, path, "new", "main", runs_on="acp")
+    p = config.load().projects["new"]
+    assert (p.runner, p.runner_project) == ("acp", "")
+    assert "runner_project" not in (home / "config.toml").read_text()
+
+
+def test_the_models_come_from_cursor(both, monkeypatch):
+    both.runner.by["ao"].down = True
+    assert both.runner.models("cursor") == [
+        Model("auto", "Auto", []),
+        Model("big-1-low", "Big 1 - Low", []),
+    ]
+    with pytest.raises(RunnerError, match="ao is down"):
+        both.runner.models("codex")
+    monkeypatch.setenv("FAKE_LOGGED_OUT", "1")
+    with pytest.raises(RunnerError, match="list its models: Not logged in"):
+        both.runner.models("cursor")
 
 
 def test_a_lost_chat_goes_on_in_a_new_one(both, home):

@@ -44,9 +44,9 @@ class Supervisor:
         self.costs: dict[str, Cost] = {}  # by chat, likewise
         self.doing: dict[str, dict] = {}  # by chat that works right now, likewise
         self.repo_urls: dict[str, str | None] = {}  # by project, shown in the UI
-        # The agent the runner has for each project. Empty at launch, so every project is applied
-        # once, including changes made while this was not running.
-        self.applied: dict[str, str] = {}
+        # The runner and agent that each project was applied with. Empty at launch, so every project
+        # is applied once, including changes made while this was not running.
+        self.applied: dict[str, tuple[str, str]] = {}
 
     def refresh(self) -> None:
         """Pick up changes to config.toml, and tell the runner about a project's new agent."""
@@ -55,11 +55,11 @@ class Supervisor:
         self.repo_urls = {name: forge.repo_url(p) for name, p in now.projects.items()}
         for name in now.projects:
             p = now.project(name)
-            if self.applied.get(name) == p.harness:
+            if self.applied.get(name) == (p.runner, p.harness):
                 continue
             try:
-                self.runner.register(p.path, p.base, p.setup, p.harness)
-                self.applied[name] = p.harness
+                self.runner.register(p)
+                self.applied[name] = p.runner, p.harness
             except CabanaError as e:  # tried again at the next refresh
                 failed.append(f"{name}: agent not applied: {forge.without_logins(str(e))}")
         if failed:

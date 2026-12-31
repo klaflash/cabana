@@ -2,9 +2,10 @@
 
 import os
 import re
+import subprocess
 from pathlib import Path
 
-from cabana.runner.base import RunnerError
+from cabana.runner.base import Model, RunnerError
 from cabana.runner.client import PROTOCOL, Agent, AgentError
 
 # --trust: Cursor refuses a folder it does not know, and every worktree is new.
@@ -20,11 +21,35 @@ OPENED = {
     "clientInfo": {"name": "cabana", "version": "1"},
 }
 EFFORTS = {"none", "minimal", "low", "medium", "high", "xhigh", "max"}
+LIST_SECONDS = 30
+NOTE = re.compile(r"( \((default|current|current, default|NO ZDR)\))+$")  # after a model's name
 EFFORT_OPTIONS = ("reasoning_effort", "reasoning", "effort")
 
 
 class NoModel(RunnerError):
     """Trying again does not help."""
+
+
+def models() -> list[Model]:
+    """What your plan offers. The effort is part of each name."""
+    try:
+        p = subprocess.run(
+            ["cursor-agent", "--list-models"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=LIST_SECONDS,
+            stdin=subprocess.DEVNULL,
+        )
+    except FileNotFoundError as e:
+        raise RunnerError("cursor-agent is not on PATH.") from e
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise RunnerError(f"cursor-agent could not list its models: {e}") from e
+    found = re.findall(r"^(\S+) - (.+)$", p.stdout, re.MULTILINE)
+    if p.returncode or not found:
+        why = (p.stderr or p.stdout).strip()[-300:] or "it printed none"
+        raise RunnerError(f"cursor-agent could not list its models: {why}")
+    return [Model(id_, NOTE.sub("", label).strip(), []) for id_, label in found]
 
 
 def copy_config(folder: Path) -> None:

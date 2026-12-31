@@ -245,6 +245,7 @@ def add(
     test: list[str] = (),
     lint: list[str] = (),
     setup: list[str] = (),
+    runs_on: str = Project.runner,
 ) -> None:
     """Check everything, tell the runner, then save. Without a forge and host, `origin` decides."""
     with locked(cfg.home, "projects"):
@@ -265,18 +266,18 @@ def add(
         project = Project(
             name=name,
             path=folder,
-            runner_project="",
             base=base,
             forge=forge_kind,
             forge_host=host,
             test=_commands(test),
             lint=_commands(lint),
             setup=_commands(setup),
+            runner=runs_on,
         )
         if remote["state"] == "none":
             local.check(project)
         try:
-            known_as = runner.register(folder, base, project.setup, cfg.harness)
+            known_as = runner.register(replace(project, harness=cfg.harness))
         except CabanaError as e:
             raise CabanaError(forge.without_logins(str(e))) from None
         # If this fails, a retry is safe: the runner finds the project it already has.

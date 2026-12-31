@@ -12,7 +12,7 @@ import threading
 import time
 from pathlib import Path
 
-OWN = Path(os.environ["CURSOR_CONFIG_DIR"])
+OWN = Path(os.environ.get("CURSOR_CONFIG_DIR", "."))
 SAVED = OWN / "session.json"
 EFFORTS = ["low", "medium", "high"]
 state = {"model": "big-1", "effort": "high", "fast": "true"}
@@ -96,7 +96,20 @@ def turn(id_, text):
     out(id=id_, result={"stopReason": reason})
 
 
+MODELS = """Available models
+
+auto - Auto (default)
+big-1-low - Big 1 - Low (NO ZDR)
+
+Tip: use --model <id> (or /model <id> in interactive mode) to switch.
+"""
+
+
 def main():
+    if sys.argv[1:] == ["--list-models"]:
+        if os.environ.get("FAKE_LOGGED_OUT"):
+            sys.exit("Not logged in")
+        return print(MODELS)
     if sys.argv[1:] != ["--trust", "acp"]:
         sys.exit(f"unexpected arguments {sys.argv[1:]}")
     for line in sys.stdin:

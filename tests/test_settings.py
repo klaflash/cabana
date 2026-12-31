@@ -11,6 +11,7 @@ from test_cabana import ao  # noqa: F401
 from cabana import config
 from cabana.config import ROLES, CabanaError, Project
 from cabana.runner.base import Model, RunnerError
+from cabana.runner.network import PROVIDER_HOST
 from cabana.supervisor import Supervisor, attempt
 from cabana.web.app import create_app
 
@@ -336,8 +337,8 @@ def test_a_chat_keeps_its_own_provider(ao, monkeypatch):  # noqa: F811
     runner = ao("session_ls_working")
     runner.status()
     [(rid, harness)] = runner.harnesses.items()
-    monkeypatch.setitem(runner.online.__globals__["PROVIDER_HOST"], harness, "nope.invalid")
-    monkeypatch.setattr("cabana.runner.ao.getproxies", dict)
+    monkeypatch.setitem(PROVIDER_HOST, harness, "nope.invalid")
+    monkeypatch.setattr("cabana.runner.network.getproxies", dict)
     assert not runner.online(rid)
 
 

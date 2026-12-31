@@ -2,14 +2,13 @@
 
 import json
 import re
-import socket
 import subprocess
 import tempfile
 import time
 from http.client import HTTPException
 from pathlib import Path
 from urllib.parse import quote
-from urllib.request import ProxyHandler, build_opener, getproxies
+from urllib.request import ProxyHandler, build_opener
 
 from cabana.config import Config, Project
 from cabana.runner.base import (
@@ -21,6 +20,7 @@ from cabana.runner.base import (
     SessionStatus,
     Subagent,
 )
+from cabana.runner.network import reaches
 from cabana.worktree import NO_PUSH
 
 LOST = {"SESSION_NOT_FOUND", "SESSION_TERMINATED", "CHAT_RESUME_FAILED"}
@@ -30,11 +30,6 @@ FLAKY_START = "Failed to initialize session services"
 OUTLIVE = {"claude-code", "codex"}
 START_RETRIES = 2
 RETRY_SECONDS = 1
-PROVIDER_HOST = {
-    "cursor": "api2.cursor.sh",
-    "claude-code": "api.anthropic.com",
-    "codex": "chatgpt.com",  # where it goes with a ChatGPT login
-}
 ACTIVITY = {
     "active": SessionStatus.WORKING,
     "idle": SessionStatus.IDLE,
@@ -58,18 +53,6 @@ def model_args(model: str) -> list[str]:
     """`claude-opus-5-6@low` is a model and its effort. Cursor puts the effort in the ID."""
     name, _, effort = model.partition("@")
     return [f"--model={name}", *([f"--effort={effort}"] if effort else [])]
-
-
-def reaches(harness: str | None) -> bool:
-    """Whether this agent can reach its provider."""
-    host = PROVIDER_HOST.get(harness)
-    if host is None or "https" in getproxies():
-        return True  # a direct connection says nothing behind a proxy
-    try:
-        socket.create_connection((host, 443), timeout=3).close()
-    except OSError:
-        return False
-    return True
 
 
 class AoRunner:
@@ -238,7 +221,9 @@ class AoRunner:
     def resume(self, runner_id: str) -> None:
         self._ao("session", "resume-agent", runner_id, timeout=120)
 
-    def url(self, project: Project, runner_id: str) -> str:
+    def url(self, project: Project, runner_id: str) -> str | None:
+        if not project.runner_project:
+            return None
         return f"ao://sessions/{quote(project.runner_project, safe='')}/{quote(runner_id, safe='')}"
 
     def discard(self, runner_id: str) -> None:
@@ -271,18 +256,19 @@ class AoRunner:
         labels = {m.label for m in models}
         return [m for m in models if f"Claude {m.label}" not in labels]
 
-    def register(self, path: Path, base: str, setup: list[str], harness: str) -> str:
+    def register(self, project: Project) -> str:
         """Add the project to ao if needed and apply our settings. Returns ao's project ID."""
         ids = [p["id"] for p in self._ao("project", "ls")["projects"]]
         known = {self._ao("project", "get", i)["project"]["path"]: i for i in ids}
-        pid = known.get(str(path))
+        pid = known.get(str(project.path))
         if pid is None:
-            args = ("project", "add", f"--path={path}", f"--default-branch={base}")
+            args = ("project", "add", f"--path={project.path}", f"--default-branch={project.base}")
             pid = self._ao(*args)["project"]["id"]
         config = self._ao("project", "get", pid)["project"].get("config") or {}
         # Both default to on, and would wake chats that were closed on purpose.
         config |= {"autoInjectCI": False, "autoInjectReview": False}
-        config |= {"defaultBranch": base, "postCreate": ["cabana worktree-setup", *setup]}
+        config |= {"defaultBranch": project.base}
+        config["postCreate"] = ["cabana worktree-setup", *project.setup]
         config["env"] = {**(config.get("env") or {}), **NO_PUSH}
         # The desktop app starts this chat by itself and replaces it if it is removed.
         config["orchestratorRules"] = (
@@ -291,6 +277,6 @@ class AoRunner:
             f"create a task in cabana at http://127.0.0.1:{self.cfg.port} instead."
         )
         for role in ("worker", "orchestrator"):
-            config[role] = {**config.get(role, {}), "agent": harness}
+            config[role] = {**config.get(role, {}), "agent": project.harness}
         self._ao("project", "set-config", pid, f"--config-json={json.dumps(config)}")
         return pid

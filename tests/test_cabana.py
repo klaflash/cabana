@@ -12,8 +12,9 @@ from conftest import sh
 from cabana import cli, config, prompts, service
 from cabana.config import CabanaError, Project
 from cabana.notify import notify, open_item
-from cabana.runner.ao import PROVIDER_HOST, AoRunner, to_status
+from cabana.runner.ao import AoRunner, to_status
 from cabana.runner.base import RunnerError, SessionLost, SessionStatus
+from cabana.runner.network import PROVIDER_HOST
 from cabana.store import Store
 from cabana.supervisor import IDLE_POLLS, OFFLINE_POLLS, Supervisor
 
@@ -575,12 +576,12 @@ def test_other_errors_are_not_lost(ao):
 
 def test_proxy_skips_the_direct_connection_check(ops, monkeypatch):
     monkeypatch.setitem(PROVIDER_HOST, "cursor", "nope.invalid")
-    monkeypatch.setattr("cabana.runner.ao.getproxies", dict)
+    monkeypatch.setattr("cabana.runner.network.getproxies", dict)
     runner = AoRunner(ops.cfg)
     runner.harnesses = {"s1": "cursor", "s2": "claude-code", "s3": None}
     assert not runner.online("s1")
     assert runner.online("s3") and runner.online("unknown")
-    monkeypatch.setattr("cabana.runner.ao.getproxies", lambda: {"https": "http://proxy:80"})
+    monkeypatch.setattr("cabana.runner.network.getproxies", lambda: {"https": "http://proxy:80"})
     assert runner.online("s1")
 
 

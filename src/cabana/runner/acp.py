@@ -12,9 +12,9 @@ from pathlib import Path
 
 from cabana import repos
 from cabana.config import CabanaError, Config, Project, locked
-from cabana.runner import chats, host
-from cabana.runner.ao import reaches
-from cabana.runner.base import Cost, RunnerError, SessionLost, SessionStatus, Subagent
+from cabana.runner import chats, cursor, host
+from cabana.runner.base import Cost, Model, RunnerError, SessionLost, SessionStatus, Subagent
+from cabana.runner.network import reaches
 from cabana.worktree import block_push, git
 
 ANSWER_SECONDS = 30
@@ -268,3 +268,11 @@ class AcpRunner:
 
     def online(self, runner_id: str) -> bool:
         return reaches("cursor")
+
+    def models(self, agent: str) -> list[Model]:
+        if agent != "cursor":
+            raise RunnerError(f"cabana's own runner does not know {agent}.")
+        return cursor.models()
+
+    def register(self, project: Project) -> str:
+        return ""  # it reads config.toml

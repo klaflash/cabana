@@ -7,7 +7,7 @@ one is down, the chats of the other go on.
 import os
 import sys
 from collections.abc import Callable
-from pathlib import Path
+from dataclasses import replace
 
 from cabana.config import Config, Project
 from cabana.runner import chats
@@ -92,6 +92,11 @@ class BothRunners:
     def start(
         self, project: Project, name: str, prompt: str, model: str, branch: str, fast: bool = False
     ) -> str:
+        if project.runner == "ao":
+            own = self.cfg.projects.get(project.name)
+            # `ao` knows nothing of a project on the other runner until another agent needs it.
+            if not project.runner_project or (own and own.runner == "acp"):
+                project = replace(project, runner_project=self.by["ao"].register(project))
         return self.by[project.runner].start(project, name, prompt, model, branch, fast)
 
     # by the chat this runs in
@@ -131,9 +136,9 @@ class BothRunners:
     def online(self, runner_id: str) -> bool:
         return self._of(runner_id).online(runner_id)
 
-    # only `ao` knows these
-    def models(self, agent: str) -> list[Model]:
-        return self.by["ao"].models(agent)
+    def register(self, project: Project) -> str:
+        return self.by[project.runner].register(project)
 
-    def register(self, path: Path, base: str, setup: list[str], harness: str) -> str:
-        return self.by["ao"].register(path, base, setup, harness)
+    # by agent
+    def models(self, agent: str) -> list[Model]:
+        return self.by["acp" if agent == "cursor" else "ao"].models(agent)
