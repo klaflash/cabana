@@ -394,6 +394,9 @@ LIMIT = "Upgrade your plan to continue"
         ([("no network", True), ("back", False)], Tail("back")),
         ([("one", False), (LIMIT, False), (LIMIT, False)], Tail("one", LIMIT, True)),
         ([(LIMIT, False), ("back", False)], Tail("back")),
+        ([("one", False), (LIMIT, False), (None, False)], Tail("one")),
+        ([(LIMIT, False), (None, False), (LIMIT, False)], Tail("", LIMIT, True)),
+        ([("no network", True), (None, False)], Tail("")),
         ([(f"The text is: {LIMIT}", False)], Tail(f"The text is: {LIMIT}")),
     ],
 )
