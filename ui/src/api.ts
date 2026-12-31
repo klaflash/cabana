@@ -146,6 +146,7 @@ export interface Step {
   state: 'done' | 'now' | 'next' | 'failed' | 'cancelled'; // cancelled: you stopped its sub-agent
   agent: Subagent | null; // null: the lead or you do it
   time: StepTime | null; // of a step without a sub-agent. null: not recorded, or not started
+  model: string | null; // what the lead ran on, if it did the step. null: not started, or not its work
   part: { number: number; round: number; name: string } | null; // of a step that the lead split
   note: string | null; // about its check, like "try 2 of 3"
 }

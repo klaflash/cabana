@@ -337,14 +337,17 @@ function StepRow({ s, t, name }: { s: Step; t: Task; name?: string }) {
           </span>
         </Sub>
       )}
-      {s.time && (
+      {(s.model || s.time) && (
         <Sub className="text-right max-sm:col-start-2 max-sm:text-left">
-          <span
-            title={s.name === 'Your approval' ? 'Time it waited for you' : 'Time worked'}
-            className="block tabular-nums"
-          >
-            {stepTime(s.time)}
-          </span>
+          {s.model}
+          {s.time && (
+            <span
+              title={s.name === 'Your approval' ? 'Time it waited for you' : 'Time worked'}
+              className="block tabular-nums"
+            >
+              {stepTime(s.time)}
+            </span>
+          )}
         </Sub>
       )}
     </li>
@@ -356,7 +359,7 @@ function SplitStep({ rows, t }: { rows: Step[]; t: Task }) {
   const { flippedSections } = useUi();
   const state = stateOf(rows);
   const key = `T${t.id} ${rows[0].name} ${state === 'done'}`;
-  const whole: Step = { name: rows[0].name, state, agent: null, time: null, part: null, note: null };
+  const whole: Step = { name: rows[0].name, state, agent: null, time: null, model: null, part: null, note: null };
   const line = stepLine(whole, t);
   const words = (s: Step) => {
     const text = stepLine({ ...s, note: null }, t).text || 'Lead, between the parts';

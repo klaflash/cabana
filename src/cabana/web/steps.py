@@ -133,11 +133,14 @@ def steps_of(ops: Ops, t, agents: list[dict], line: str) -> list[dict]:
         return []
     files: Catalog = ops.files(t["id"])
     timed = times(store, t["id"])
+    tests = ops.checks_step(t)
 
     def step(name: str, state: str, agent: dict | None = None) -> dict:
         time = None if agent or state == "next" else timed.get(name)
+        # What the lead ran on. cabana runs the tests, and the approval is yours or automatic.
+        leads = not agent and state != "next" and name not in (YOURS, BY_ITSELF, tests)
         out = {"name": name, "state": state, "agent": agent, "time": time}
-        return out | {"part": None, "note": None}
+        return out | {"model": session["model"] if leads else None, "part": None, "note": None}
 
     def of_agent(a: dict, name: str | None = None) -> dict:
         role = files.roles.get(a["role"].lower())
@@ -235,8 +238,8 @@ def steps_of(ops: Ops, t, agents: list[dict], line: str) -> list[dict]:
     if changing:
         landed = json.loads(pushes[-1]["payload"] or "{}").get("over")
         out.append(by_lead(end + FIX, "Next part" if landed else "Make changes"))
-    if name := ops.checks_step(t):
-        out.append(by_lead(end + TESTS, name))
+    if tests:
+        out.append(by_lead(end + TESTS, tests))
     alone = any(automatic(i) for i in items) or (over and pushes and automatic(pushes[-1]))
     out.append(by_lead(end + APPROVAL, BY_ITSELF if alone else YOURS))
     return out
