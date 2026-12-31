@@ -6,6 +6,12 @@
 
 major_risk = "ask"    # the agent names a major risk
 visual = "ask"        # it shows a picture or mockup, as for UI changes
-before_merge = "ask"  # it lists steps to do before merging. With "merge", it merges before you have done them
 revert = "ask"        # it takes back what a finished task merged
 no_remote = "ask"     # the project is not on GitHub or GitLab, so it merges into your local base branch
+
+# ######################################################################################################################
+# WARNING: with "merge" here, work goes live BEFORE you have done the steps it needs, and nothing stops to remind you.
+# If a step is a database migration or a new secret, the live app can break until you do it.
+# Leave this on "ask" unless no project of yours needs such steps.
+# ######################################################################################################################
+before_merge = "ask"  # it lists steps to do before merging
