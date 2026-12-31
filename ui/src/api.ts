@@ -327,7 +327,7 @@ export interface SetupState {
   suggested: { name: string; email: string } | null;
   cloud: boolean; // Cursor's cloud is connected
   notifications: 'on' | 'off' | 'ask';
-  dock_app: boolean; // the one that Safari makes
+  dock_app: boolean; // the one that Safari or Chrome makes
   jobs: Record<string, SetupJob | undefined>; // by agent, github or gitlab
 }
 

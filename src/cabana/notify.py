@@ -7,6 +7,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from cabana import robot
@@ -45,8 +46,11 @@ return "none"
 end run"""
 
 
-def dock_app(base: str) -> Path | None:
-    """The app that Safari's "Add to Dock" made for the UI, if there is one."""
+APP_STARTS = 15  # seconds for Chrome and its page to start
+
+
+def dock_app(base: str) -> tuple[Path, bool] | None:
+    """The app that Safari or Chrome made for the UI, if there is one, and whether it takes a link."""
 
     def names_ui(value) -> bool:
         if isinstance(value, dict):
@@ -55,14 +59,19 @@ def dock_app(base: str) -> Path | None:
             return any(names_ui(v) for v in value)
         return isinstance(value, str) and f"{value}/".startswith(base)
 
-    for info in sorted((Path.home() / "Applications").glob("*.app/Contents/Info.plist")):
+    folder = Path.home() / "Applications"
+    # Chrome, and browsers built on it, put theirs in a folder such as "Chrome Apps.localized".
+    found = [sorted(folder.glob(f"{at}*.app/Contents/Info.plist")) for at in ("", "*/")]
+    for info in (*found[0], *found[1]):
         try:
             plist = plistlib.loads(info.read_bytes())
         except (OSError, ValueError, plistlib.InvalidFileException):
             continue
         made_by = str(plist.get("CFBundleIdentifier", ""))
         if made_by.startswith("com.apple.Safari.WebApp") and names_ui(plist):
-            return info.parent.parent
+            return info.parent.parent, True
+        if names_ui(plist.get("CrAppModeShortcutURL")):
+            return info.parent.parent, False
     return None
 
 
@@ -84,10 +93,16 @@ def open_item(item_id: int, port: int) -> None:
     """Show an item in the Dock app, else in the tab that is already open, else in a new one."""
     base = f"http://127.0.0.1:{port}/"
     url = f"{base}#item/{item_id}"
-    app = dock_app(base)
-    if app:
-        to = [] if page_shows(item_id, port) else [url]
+    if found := dock_app(base):
+        app, takes_link = found
+        shown = page_shows(item_id, port)
+        to = [url] if takes_link and not shown else []
         if attempt(["open", "-a", str(app), *to]) is None:
+            # Given a link, Chrome's app opens one more window, without the part after #.
+            end = time.monotonic() + APP_STARTS
+            while not (shown or takes_link) and time.monotonic() < end:
+                time.sleep(0.2)
+                shown = page_shows(item_id, port)
             return
     try:
         # The first time, macOS asks whether this may control Safari.

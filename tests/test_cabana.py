@@ -752,6 +752,31 @@ def test_click_prefers_the_dock_app(tmp_path, monkeypatch, start, code, shown, t
         assert opened == f"-a {app}" + ("" if shown else " http://127.0.0.1:4317/#item/7")
 
 
+@pytest.mark.parametrize("running", [True, False])
+def test_click_opens_the_app_from_chrome(tmp_path, monkeypatch, running):
+    app = tmp_path / "Applications/Chrome Apps.localized/Cabana.app"
+    (app / "Contents").mkdir(parents=True)
+    info = {
+        "CFBundleIdentifier": "com.google.Chrome.app.abc",
+        "CrAppModeShortcutURL": "http://127.0.0.1:4317/",
+    }
+    (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
+    done = []
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr("cabana.notify.attempt", lambda cmd: done.append(cmd))
+    monkeypatch.setattr("cabana.notify.time.sleep", lambda _: None)
+
+    def shows(*_):
+        done.append("ask")
+        return running or done.count("ask") == 3  # its page takes a moment to start
+
+    monkeypatch.setattr("cabana.notify.page_shows", shows)
+    open_item(7, 4317)
+    # Never with the link: that opens one more window, on the wrong page.
+    opened = ["open", "-a", str(app)]
+    assert done == (["ask", opened] if running else ["ask", opened, "ask", "ask"])
+
+
 def test_service_can_find_its_tools(tmp_path, monkeypatch):
     exe = tmp_path / "ao"
     exe.write_text("")
