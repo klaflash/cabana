@@ -1,5 +1,5 @@
 """Take back what a finished task merged. The task is open again while its agent prepares the revert,
-which asks you even with automerge on, unless automerge.toml says otherwise."""
+which asks you even with automerge on, unless automerge.md says otherwise."""
 
 import json
 from pathlib import Path

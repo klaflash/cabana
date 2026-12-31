@@ -1086,7 +1086,7 @@ class Ops:
             self.store.add_link(task_id, url, "PR")
             if self.store.item(item_id)["state"] != "open":
                 return url  # you asked for changes meanwhile, so the task goes on
-            # Approved by itself, it does not wait for the steps: automerge.toml allows that.
+            # Approved by itself, it does not wait for the steps: automerge.md allows that.
             p["auto"] = not p.get("before_merge") or bool(p.get("automatic"))
             p.pop("undone", None)
             self.store.set(
@@ -1128,12 +1128,15 @@ class Ops:
                     raise
                 print(f"T{i['task_id']}: not merged by itself: {e}", file=sys.stderr, flush=True)
 
-    def _routine(self, task_id: int, project: str, payload: dict, visual) -> bool:
-        """Whether a push request can go ahead without you."""
+    def _automerges(self, task_id: int, project: str) -> bool:
         own = self.store.task(task_id)["automerge"]
-        on = self.cfg.now.automerge_for(project) if own is None else bool(own)
+        return self.cfg.now.automerge_for(project) if own is None else bool(own)
+
+    def _routine(self, task_id: int, project: str, payload: dict, visual, judged: str = "") -> bool:
+        """Whether a push request can go ahead without you. `judged`: your own rules, as the agent
+        read them."""
         # What you wrote to the agent while it worked would be lost with its chat.
-        if not on or self.store.pending(task_id):
+        if not self._automerges(task_id, project) or self.store.pending(task_id):
             return False
         found = {
             "major_risk": payload["major"],
@@ -1142,8 +1145,8 @@ class Ops:
             "revert": payload.get("reverts"),
             "no_remote": payload.get("local"),
         }
-        asks, _ = automerge.checked(self.cfg.home)
-        return not any(found[rule] for rule in asks)
+        rules = automerge.load(self.cfg.home)
+        return automerge.merges(rules, judged, payload.get("ruling"), found)
 
     def _merge_local(self, item_id: int, project: Project, branch: str) -> str:
         """Merge the approved commit into the local base branch, and finish the task unless more is
@@ -2012,6 +2015,10 @@ class Ops:
                     f"Push request rejected: {', '.join(left)} still has work that is not merged. "
                     'Send "last": false, or remove that work.'
                 )
+        judged, ruling = "", None
+        if self._automerges(task_id, name):
+            judged = automerge.load(self.cfg.home).text
+            ruling = automerge.verdict(judged, name, q.get("automerge")) if judged else None
         with self._tree(t, q) as tree:
             self._clean(tree, "Commit or remove it, then retry")
             commit = git(tree, "rev-parse", "HEAD").strip()
@@ -2048,6 +2055,8 @@ class Ops:
                 **size,
             }
             payload |= {"try_it": try_it.strip(), "before_merge": before_merge.strip()}
+            if ruling:
+                payload["ruling"] = ruling
             if alone:
                 payload["local"] = project.base
             if several:
@@ -2067,7 +2076,7 @@ class Ops:
             self.store.set("task", task_id, summary=summary)
             self.store.end_turn(task_id)
             payload |= self._number(task_id, points)
-            if self._routine(task_id, name, payload, visual):
+            if self._routine(task_id, name, payload, visual, judged):
                 payload["automatic"] = True
             item_id = self.store.add_item(
                 task_id, "push", title.strip(), brief, payload=json.dumps(payload)

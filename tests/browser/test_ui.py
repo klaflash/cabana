@@ -4,6 +4,7 @@ for any markup. CABANA_STATIC serves the page from another folder."""
 import functools
 import json
 import os
+import plistlib
 import re
 import subprocess
 import threading
@@ -4812,6 +4813,35 @@ def test_setup_remembers_the_orchestrator_settings(fresh):
     expect(warning).to_be_visible()
 
 
+def test_setup_installs_the_app(fresh):
+    page, w, folder = fresh
+    row = page.get_by_role("group", name="Cabana in its own window")
+    expect(row.get_by_text("Install page as app")).to_be_visible()  # until Chrome offers it
+    page.evaluate("""() => {
+        const offer = new Event('beforeinstallprompt', { cancelable: true });
+        offer.prompt = async () => { window.asked = true; };
+        offer.userChoice = Promise.resolve({ outcome: 'accepted' });
+        dispatchEvent(offer);
+    }""")
+    button(page, "Install: Cabana").click()
+    page.wait_for_function("window.asked")
+    expect(button(page, "Install: Cabana")).to_have_count(0)
+    page.evaluate("dispatchEvent(new Event('appinstalled'))")
+    expect(row.get_by_text("Installed", exact=True)).to_be_visible()
+    # Safari has no such window, so it shows the steps until its app is there.
+    page.add_init_script(
+        "Object.defineProperty(navigator, 'vendor', { get: () => 'Apple Computer, Inc.' })"
+    )
+    page.reload()
+    expect(row.get_by_text("Add to Dock")).to_be_visible()
+    contents = folder / "me/Applications/Cabana.app/Contents"
+    contents.mkdir(parents=True)
+    info = {"CFBundleIdentifier": "com.apple.Safari.WebApp.1", "Manifest": {"start_url": w.url}}
+    (contents / "Info.plist").write_bytes(plistlib.dumps(info))
+    page.reload()
+    expect(row.get_by_text("Installed", exact=True)).to_be_visible()
+
+
 def test_setup_logins_can_fail_or_be_cancelled(fresh):
     page, _, _ = fresh
     button(page, "Install: Codex").click()
@@ -5242,6 +5272,19 @@ def test_automerge_in_the_settings(w, ui):
     expect(dialog.get_by_text("No matching projects")).to_be_visible()
     search.fill("")
     expect(own).to_be_visible()
+
+
+def test_your_own_automerge_rules_show(w, ui):
+    (w.ops.cfg.home / "automerge.md").write_text("---\nvisual: merge\n---\nAsk about billing.")
+    t = w.task()
+    w.request_push(t, ruling={"says": "ask", "why": "It mentions billing."})
+    page = ui(f"#task/{t}")
+    main = page.get_by_role("main")
+    expect(main.get_by_text("Your automerge rule says ask: It mentions billing.")).to_be_visible()
+    dialog = models_dialog(page)
+    button(dialog, "Pushes").click()
+    expect(dialog.get_by_text("Your own rules can change that.")).to_be_visible()
+    expect(dialog.get_by_text("a picture or mockup")).to_have_count(0)
 
 
 def test_a_push_approved_by_itself_says_so(w, ui):

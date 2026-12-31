@@ -138,6 +138,7 @@ def view_push(store: Store, i) -> dict | None:
         "more": p.get("more", False),
         "automatic": p.get("automatic", False),
         "error": p.get("error"),
+        "ruling": rule if (rule := p.get("ruling")) and rule["says"] != "none" else None,
         "undone": p.get("undone", False),
         "before_merge": render(p["before_merge"]) if p.get("before_merge") else None,
     }
@@ -473,7 +474,7 @@ def view_completed(ops: Ops, t) -> dict:
 def view_settings(now: Settings, home: Path) -> dict:
     """The agent and models of all projects, and of each one."""
     names = agents_known(now)
-    asks, problem = automerge.checked(home)
+    rules = automerge.load(home)
     return {
         "agents": [{"id": k, "label": label} for k, label in names.items()],
         "quick": now.quick,  # of every project, by agent
@@ -482,8 +483,9 @@ def view_settings(now: Settings, home: Path) -> dict:
         "automerge": {
             "all": now.automerge,
             "projects": {name: p.automerge for name, p in sorted(now.projects.items())},
-            "asks": [says for rule, says in automerge.RULES.items() if rule in asks],
-            "problem": problem,
+            "asks": [says for rule, says in automerge.RULES.items() if rule in rules.asks],
+            "own": bool(rules.text),
+            "problem": rules.problem,
         },
         "all": {"agent": now.harness, "models": {r: now.models[r] for r in ROLES}},
         # The other agents, for tasks that you switch to one. null: not set yet.

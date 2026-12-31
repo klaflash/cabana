@@ -106,8 +106,9 @@ function Pushes() {
       </Row>
       <p className="text-sm/5 text-muted-foreground">
         With automerge, work is pushed and merges once its checks pass. You are still asked about{' '}
-        {LIST.format([...saved.asks, 'a message the agent has not read'])}. Change that in{' '}
-        <code className="font-mono text-xs">~/.cabana/automerge.toml</code>. For one task, type /automerge or /ask.
+        {LIST.format([...saved.asks, 'a message the agent has not read'])}. {saved.own && 'Your own rules can change that. '}
+        Edit this, or add rules in your own words, in{' '}
+        <code className="font-mono text-xs">~/.cabana/automerge.md</code>. For one task, type /automerge or /ask.
       </p>
       {saved.problem && (
         <p role="status" className="text-sm/5 text-pretty wrap-anywhere text-bad">{saved.problem}</p>

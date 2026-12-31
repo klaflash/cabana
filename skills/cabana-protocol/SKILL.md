@@ -248,6 +248,9 @@ Two optional fields:
 
 If more pushes follow this one, or the task has several repositories, also send `"last"`, as described above.
 
+If the user has rules of their own for automerge, the first request comes back with them. Judge the push by them and
+send it again with `"automerge"`, as that message says.
+
 Do not commit after requesting.
 If the user approves in this chat, tell them to approve it in cabana.
 

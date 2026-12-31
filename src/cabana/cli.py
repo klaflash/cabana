@@ -221,6 +221,8 @@ def show_item(store: Store, i) -> None:
             print(f"  Repository: {p['repo']}")
         if p.get("local"):
             print(f"  Merges into local {p['local']}")
+        if (rule := p.get("ruling")) and rule["says"] != "none":
+            print(f"  Your automerge rule says {rule['says']}: {rule['why']}")
         if p.get("more"):
             print("  More follows after this merge")
         if p.get("before_merge"):
@@ -419,7 +421,7 @@ def doctor(cfg: config.Config) -> bool:
         for root in (".agents", ".claude"):
             found = (Path.home() / root / "skills" / name).exists()
             check(found, f"skill {name} in ~/{root} (cabana sync)")
-    for problem in [*workflows.Catalog(cfg.home).problems, automerge.checked(cfg.home)[1]]:
+    for problem in [*workflows.Catalog(cfg.home).problems, automerge.load(cfg.home).problem]:
         if problem:
             check(False, problem)
     for p in cfg.projects.values():
