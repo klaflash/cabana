@@ -192,7 +192,7 @@ function Body({ item: i, page }: { item: Item; page: boolean }) {
           small
           id={i.id}
           label="Your message"
-          placeholder={i.reply ? 'Reply to the agent' : ask}
+          placeholder={i.reply ? 'Reply to the agent' : i.push?.undone ? 'What should change?' : ask}
           className="mt-8"
           onEnter={(meta) => {
             if (i.reply) void act.send(i);
@@ -214,9 +214,9 @@ function Body({ item: i, page }: { item: Item; page: boolean }) {
 /** One thing that needs you. In the queue its title opens and closes it. */
 export function Card({ item: i, page = false }: { item: Item; page?: boolean }) {
   const on = useUi().open === i.id || page;
-  const [tone, label] = kindOf(i);
+  const [tone, label]: [Tone, string] = i.push?.undone ? ['need', 'Merge stopped'] : kindOf(i);
   // A plain question or push request shows what it is by its title and buttons.
-  const special = !['decision', 'push'].includes(i.kind) || i.failed || i.ready || i.push?.local;
+  const special = !['decision', 'push'].includes(i.kind) || i.failed || i.ready || i.push?.local || i.push?.undone;
   const title = i.title.replace(/^(Finished|Reminder): /, '');
   return (
     <section id={`item${i.id}`} className={cn('scroll-mt-18', !page && 'mb-4 rounded-4xl border border-card-border bg-card')}>

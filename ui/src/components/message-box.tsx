@@ -131,18 +131,20 @@ function Queue({ id, off }: { id: number; off: boolean }) {
   );
 }
 
+/** The card that waits for you and has its own box, which takes the place of the message box. */
+export const boxCard = (items: Item[]) => items.find((i) => ['decision', 'push', 'finished'].includes(i.kind) || i.reply);
+
 /** Send the agent something new. Cards that wait for you have their own box, so then this hides. */
 export function MessageBox({ t, d, items }: { t: Task; d: Detail; items: Item[] }) {
   const { busy } = useUi();
   const key = `T${t.id}`;
-  const card = items.find((i) => ['decision', 'push', 'finished'].includes(i.kind) || i.reply);
+  const card = boxCard(items);
   const off = !draftOf(key) || busy.has(key);
   return (
     <>
       {d.unsent.length > 0 && (
         <div className="mb-3.5">
           {d.unsent.map((m) => (
-            // A card that waits for you has its own box, and takes the place of this one.
             <Queued key={m.id} m={m} task={t.id} box={card?.id ?? key} atOnce={!card} />
           ))}
         </div>

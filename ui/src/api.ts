@@ -33,6 +33,7 @@ export interface Push {
   automatic: boolean; // cabana approved it by itself
   error: string | null;
   before_merge: string | null; // HTML
+  undone?: boolean; // you took your approval back before it merged
 }
 
 /** A risk or decision, numbered within its task so you can refer to it. */
@@ -93,6 +94,10 @@ export interface Answered extends Item {
   answer: string;
   answered_at: string;
   picked: string | null; // the option's key, unless you wrote your own answer
+  can_undo: boolean; // the agent has not made a card since
+  can_change: boolean; // it has, but you can still pick another option
+  changed_in: number | null; // the later card that replaces this answer
+  changes: number | null; // the older card whose answer this one replaces
 }
 
 export interface Subagent {

@@ -265,6 +265,8 @@ const quoted = (passage: string) => passage.replace(/\n{2,}/g, '\n').replace(/^/
 
 const PIPELINE = 'Merged, watching the pipeline';
 
+const undoOf = (id: number): Offer => ({ label: 'Undo', run: () => void act.undo(id) });
+
 export const act = {
   toggle: (i: Item) => set({ open: ui.open === i.id ? null : i.id }),
   pick: (i: Item, key: string) =>
@@ -288,21 +290,27 @@ export const act = {
   },
   async answer(i: Item) {
     const data = { option: choice(i) ?? null, text: draftOf(i.id) };
-    if (await post(i.id, `/api/items/${i.id}/answer`, data, 'Answer saved') && document.activeElement === document.body) toTop(); // with the keys, you are on the next card
+    if (!(await post(i.id, `/api/items/${i.id}/answer`, data))) return;
+    say('Answer saved', undoOf(i.id));
+    if (document.activeElement === document.body) toTop(); // with the keys, you are on the next card
   },
-  changes: (i: Item) =>
-    post(i.id, `/api/items/${i.id}/answer`, { text: draftOf(i.id) }, 'Changes requested'),
-  approve: (i: Item) =>
-    post(
-      i.id,
-      `/api/items/${i.id}/approve`,
-      {},
-      i.push?.local
-        ? `Merged into ${i.push.local}, ${i.push.more ? 'the agent goes on' : 'task done'}`
-        : i.push?.before_merge
-          ? 'Pushed, PR open'
-          : 'Pushed, merges when checks pass',
-    ),
+  async changes(i: Item) {
+    if (await post(i.id, `/api/items/${i.id}/answer`, { text: draftOf(i.id) })) say('Changes requested', undoOf(i.id));
+  },
+  async approve(i: Item) {
+    const { local, more, before_merge } = i.push!;
+    if (!(await post(i.id, `/api/items/${i.id}/approve`, {}))) return;
+    // A local merge is done at once, so there is nothing to undo.
+    if (local) say(`Merged into ${local}, ${more ? 'the agent goes on' : 'task done'}`);
+    else say(before_merge ? 'Pushed, PR open' : 'Pushed, merges when checks pass', undoOf(i.id));
+  },
+  /** Opens an answered card again. */
+  async undo(id: number) {
+    if (!(await post(id, `/api/items/${id}/undo`, {}, 'The card is open again'))) return;
+    flushSync(() => set({ open: id }));
+    showItem(id);
+  },
+  change: (id: number, option: string) => post(id, `/api/items/${id}/change`, { option }, 'Decision changed'),
   merge: (i: Item) => post(i.id, `/api/tasks/${i.task}/merge`, {}, PIPELINE),
   finish: (i: Item) => post(i.id, `/api/items/${i.id}/finish`, {}, 'Done'),
   async send(i: Item) {

@@ -6,7 +6,7 @@ import { commandOf } from '@/spoken';
 import { useUi } from '@/state';
 
 const Part = ({ title, icon, children }: { title: string; icon?: ReactNode; children: ReactNode }) => (
-  <section aria-label={title} className="mt-6 font-serif text-read first:mt-0">
+  <section aria-label={title} className="mt-4.5 font-serif text-read first:mt-0">
     <h4 className="mb-1.5 flex items-center gap-2 font-sans text-sm/5 font-label text-muted-foreground">
       {title}
       {icon}
@@ -145,6 +145,7 @@ export function Guide({ toModels }: { toModels: () => void }) {
       <Part title="Queue">
         <ul>
           <Line mark={<Icon name="queue" className="size-4" />}>Everything that needs you. Answer, or ask first.</Line>
+          <Line mark={<Mark name="retry" />}>Wrong answer? Undo it until the agent’s next card.</Line>
           <Line mark={<Icon name="pr" className="size-4" />}>You approve each push, unless automerge is on.</Line>
           <Line mark={<Icon name="check" className="size-4" />}>Approved work merges once its checks pass.</Line>
         </ul>
