@@ -33,7 +33,7 @@ from cabana.config import (
     save_models,
 )
 from cabana.ops import Ops
-from cabana.runner.base import SessionStatus
+from cabana.runner.base import RUNNING, SessionStatus
 from cabana.store import Store, automatic, older_than
 from cabana.supervisor import Supervisor
 from cabana.visuals import framed
@@ -213,6 +213,7 @@ def view_answered(ops: Ops, i) -> dict:
 def subagents_of(store: Store, supervisor: Supervisor, task_id: int) -> list[dict]:
     chats = {s["runner_id"] for s in store.sessions(task_id)}
     done = store.subagents_done()
+    cancelled = {e["body"] for e in store.events(task_id, "cancelled")}
     out = []
     for a in supervisor.subagents:
         if a.parent in chats:
@@ -223,7 +224,9 @@ def subagents_of(store: Store, supervisor: Supervisor, task_id: int) -> list[dic
                     "role": role,
                     "doing": doing,
                     "model": a.model,
-                    "state": a.state,
+                    "state": "cancelled"
+                    if a.id in cancelled and a.state not in RUNNING
+                    else a.state,
                     "started_at": a.started_at or None,
                     "done_at": done.get(a.id),
                 }

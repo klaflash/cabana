@@ -15,7 +15,15 @@ from pathlib import Path
 
 from cabana import cloud, config, forge, local, projects, prompts, repos, revert
 from cabana.config import FAST_MODE, CabanaError, Config, Project, agents_known, locked
-from cabana.runner.base import FINISHED, Runner, RunnerError, SessionLost, SessionStatus
+from cabana.runner.base import (
+    FINISHED,
+    RUNNING,
+    Runner,
+    RunnerError,
+    SessionLost,
+    SessionStatus,
+    Subagent,
+)
 from cabana.runner.cursor_cloud import CursorCloud
 from cabana.store import Store, automatic, now, older_than
 from cabana.visuals import chat_page
@@ -348,7 +356,7 @@ class Ops:
         return bool(tree and tree.exists() and block_push(tree))
 
     def _replace(self, task_id: int, old_id: str, text: str) -> None:
-        self._stop_subagents(old_id)  # they would keep editing the worktree
+        self._stop_subagents(task_id, old_id)  # they would keep editing the worktree
         t = self.store.task(task_id)
         repo = self.cfg.project(t["project"]).path
         tree = worktree_for(repo, t["branch"])
@@ -438,6 +446,7 @@ class Ops:
         rid = s["runner_id"]
         try:
             try:
+                helpers = [a for a in self.runner.subagents() if a.parent == rid]
                 loaded = self.runner.interrupt(rid)
                 stuck = loaded and not self._settles(rid)
             except SessionLost:
@@ -447,7 +456,9 @@ class Ops:
             if stuck:  # so end its process
                 self.runner.stop(rid)
             if stuck or not loaded:  # only an interrupt ends its sub-agents
-                self._stop_subagents(rid)
+                self._stop_subagents(task_id, rid)
+            else:
+                self._note_cancelled(task_id, helpers)
         except SessionLost:
             pass  # there is nothing left to stop
 
@@ -746,7 +757,9 @@ class Ops:
                 raise CabanaError(f"T{task_id} is working. Add --force to interrupt it.")
             if status not in (SessionStatus.GONE, SessionStatus.STOPPED):
                 self.runner.stop(s["runner_id"])
-            self._stop_subagents(s["runner_id"])  # after the lead, so it cannot start another
+            self._stop_subagents(
+                task_id, s["runner_id"]
+            )  # after the lead, so it cannot start another
         with self.store.tx():
             if s and not s["closed_at"]:
                 self.store.set("session", s["id"], closed_at=now(), turn_open=0)
@@ -758,13 +771,20 @@ class Ops:
             if changes:
                 self.store.set("task", task_id, **changes)
 
-    def _stop_subagents(self, runner_id: str) -> None:
+    def _stop_subagents(self, task_id: int, runner_id: str) -> None:
         for a in self.runner.subagents():
             if a.parent == runner_id and a.state not in FINISHED:
                 try:
                     self.runner.stop(a.id)
                 except SessionLost:  # it ended by itself
-                    pass
+                    continue
+                self._note_cancelled(task_id, [a])
+
+    def _note_cancelled(self, task_id: int, helpers: list[Subagent]) -> None:
+        """`helpers` as they were before the stop. The runner may say later that they are done."""
+        for a in helpers:
+            if a.state in RUNNING:
+                self.store.event(task_id, "cancelled", a.id)
 
     def done(self, task_id: int, force: bool = False, answered: bool = False) -> None:
         """`answered`: only if nothing you wrote still waits for the agent."""

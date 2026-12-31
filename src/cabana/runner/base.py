@@ -43,6 +43,7 @@ class Model:
 
 # A subagent in any other state may still be working.
 FINISHED = {"done", "stopped", "failed"}
+RUNNING = {"working", "needs_input"}  # any other state says nothing about how it went
 
 
 class RunnerError(CabanaError):

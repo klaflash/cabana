@@ -123,6 +123,7 @@ export function stepLine(s: Step, t: Task): { tone: Tone; icon: IconName; text: 
   const text = agent?.text ?? (s.part ? `part ${s.part.number}: ${s.part.name}` : '');
   if (s.state === 'done') return { tone: 'ok', icon: 'ok', text, says: 'Done' };
   if (s.state === 'failed') return { tone: 'bad', icon: 'bad', text, says: 'Failed' };
+  if (s.state === 'cancelled') return { tone: 'mute', icon: 'block', text, says: 'Cancelled' };
   if (s.state === 'next') return { tone: 'mute', icon: 'idle', text, says: 'Not started' };
   const running = agent && s.agent?.state !== 'done';
   // Your approval waits for you, whatever the agent does meanwhile.

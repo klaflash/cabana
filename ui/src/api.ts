@@ -118,7 +118,7 @@ export interface StepTime {
 /** One step of a task. cabana works these out in src/cabana/web/steps.py. */
 export interface Step {
   name: string;
-  state: 'done' | 'now' | 'next' | 'failed';
+  state: 'done' | 'now' | 'next' | 'failed' | 'cancelled'; // cancelled: you stopped its sub-agent
   agent: Subagent | null; // null: the lead or you do it
   time: StepTime | null; // of a step without a sub-agent. null: not recorded, or not started
   part: { number: number; round: number; name: string } | null; // of a step that the lead split

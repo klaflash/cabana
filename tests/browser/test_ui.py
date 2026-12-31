@@ -1298,6 +1298,17 @@ def test_a_finished_subagent_of_a_closed_chat_is_just_done(w, ui):
     expect(row).to_have_text(re.compile(r"the planm<1m$"))
 
 
+def test_a_subagent_you_stopped_says_cancelled(w, ui):
+    t = w.task(workflow="complex")
+    w.helper(t, "Builder: the page", "m", "done")
+    w.store.event(t, "cancelled", "xBuilder: the page")
+    w.sup.tick()
+    page = ui(f"#task/{t}")
+    row = page.get_by_role("main").get_by_role("listitem").filter(has_text="the page")
+    expect(row).to_have_text(re.compile(r"^Build \(Cancelled\) the page, cancelledm"))
+    expect(dock(page).get_by_role("link", name="Login")).not_to_contain_text("failed")
+
+
 def test_cost_by_subagent(w, ui):
     t = w.task()
     w.helper(t, "Planner: the plan", "claude-opus-5-6@medium")

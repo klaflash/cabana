@@ -24,7 +24,7 @@ FIX, TESTS, APPROVAL, OVER = range(4)
 def progress(agent: dict) -> str:
     """The state of a sub-agent's step. In a closed chat the runner no longer says how it ended."""
     known = {"working": "now", "needs_input": "now", "done": "done"}
-    known |= {"stopped": "failed", "failed": "failed"}
+    known |= {"stopped": "failed", "failed": "failed", "cancelled": "cancelled"}
     return known.get(agent["state"]) or ("done" if agent["done_at"] else "now")
 
 
@@ -99,7 +99,7 @@ def part_of(agent: dict) -> int:
 
 
 def steps_of(ops: Ops, t, agents: list[dict], line: str) -> list[dict]:
-    """Each step's name, state (done, now, next or failed) and the sub-agent that does it, and
+    """Each step's name, state (done, now, next, failed or cancelled) and the sub-agent that does it, and
     the part of the plan it is, if the lead split the step. No sub-agent: nobody has begun that part.
     A step without one has its own time, or None if cabana did not record it."""
     store = ops.store
@@ -177,7 +177,7 @@ def steps_of(ops: Ops, t, agents: list[dict], line: str) -> list[dict]:
         # Parts of a round start in any order. What is not a part comes after them.
         last = len(split_in) + 1
         out += sorted(own, key=lambda x: part_of(x["agent"]) or last) if split_in else own
-        if own and own[-1]["state"] != "failed":
+        if own and own[-1]["state"] not in ("failed", "cancelled"):
             skipped = False
             if n == at and not waits:
                 if s.parts:  # those parts are done, and the lead joins them or prepares the next

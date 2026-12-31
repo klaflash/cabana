@@ -3,6 +3,7 @@ no longer do."""
 
 import threading
 import time
+from dataclasses import replace
 
 import pytest
 from test_cabana import age, question
@@ -14,6 +15,7 @@ from cabana.ops import SEND_BYTES, Ops
 from cabana.runner.ao import AoRunner
 from cabana.runner.base import RunnerError, SessionLost, SessionStatus, Subagent
 from cabana.store import Store
+from cabana.web.app import view
 
 STOPPED = "The user stopped you"
 
@@ -310,6 +312,26 @@ def test_an_agent_that_is_not_loaded_still_loses_its_helpers(ops, started):
     ops.runner.sessions["s1"] = SessionStatus.STOPPED
     ops.stop(started)
     assert ops.runner.sessions["a1"] is SessionStatus.STOPPED
+
+
+@pytest.mark.parametrize("how", ["stop", "stubborn", "close"])
+def test_a_subagent_you_stopped_shows_as_cancelled(ops, started, sup, monkeypatch, how):
+    monkeypatch.setattr("cabana.ops.INTERRUPT_SECONDS", 0)
+    ops.store.set("task", started, workflow="complex")
+    old = Subagent("a0", "s1", "Builder: old", "m", "ended", "t0")  # it had finished
+    running = Subagent("a1", "s1", "Builder: x", "m", "working", "t1")
+    ops.runner.helpers = [old, running]
+    ops.runner.sessions |= {"s1": SessionStatus.WORKING, "a1": SessionStatus.WORKING}
+    ops.store.subagent_done("a0", "t")
+    ops.runner.stubborn = how == "stubborn"
+    ops.close(started, force=True) if how == "close" else ops.stop(started)
+    for said in ("done", "stopped", "ended"):  # depends on the agent
+        ops.runner.helpers = [old, replace(running, state=said)]
+        sup.tick()
+        steps = view(ops, sup, started)["detail"]["steps"]
+        shown = [s["state"] for s in steps if s["agent"]]
+        assert shown == ["done", "cancelled"]
+        assert [s["state"] for s in steps if s["name"] == "Build"][-1] == "now"  # not done
 
 
 def test_a_lost_or_closed_chat_is_left_alone(ops, started):
