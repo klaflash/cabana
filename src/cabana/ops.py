@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -366,6 +366,8 @@ class Ops:
                 logs = self._failed_logs(project, broken, whole=away)
                 text = prompts.fix_pipeline(broken, project.base, logs, not away, place)
         if not away:
+            if text and before and before["stopped"]:  # `deliver` says it for one in the cloud
+                text = prompts.together([text], stopped=True)
             with locked(self.cfg.home, f"task-{task_id}"):
                 self._reopen(task_id, text)
         with self.store.tx():
@@ -1401,8 +1403,9 @@ class Ops:
             item = self._open_item(item_id)
             self.store.add_message(item["task_id"], "followup", text, item_id)
 
-    def note(self, task_id: int, text: str) -> None:
-        """Send the agent something new. It arrives when the current turn ends."""
+    def note(self, task_id: int, text: str) -> int:
+        """Send the agent something new. It arrives when the current turn ends. Returns the
+        message's ID."""
         if not text.strip():
             raise CabanaError("The message is empty.")
         with self.store.tx():
@@ -1410,16 +1413,68 @@ class Ops:
                 raise CabanaError(f"T{task_id} is done.")
             if not self.store.session(task_id):
                 raise CabanaError(f"T{task_id} has no chat yet. Start it first.")
-            for i in self.store.open_items(task_id):
-                if i["kind"] in ("decision", "push", "finished"):
-                    raise CabanaError(f"Q{i['id']} is waiting for you. Write it there.")
+            self._refuse_past_a_card(task_id)
             self._stop_auto_merge(task_id)
-            self.store.add_message(task_id, "note", text.strip())
+            message = self.store.add_message(task_id, "note", text.strip())
             self.store.release(task_id)
             if not self.store.pipeline_item(task_id):
                 self.store.withdraw(task_id, "stopped")
             self.store.withdraw_replies(task_id)
             self._activate(task_id)
+        return message
+
+    def _refuse_past_a_card(self, task_id: int) -> None:
+        for i in self.store.open_items(task_id):
+            if i["kind"] in ("decision", "push", "finished"):
+                raise CabanaError(f"Q{i['id']} is waiting for you. Write it there.")
+
+    @staticmethod
+    def held(s, message) -> bool:
+        """Whether a waiting message stays until you write or answer again, because you stopped
+        the chat `s`. A follow-up that you wrote since goes out."""
+        if not (s and s["held_at"]):
+            return False
+        return not (message["kind"] == "followup" and message["created_at"] > s["held_at"])
+
+    def _yours(self, message_id: int):
+        """A note or follow-up of yours, also if it went out or you took it back."""
+        m = self.store.one(
+            "SELECT * FROM message WHERE id = ? AND kind IN ('note', 'followup')", message_id
+        )
+        if m is None:
+            raise CabanaError("No such message.")
+        return m
+
+    def unsend(self, message_id: int) -> None:
+        """Take back a message of yours before it goes out."""
+        m = self._yours(message_id)
+        # A stop does not end a delivery that is under way, so wait for one of a tried message.
+        wait = locked(self.cfg.home, f"task-{m['task_id']}") if m["tried_at"] else nullcontext()
+        with wait, self.store.tx():
+            m = self._yours(message_id)
+            if m["delivered_at"] or m["unsent"]:
+                raise CabanaError("Already sent.")
+            if m["tried_at"] and not self.held(self.store.session(m["task_id"]), m):
+                raise CabanaError("It may already have reached the agent.")
+            self.store.set("message", message_id, unsent=1)
+
+    def send_now(self, message_id: int) -> None:
+        """Stop the agent, then give it this message of yours, with those that go with it
+        (`Store.due`)."""
+        task_id = self._yours(message_id)["task_id"]
+        with locked(self.cfg.home, f"task-{task_id}"):
+            with self.store.tx():
+                m = self._yours(message_id)
+                if m["delivered_at"] or m["unsent"]:
+                    return  # meanwhile, so the agent can carry on
+                if m["kind"] == "note":
+                    self._refuse_past_a_card(task_id)
+                s = self.store.session(task_id)
+                self.store.halt(task_id, hold=False)
+                if m["kind"] == "followup":  # it goes alone, and what is held stays
+                    self.store.set("session", s["id"], held_at=s["held_at"])
+            self._cut(task_id)
+            self._send(task_id, message_id)
 
     def tell(self, task_id: int, text: str) -> int:
         """The agent's answer to a message that asked for no work. It changes nothing else."""
@@ -1450,34 +1505,37 @@ class Ops:
         """Deliver what is due (`Store.due`). Without `upto`, it leaves this to a delivery or a stop
         that is under way."""
         with locked(self.cfg.home, f"task-{task_id}", wait=upto is not None) as free:
-            if not free:
+            if free:
+                self._send(task_id, upto)
+
+    def _send(self, task_id: int, upto: int | None) -> None:
+        """`send`, for who holds the task's lock."""
+        with self.store.tx():
+            messages = self.store.due(task_id, upto)
+            if not messages:
                 return
+            if self.store.task(task_id)["cloud"] and any(m["tried_at"] for m in messages):
+                # Cursor's newer turn would count for all of these, so only retry what it had.
+                messages = [m for m in messages if m["tried_at"]]
+            s, count = self.store.session(task_id), 1
+            while count < len(messages):
+                if len(self._joined(messages[: count + 1], s).encode()) > SEND_BYTES:
+                    break
+                count += 1
+            messages = messages[:count]
+            for m in messages:
+                self.store.set("message", m["id"], tried_at=now())
+        try:
+            self.deliver(messages)  # the rows from before, which say what was tried already
+        except CabanaError as e:
             with self.store.tx():
-                messages = self.store.due(task_id, upto)
-                if not messages:
-                    return
-                if self.store.task(task_id)["cloud"] and any(m["tried_at"] for m in messages):
-                    # Cursor's newer turn would count for all of these, so only retry what it had.
-                    messages = [m for m in messages if m["tried_at"]]
-                s, count = self.store.session(task_id), 1
-                while count < len(messages):
-                    if len(self._joined(messages[: count + 1], s).encode()) > SEND_BYTES:
-                        break
-                    count += 1
-                messages = messages[:count]
                 for m in messages:
-                    self.store.set("message", m["id"], tried_at=now())
-            try:
-                self.deliver(messages)  # the rows from before, which say what was tried already
-            except CabanaError as e:
-                with self.store.tx():
-                    for m in messages:
-                        self.store.set("message", m["id"], error=str(e))
-                raise
+                    self.store.set("message", m["id"], error=str(e))
+            raise
 
     def deliver(self, messages: list) -> None:
         """Give the agent these messages of one task as one text, which begins its next turn. Only
-        for `send`, which holds the task's lock."""
+        for `_send`, under the task's lock."""
         task_id = messages[0]["task_id"]
         before = self.store.session(task_id)
         text = self._joined(messages, before)
