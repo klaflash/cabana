@@ -42,6 +42,7 @@ class Supervisor:
         self.cost_error: str | None = None  # only for the log
         self.subagents: list[Subagent] = []  # only shown in the UI, so not stored
         self.costs: dict[str, Cost] = {}  # by chat, likewise
+        self.doing: dict[str, dict] = {}  # by chat that works right now, likewise
         self.repo_urls: dict[str, str | None] = {}  # by project, shown in the UI
         # The agent the runner has for each project. Empty at launch, so every project is applied
         # once, including changes made while this was not running.
@@ -88,6 +89,10 @@ class Supervisor:
             if str(e) != self.cost_error:  # an outage repeats, and this log is never trimmed
                 print(e, file=sys.stderr, flush=True)
             self.cost_error = str(e)
+        try:
+            self.doing = self.runner.doing()
+        except CabanaError:  # the status check says what is wrong
+            self.doing = {}
         for a in self.subagents:  # closing the chat makes the runner forget when it finished
             if a.state in FINISHED and a.active_at:
                 self.store.subagent_done(a.id, a.active_at)

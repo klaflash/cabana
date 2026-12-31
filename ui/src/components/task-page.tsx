@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
-import type { Detail, Item, ServerState, Step, Task } from '@/api';
+import type { Detail, Doing, Item, ServerState, Step, Task } from '@/api';
 import { Card } from '@/components/card';
 import { Chevron, Icon } from '@/components/icons';
-import { LinkRow } from '@/components/links-page';
+import { LinkRow, useCopy } from '@/components/links-page';
 import { MessageBox } from '@/components/message-box';
 import { ModelName } from '@/components/model-name';
 import { LeadPicker } from '@/components/model-picker';
@@ -14,7 +14,7 @@ import { Column, Empty, External, Md, StepName, Sub, Tag, Title } from '@/compon
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { age, agentLineOf, clockTime, dollars, grouped, isOver, labelOf, lineOf, partCount, projectOf, roundsOf, standardsOf, stateOf, STATUS, stepCount, stepLine, stepTime, totalOf, worked } from '@/format';
+import { age, agentLineOf, clockTime, doingLine, dollars, grouped, isOver, labelOf, lineOf, partCount, projectOf, roundsOf, standardsOf, stateOf, STATUS, stepCount, stepLine, stepTime, totalOf, worked } from '@/format';
 import { cn } from '@/lib/utils';
 import { endHandoff, getUi, set, task, toggled, useUi } from '@/state';
 
@@ -52,10 +52,32 @@ function Section({ name, count, closed = false, children }: { name: string; coun
   );
 }
 
+/** Unfolds under the status line: the whole command, and what came just before. */
+function DoingNow({ x }: { x: Doing }) {
+  const block = 'max-h-40 overflow-auto rounded-lg bg-field px-3 py-2 font-mono text-xs/5 whitespace-pre-wrap wrap-anywhere text-foreground';
+  return (
+    <div className="flex flex-col gap-2">
+      {x.role && <span className="font-semibold">{x.role}</span>}
+      {x.command && <pre className={block}>{x.command}</pre>}
+      {x.recent.length > 0 && (
+        <div className="flex flex-col gap-1 text-muted-foreground">
+          <span>Before that</span>
+          {x.recent.map((r, n) => (
+            <p key={n} className={cn('line-clamp-3 wrap-anywhere', r.command && 'font-mono text-xs/5')}>
+              {r.text}
+            </p>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Acts({ t, d, items, state }: { t: Task; d: Detail; items: Item[]; state: ServerState }) {
   const { projects } = state;
   const standards = standardsOf(state, t.project, d.workflow);
   const busy = useUi().busy.has(`T${t.id}`);
+  const { copied, copy } = useCopy();
   const done = isOver(t);
   const starting = t.line === 'Starting';
   const off = busy || starting;
@@ -127,6 +149,11 @@ function Acts({ t, d, items, state }: { t: Task; d: Detail; items: Item[]; state
         <a className={link} href={d.chat_url}>
           Open in Orchestrator
         </a>
+      )}
+      {d.chat_path && (
+        <Button variant={variant} onClick={() => void copy(d.chat_path!)}>
+          {copied ? 'Copied' : 'Copy chat path'}
+        </Button>
       )}
       {d.pr_url && (
         <External className={link} href={d.pr_url}>
@@ -265,7 +292,7 @@ function SplitStep({ rows, t }: { rows: Step[]; t: Task }) {
 export function TaskPage({ id, state }: { id: number; state: ServerState }) {
   const t = state.tasks.find((x) => x.id === id);
   const d = state.detail;
-  const { handoff } = useUi();
+  const { flippedSections, handoff } = useUi();
   if (!t) {
     return (
       <Empty>
@@ -294,6 +321,7 @@ export function TaskPage({ id, state }: { id: number; state: ServerState }) {
       )}
     </Section>
   );
+  const works = d.doing.length > 0;
   return (
     <Column>
       {items.map((i) => (
@@ -308,13 +336,24 @@ export function TaskPage({ id, state }: { id: number; state: ServerState }) {
           <Title>{t.name}</Title>
         </>
       )}
-      <div
+      <Collapsible
+        open={works && flippedSections.has('Doing')}
+        onOpenChange={() => set({ flippedSections: toggled(getUi().flippedSections, 'Doing') })}
         className={cn(
           'flex flex-wrap items-center gap-x-3.5 gap-y-1 text-sm/5',
           items.length ? 'mt-5 border-t py-3.5' : 'mt-2.25',
         )}
       >
-        {t.agent?.status === 'working' || t.working_since ? (
+        {works ? (
+          <CollapsibleTrigger title="What it runs right now" className="group flex items-center gap-2 rounded-lg text-left">
+            <span className="flex flex-col">
+              {d.doing.map((x, n) => (
+                <Working key={n}>{!x.role && !x.since ? (agentLineOf(t) ?? lineOf(t)) : doingLine(x)}</Working>
+              ))}
+            </span>
+            <Chevron />
+          </CollapsibleTrigger>
+        ) : t.agent?.status === 'working' || t.working_since ? (
           <span title={t.away ?? undefined}>
             <Working>{agentLineOf(t) ?? lineOf(t)}</Working>
           </span>
@@ -360,7 +399,12 @@ export function TaskPage({ id, state }: { id: number; state: ServerState }) {
           </Mute>
         )}
         {items.length > 0 && <Acts t={t} d={d} items={items} state={state} />}
-      </div>
+        <CollapsibleContent className="flex max-w-reading basis-full flex-col gap-4 py-2.5">
+          {d.doing.map((x, n) => (
+            <DoingNow key={n} x={x} />
+          ))}
+        </CollapsibleContent>
+      </Collapsible>
       {!items.length && <Acts t={t} d={d} items={items} state={state} />}
       {d.kept && <p className="mb-5.5 max-w-reading text-sm/5 wrap-anywhere text-muted-foreground">{d.kept}</p>}
       {last && <LastAnswer card={last} />}

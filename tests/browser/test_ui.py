@@ -887,6 +887,52 @@ def test_a_working_agent_shows_beside_an_open_card(w, ui):
     expect(main.get_by_text("Working <1m")).to_have_count(0)
 
 
+def test_what_a_running_agent_does(w, ui, page):
+    t = w.task()
+    chat = w.store.session(t)["runner_id"]
+    test = "cd /tmp/app && true --all"
+    before = [{"text": "The form is done. Now its tests."}, {"kind": "edit", "for": "/a/form.py"}]
+    now = {"kind": "execute", "for": test, "since": ago(minutes=4), "recent": before}
+    w.runner.busy_with = {chat: now}
+    w.working(t)
+    ui(f"#task/{t}")
+    main = page.get_by_role("main")
+    status = main.get_by_role("button", name="Running tests 4m")
+    expect(status).to_be_visible()
+    expect(main.get_by_text(test)).to_have_count(0)
+    expect(main.get_by_role("button", name="Copy chat path")).to_have_count(0)  # ao has it
+    status.click()
+    expect(main.get_by_text(test)).to_be_visible()
+    expect(main.get_by_text("The form is done. Now its tests.")).to_be_visible()
+    expect(main.get_by_text("/a/form.py")).to_be_visible()
+    w.runner.busy_with = {chat: now | {"for": "npm run build", "since": ago(minutes=1)}}
+    w.sup.tick()
+    expect(
+        main.get_by_role("button", name="Running npm run build 1m")
+    ).to_be_visible()  # stays open
+    expect(main.get_by_text("npm run build", exact=True)).to_be_visible()
+    # The lead waits for a sub-agent, so only that one shows.
+    w.helper(t, "Builder: the form", "m-strong", state="working")
+    w.runner.busy_with = {"xBuilder: the form": now | {"kind": "edit", "for": "/a/card.tsx"}}
+    w.sup.tick()
+    expect(main.get_by_role("button", name="Builder: Editing card.tsx 4m")).to_be_visible()
+    w.runner.busy_with = {}
+    w.sup.tick()
+    expect(main.get_by_text("Working <1m")).to_be_visible()
+    expect(main.get_by_text("Before that")).to_have_count(0)
+
+
+def test_copy_the_path_of_a_chat(w, ui, page):
+    t = w.task()
+    w.store.set("session", w.store.session(t)["id"], runner_id="acp-1")
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    ui(f"#task/{t}")
+    page.get_by_role("button", name="Copy chat path").click()
+    expect(page.get_by_role("button", name="Copied")).to_be_visible()
+    path = page.evaluate("navigator.clipboard.readText()")
+    assert path == str(w.ops.cfg.home / "chats" / "acp-1")
+
+
 def test_a_conflict_goes_to_the_agent(w, ui):
     w.forge.conflict = True
     t = w.task()

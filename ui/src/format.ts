@@ -1,4 +1,4 @@
-import type { Item, ServerState, Status, Step, StepTime, Subagent, Task, Total } from '@/api';
+import type { Doing, Item, ServerState, Status, Step, StepTime, Subagent, Task, Total } from '@/api';
 import type { IconName } from '@/components/icons';
 
 export type Tone = 'need' | 'work' | 'ok' | 'bad' | 'mute';
@@ -65,6 +65,9 @@ export const lineOf = (t: Task) => (t.agent ? t.line : timed(placed(t, t.line), 
 
 /** What the agent is doing while a card is open. */
 export const agentLineOf = (t: Task) => t.agent && timed(placed(t, t.agent.line), t.working_since);
+
+/** What one agent does, like `Builder: Running tests 4m`. */
+export const doingLine = (x: Doing) => timed(x.role ? `${x.role}: ${x.line}` : x.line, x.since);
 
 /** Compares tasks: what needs you first, then the newest. */
 export function byNeed(items: Item[]) {

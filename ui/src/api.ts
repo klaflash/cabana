@@ -179,6 +179,15 @@ export interface Workflow {
   model: Role | 'quick'; // the setting that says what the lead runs on
 }
 
+/** What an agent does right now. */
+export interface Doing {
+  role: string; // empty: the lead
+  line: string;
+  since: string | null; // null: between two commands
+  command: string | null; // null: not a command
+  recent: { text: string; command: boolean }[]; // the last two before it
+}
+
 export interface Detail {
   id: number;
   body: string; // HTML
@@ -198,6 +207,8 @@ export interface Detail {
   waiting: string | null;
   chat: 'open' | 'closed' | null;
   chat_url: string | null;
+  chat_path: string | null; // where cabana stores the chat. null: another app has it
+  doing: Doing[]; // the lead, then its sub-agents. Empty: none works, or the runner cannot tell
   working: boolean;
   busy: boolean; // there is something to stop
   model: string | null;

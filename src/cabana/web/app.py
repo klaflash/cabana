@@ -44,7 +44,8 @@ from cabana.config import (
     save_models,
 )
 from cabana.ops import Ops
-from cabana.runner.base import RUNNING, SessionStatus
+from cabana.runner import chats
+from cabana.runner.base import FINISHED, RUNNING, SessionStatus, runner_of
 from cabana.store import Store, automatic, older_than
 from cabana.supervisor import Supervisor
 from cabana.visuals import framed
@@ -54,6 +55,8 @@ STATIC = Path(__file__).parent / "static"
 STREAM_SECONDS = 1
 KEEPALIVE_TICKS = 15
 RANK = {"decision": 0, "push": 0, "stopped": 1, "reminder": 1, "finished": 2}
+SHORT = 40  # characters of a command in the status line
+DOING_CHARS = 2000  # of one that is shown whole
 LAST_WORDS = timedelta(minutes=1)  # an agent still writes a little after its report
 EXITED = (SessionStatus.STOPPED, SessionStatus.GONE)
 # The status a task shows while it has an open item.
@@ -246,6 +249,50 @@ def subagents_of(store: Store, supervisor: Supervisor, task_id: int) -> list[dic
     return out + cloud.subagents(store, task_id)
 
 
+def doing_line(does: dict, project) -> str:
+    """What an agent does right now, in a few words. No model writes them."""
+    what, kind = does["for"], does["kind"]
+    if kind == "execute":
+        for name, commands in (("tests", project.test), ("lint", project.lint)):
+            if any(c in what for c in commands):
+                return f"Running {name}"
+        first = " ".join(what.split())
+        return f"Running {first if len(first) <= SHORT else first[: SHORT - 1].rstrip() + '…'}"
+    if kind in ("read", "edit") and "/" in what:
+        return f"{'Reading' if kind == 'read' else 'Editing'} {what.rsplit('/', 1)[1]}"
+    return {"search": "Searching", "fetch": "Reading the web"}.get(kind, "Working")
+
+
+def view_doing(ops: Ops, supervisor: Supervisor, t, s) -> list[dict]:
+    """What the lead and its sub-agents do right now. Empty if the runner cannot tell."""
+    project = ops.cfg.now.projects.get(t["project"])
+    if not s or not project:
+        return []
+    rows = [("", s["runner_id"])]
+    rows += [
+        (a.name.partition(": ")[0], a.id)
+        for a in supervisor.subagents
+        if a.parent == s["runner_id"] and a.state not in FINISHED
+    ]
+    return [
+        {
+            "role": role,
+            "line": doing_line(does, project),
+            "since": does["since"],
+            "command": does["for"][:DOING_CHARS] if does["kind"] == "execute" else None,
+            "recent": [
+                {
+                    "text": (x.get("text") or x.get("for") or "")[:DOING_CHARS],
+                    "command": x.get("kind") == "execute",
+                }
+                for x in does["recent"]
+            ],
+        }
+        for role, rid in rows
+        if (does := supervisor.doing.get(rid))
+    ]
+
+
 def view_cost(store: Store, supervisor: Supervisor, task_id: int) -> dict | None:
     """What the task's chats cost: the lead first, then each sub-agent. None if none is known."""
     leads = store.sessions(task_id)
@@ -429,6 +476,11 @@ def view_task(ops: Ops, supervisor: Supervisor, t, line: str) -> dict:
         else None,
         "chat": None if s is None else "open" if loaded else "closed",
         "chat_url": ops.chat_url(t, s) if s and not gone else None,
+        # Where cabana stores this chat. None: another app has it.
+        "chat_path": str(chats.folder(ops.cfg.home) / s["runner_id"])
+        if s and runner_of(s["runner_id"]) == "acp"
+        else None,
+        "doing": view_doing(ops, supervisor, t, s),
         "working": loaded and s["status"] in (SessionStatus.WORKING, SessionStatus.STARTING),
         # There is something to stop: its turn is open, or it works on its own.
         "busy": s is not None

@@ -93,7 +93,7 @@ export function useCopy() {
       await navigator.clipboard.writeText(url);
       setCopied({ url });
     } catch {
-      say('Could not copy the link');
+      say('Could not copy it');
     }
   }
   return { copied: copied?.url, copy };
