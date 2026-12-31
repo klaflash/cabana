@@ -32,6 +32,7 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
+pythonpath = ["src"]  # a copied .venv would load the code of the folder it came from
 testpaths = ["tests"]
 addopts = "-n 6"  # more is slower on 10 cores: the browsers compete
 
