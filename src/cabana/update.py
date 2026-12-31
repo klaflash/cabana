@@ -59,14 +59,16 @@ def followed() -> str:
 
 
 def release() -> list[str]:
-    """Move `release` up to `main` on the server. Returns the titles of the commits it adds."""
+    """Move `release` up to `main` on the server and tag it. Returns the titles of the commits it adds."""
     git(config.REPO, "fetch", "origin", "main", "release", env={"GIT_TERMINAL_PROMPT": "0"})
     if git(config.REPO, "rev-list", "--count", "origin/main..origin/release").strip() != "0":
         raise CabanaError("release has commits that are not on main. Merge them into main first.")
     new = git(config.REPO, "rev-parse", "origin/main").strip()
     titles = git(config.REPO, "log", "--format=%s", f"origin/release..{new}").splitlines()
     if titles:
-        git(config.REPO, "push", "origin", f"{new}:refs/heads/release")
+        tag = time.strftime("release-%Y-%m-%d-%H%M")
+        refs = (f"{new}:refs/heads/release", f"{new}:refs/tags/{tag}")
+        git(config.REPO, "push", "--atomic", "origin", *refs)
     return titles
 
 
