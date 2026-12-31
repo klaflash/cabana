@@ -1,6 +1,7 @@
 """Queued messages and Stop, in a real browser."""
 
 import re
+import time
 
 import pytest
 from playwright.sync_api import expect
@@ -27,6 +28,10 @@ def arrow(page):
 
 
 def sent(w):  # noqa: F811
+    """What the agent got. The page can change before the message is delivered, so this waits."""
+    end = time.monotonic() + 10
+    while not w.runner.sent and time.monotonic() < end:
+        time.sleep(0.02)
     return [text for _, text in w.runner.sent]
 
 
