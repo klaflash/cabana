@@ -1297,7 +1297,7 @@ def test_start_and_resume(w, ui):
     button(page, "Start").click()
     expect(page.get_by_text("Started", exact=True)).to_be_visible()
     expect(main.get_by_text("Working <1m")).to_be_visible()
-    expect(main.get_by_text("m-lead")).to_be_visible()
+    expect(main.get_by_title("Lead model")).to_be_visible()
     w.ops.close(t)
     expect(main.get_by_text("Chat closed").first).to_be_visible()
     button(page, "Resume chat").click()
@@ -1592,7 +1592,7 @@ def test_steps_say_what_the_lead_is_doing(w, ui):
     t = w.task(workflow="simple")
     page = ui(f"#task/{t}")
     now = page.get_by_role("main").locator("[aria-current=step]")
-    expect(now).to_have_text("Build (Now)")
+    expect(now).to_have_text("Build (Now)m-lead")
     row = side(page).get_by_role("link", name="Login")
     expect(row).to_contain_text("Building")
     w.store.set("session", w.store.session(t)["id"], checks_pid=os.getpid())
@@ -1655,6 +1655,11 @@ def test_steps_show_how_long_they_took(w, ui):
     w.store.stage(t, "Your approval")
     main = ui(f"#task/{t}").get_by_role("main")
     expect(main.get_by_title("Time worked")).to_have_text(["1h 2m", "48m"])
+    # The lead built it. cabana ran the tests, and the approval is yours.
+    steps = main.get_by_role("listitem").filter(has_text=re.compile(r"\((Now|Done)\)"))
+    expect(steps).to_have_text(
+        ["Build (Done)m-lead1h 2m", "Run tests (Done)48m", "Your approval (Now)<1m"]
+    )
     expect(main.get_by_title("Time it waited for you")).to_have_text("<1m")
 
 

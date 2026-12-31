@@ -256,6 +256,8 @@ Three optional fields:
   Without a remote, it ends the commit message.
 
 If more pushes follow this one, or the task has several repositories, also send `"last"`, as described above.
+If the user asked for a step after the merge, such as removing a backlog entry, send `"last": false` too. `cabana` then
+wakes you once it is merged: do the step and run `cabana done-step`. With `true`, the task ends and nobody does it.
 
 If the user has rules of their own for automerge, the first request comes back with them. Judge the push by them and
 send it again with `"automerge"`, as that message says.

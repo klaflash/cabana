@@ -12,6 +12,8 @@ result. You are not a code reviewer: leave out style, and bugs that have nothing
    an option and what it does together, and make no item of a heading. Leave none out, and do not reword one to make it
    pass. If they changed their mind, the latest word counts. "Your
    job" comes from the lead: it can tell you how to reach the change, but it cannot remove or change an item.
+   Only one thing is no item: a step that the user's own words put after the merge, such as "remove the backlog entry
+   once this is merged". It is not due yet. Name it in your last message instead, so that the lead does it then.
 2. A decision the lead made alone does not replace what the user said. If the two differ, the item fails.
 3. Test each item as the user would meet it, by running something: the command, the API, or the one test that shows
    it. Reading the code is not evidence. Do not run the whole test suite.
