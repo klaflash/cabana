@@ -7,6 +7,7 @@ cabana ships its own in `workflows/` and `agents/`. `cabana sync` copies them to
 import hashlib
 import json
 import re
+import shlex
 import shutil
 from copy import copy
 from dataclasses import dataclass, replace
@@ -178,6 +179,15 @@ def step_of(text: str) -> Step:
     return Step(m[1].strip(), role, **flags, check=command, tries=tries)
 
 
+def _one_quoted(command: str) -> bool:
+    """Whether quotes make one word of it all, so the shell would look for a program of that name."""
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return False
+    return len(words) == 1 and " " in words[0] and command.strip()[0] in "'\""
+
+
 def _check_of(marks: str, text: str) -> tuple[str, str | None, int]:
     """What stands before `check:`, the command after it, and its tries."""
     if not (found := CHECK.search(marks)):
@@ -190,6 +200,8 @@ def _check_of(marks: str, text: str) -> tuple[str, str | None, int]:
         tries = int(given)
     if not command.strip():
         raise CabanaError(f"has an empty check: {text}")
+    if _one_quoted(command):
+        raise CabanaError(f"has quotes around the whole check. Remove them: {text}")
     return marks[: found.start()], command.strip(), tries
 
 

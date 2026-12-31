@@ -153,6 +153,8 @@ def test_only_one_editing_role_at_a_time(ops, task):
         ("mine", steps("A (check: x, tries: x)"), "not a whole number from 1"),
         ("mine", steps("A (check:)"), "an empty check: A"),
         ("mine", steps("A (check: , tries: 2)"), "an empty check"),
+        ("mine", steps("A (check: 'npm test')"), "quotes around the whole check"),
+        ("mine", steps('A (check: "npm test", tries: 2)'), "quotes around the whole check"),
         ("mine", steps("A (optional, check: x)"), "check on an optional step"),
         ("mine", steps("A (builder) (ask)"), "a step that is not"),
         ("mine", steps("A (check: x) more"), "a step that is not"),
@@ -364,3 +366,11 @@ def test_several_checks_are_all_named(ops, task):
     told = ops.choose_workflow(task, "ship")
     assert "- Unit tests: `` a `b` ``, 1 try\n- E2E: `c`, 3 tries" in told
     assert f"`cabana check T{task} 'Unit tests'` with that step's name." in told
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["'a b' && 'c d'", "'./check.sh'", "'./my check.sh' --all", 'echo "a b"', "echo it's"],
+)
+def test_other_quotes_in_a_check_stay(command):
+    assert workflows.step_of(f"A (check: {command})").check == command
