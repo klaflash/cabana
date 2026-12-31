@@ -14,7 +14,7 @@ import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 
-from cabana import config, forge, robot
+from cabana import config, forge, notify, robot
 from cabana.config import AGENTS, CabanaError, Config, locked
 from cabana.runner.base import Runner
 
@@ -150,6 +150,7 @@ def state(cfg: Config, runner: Runner) -> dict:
             "git": me,
             "suggested": suggested() if gh and not all(me.values()) else None,
             "notifications": told.result(),
+            "dock_app": bool(notify.dock_app(f"http://127.0.0.1:{cfg.port}/")),
         }
 
 

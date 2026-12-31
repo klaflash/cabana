@@ -4,6 +4,7 @@ for any markup. CABANA_STATIC serves the page from another folder."""
 import functools
 import json
 import os
+import plistlib
 import re
 import subprocess
 import threading
@@ -4810,6 +4811,35 @@ def test_setup_remembers_the_orchestrator_settings(fresh):
     button(page, "Show steps: Orchestrator").click()
     expect(page.get_by_text("Share usage analytics")).to_be_visible()
     expect(warning).to_be_visible()
+
+
+def test_setup_installs_the_app(fresh):
+    page, w, folder = fresh
+    row = page.get_by_role("group", name="Cabana in its own window")
+    expect(row.get_by_text("Install page as app")).to_be_visible()  # until Chrome offers it
+    page.evaluate("""() => {
+        const offer = new Event('beforeinstallprompt', { cancelable: true });
+        offer.prompt = async () => { window.asked = true; };
+        offer.userChoice = Promise.resolve({ outcome: 'accepted' });
+        dispatchEvent(offer);
+    }""")
+    button(page, "Install: Cabana").click()
+    page.wait_for_function("window.asked")
+    expect(button(page, "Install: Cabana")).to_have_count(0)
+    page.evaluate("dispatchEvent(new Event('appinstalled'))")
+    expect(row.get_by_text("Installed", exact=True)).to_be_visible()
+    # Safari has no such window, so it shows the steps until its app is there.
+    page.add_init_script(
+        "Object.defineProperty(navigator, 'vendor', { get: () => 'Apple Computer, Inc.' })"
+    )
+    page.reload()
+    expect(row.get_by_text("Add to Dock")).to_be_visible()
+    contents = folder / "me/Applications/Cabana.app/Contents"
+    contents.mkdir(parents=True)
+    info = {"CFBundleIdentifier": "com.apple.Safari.WebApp.1", "Manifest": {"start_url": w.url}}
+    (contents / "Info.plist").write_bytes(plistlib.dumps(info))
+    page.reload()
+    expect(row.get_by_text("Installed", exact=True)).to_be_visible()
 
 
 def test_setup_logins_can_fail_or_be_cancelled(fresh):

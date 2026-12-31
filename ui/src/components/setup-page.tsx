@@ -5,6 +5,7 @@ import { AgentLogo } from '@/components/model-name';
 import { Column, External, Title } from '@/components/text';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { install, useInstall } from '@/install';
 import { cn } from '@/lib/utils';
 import { byId, goTo, set } from '@/state';
 
@@ -59,7 +60,7 @@ function Item({
     <div role="group" aria-label={name} className="px-4 py-3">
       <div className="flex min-h-9.5 flex-wrap items-center gap-x-3 gap-y-2">
         <span className="grid w-5 shrink-0 place-items-center">{logo}</span>
-        <span className="flex-1 font-label whitespace-nowrap">{name}</span>
+        <span className="flex-auto font-label whitespace-nowrap">{name}</span>
         {job?.running ? <Button variant="ghost" onClick={onCancel}>Cancel</Button> : action}
       </div>
       {hint && <p className="ml-8 text-sm text-muted-foreground">{hint}</p>}
@@ -168,6 +169,64 @@ function IdentityForm({ from, onSaved }: { from: SetupState; onSaved: () => void
   );
 }
 
+/** What you do yourself, in order. */
+const Steps = ({ steps, tone }: { steps: { what: ReactNode; why?: string }[]; tone?: 'need' }) => (
+  <ol className="grid gap-4">
+    {steps.map(({ what, why }, n) => (
+      <li key={n} className="flex gap-3">
+        <span
+          aria-hidden="true"
+          className={cn('grid size-6 shrink-0 place-items-center rounded-full border text-sm font-semibold', tone === 'need' && 'border-need text-need')}
+        >
+          {n + 1}
+        </span>
+        <div>
+          <p>{what}</p>
+          {why && <p className="text-sm text-muted-foreground">{why}</p>}
+        </div>
+      </li>
+    ))}
+  </ol>
+);
+
+const B = ({ children }: { children: string }) => <b className="font-semibold">{children}</b>;
+const INSTALL = {
+  safari: [
+    { what: <>In the menu bar, choose <B>File</B>, then <B>Add to Dock</B>.</>, why: 'Needs macOS Sonoma 14 or later.' },
+    { what: <>Click <B>Add</B>, then open Cabana from the Dock.</> },
+  ],
+  chrome: [
+    { what: <>Open Chrome’s menu <B>⋮</B> and choose <B>Cast, save, and share</B>, then <B>Install page as app</B>.</> },
+    { what: <>Click <B>Install</B>. Cabana opens in its own window.</> },
+  ],
+};
+
+/** Chrome lets the page open its install window. Safari does not, so there you get the steps. */
+function AppItem({ inDock }: { inDock: boolean }) {
+  const how = useInstall();
+  const done = inDock || how === 'done';
+  return (
+    <Item
+      logo={<Icon name="layout" />}
+      name="Cabana in its own window"
+      action={
+        done ? (
+          <Done>Installed</Done>
+        ) : (
+          how === 'button' && (
+            <Button variant="outline" aria-label="Install: Cabana" onClick={() => void install()}>
+              Install
+            </Button>
+          )
+        )
+      }
+    >
+      {!done && (how === 'safari' || how === 'chrome') && <Steps steps={INSTALL[how]} />}
+      {!done && how === 'other' && <p className="text-sm text-muted-foreground">Open this page in Chrome or Safari to install it.</p>}
+    </Item>
+  );
+}
+
 const TURN_OFF = [
   { name: 'Share usage analytics', where: 'General', why: 'It sends usage data until you do.' },
   { name: 'Automatic updates', where: 'Updates', why: 'A new version can break Cabana.' },
@@ -203,21 +262,17 @@ function OrchestratorItem({ off, onOpen, onChange }: { off: boolean; onOpen: () 
     >
       {!off && (
         <>
-          <ol className="grid gap-4">
-            {TURN_OFF.map(({ name, where, why }, n) => (
-              <li key={name} className="flex gap-3">
-                <span aria-hidden="true" className="grid size-6 shrink-0 place-items-center rounded-full border border-need text-sm font-semibold text-need">
-                  {n + 1}
-                </span>
-                <div>
-                  <p>
-                    In its settings, open <b className="font-semibold">{where}</b> and turn off <b className="font-semibold">{name}</b>.
-                  </p>
-                  <p className="text-sm text-muted-foreground">{why}</p>
-                </div>
-              </li>
-            ))}
-          </ol>
+          <Steps
+            tone="need"
+            steps={TURN_OFF.map(({ name, where, why }) => ({
+              what: (
+                <>
+                  In its settings, open <B>{where}</B> and turn off <B>{name}</B>.
+                </>
+              ),
+              why,
+            }))}
+          />
           <Button variant="outline" className="mt-4 mb-1" onClick={() => onChange(true)}>
             I turned both off
           </Button>
@@ -539,6 +594,10 @@ export function SetupPage({ state }: { state: ServerState }) {
                     )
                   }
                 />
+              </Group>
+
+              <Group id="setup-app" title="App" hint="Install Cabana to open it from the Dock, without browser tabs around it.">
+                <AppItem inDock={now.dock_app} />
               </Group>
             </Part>
 
