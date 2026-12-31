@@ -258,3 +258,88 @@ def test_the_cloud_takes_the_projects_newest(world, shiny, both):  # noqa: F811
     git(world.work, "push", "-q", "origin", "HEAD:main")  # this computer has not seen it yet
     world.start(workflow="shiny")
     assert world.session
+
+
+def test_a_start_looks_for_a_new_skill_on_the_server(world, repo, shiny):  # noqa: F811
+    for name in ("polish", "build-well"):
+        install(world.work, ".cursor/skills", name)
+    commit(world.work)
+    git(world.work, "push", "-q", "origin", "HEAD:main")
+    t = world.store.new_task("x", "app")
+    world.store.set("task", t, workflow="shiny")
+    world.ops.start(t)
+    [(_, told, _)] = world.ops.runner.started
+    assert "read `.cursor/skills/polish/SKILL.md` in the repository and follow it" in told
+
+
+# what the agents are told
+
+ONLY_ASK = "Ask only through `cabana ask`"
+
+
+def test_the_lead_gets_the_path_and_the_rules(ops, shiny, both, task):
+    t = ops.store.new_task("x", "app", workflow="shiny")
+    ops.start(t)
+    ops.start(task)
+    chosen = ops.choose_workflow(task, "shiny")
+    for told in (ops.runner.started[0][1], chosen):
+        assert f"- Polish: `polish`. When the step begins, read `{both[0]}` and follow it." in told
+        assert "- Build: the builder follows `build-well`, so do not read that skill" in told
+        assert str(both[1]) not in told
+        for rule in (ONLY_ASK, "only through `cabana request-push`", "Before you deploy, publish"):
+            assert told.count(rule) == 1
+        assert "unless the\n  task says to do it" in told and "ask the user what to do" in told
+
+
+def test_without_a_skill_nobody_hears_of_them(ops, task):
+    ops.store.set("task", task, workflow="complex")
+    ops.start(task)
+    ops.subagent(task, "builder", "building", "Job", "s1")
+    told = ops.runner.started[0][1] + ops.runner.briefs[0][1]
+    assert "## Skills" not in told and ONLY_ASK not in told and "SKILL.md" not in told
+
+
+def test_a_sub_agent_gets_its_own_form(ops, shiny, both):
+    t = ops.store.new_task("x", "app", name="X", workflow="shiny")
+    ops.start(t)
+    ops.subagent(t, "builder", "building", "Job", "s1")
+    ops.subagent(t, "researcher", "looking", "Job", "s1")
+    (_, builder, _), (_, researcher, _) = ops.runner.briefs
+    assert f"with the skill `build-well`: read `{both[1]}` first and follow it" in builder
+    assert "The lead asks it." in builder and "`cabana ask`" not in builder
+    assert "Never push" in builder and "Before you deploy" in builder
+    assert "polish" not in builder.partition("# T")[0] and "skill" not in researcher
+
+
+def test_a_new_chat_goes_on_without_a_skill_that_is_gone(ops, shiny, both):
+    t = ops.store.new_task("x", "app", workflow="shiny")
+    ops.start(t)
+    both[0].unlink()
+    ops.runner.discard("s1")
+    ops._reopen(t, "Go on")
+    told = ops.runner.started[1][1]
+    assert "- Polish: `polish` is not installed any more. Ask the user" in told
+    assert "the builder follows `build-well`" in told
+
+
+def test_in_the_cloud_the_lead_passes_the_path_on(world, shiny):  # noqa: F811
+    install(world.work, ".cursor/skills", "polish")
+    commit(world.work)
+    git(world.work, "push", "-q", "origin", "HEAD:main")
+    world.start()  # the lead chooses, but shiny lacks one of its skills
+    text = world.agent.body["prompt"]["text"]
+    assert "shiny" not in text and "<workflow name='simple'>" in text
+    briefs = {h["name"]: h["prompt"] for h in world.agent.body["customSubagents"]}
+    assert "path of a skill" not in briefs["builder"]
+    install(world.work, ".cursor/skills", "build-well")
+    commit(world.work)
+    git(world.work, "push", "-q", "origin", "HEAD:main")
+    for workflow in (None, "shiny"):
+        world.start(workflow=workflow)
+        text = world.agent.body["prompt"]["text"]
+        assert "the job you give it: `.cursor/skills/build-well/SKILL.md` in the repo" in text
+        assert "read `.cursor/skills/polish/SKILL.md` in the repository" in text
+        assert ONLY_ASK in text
+        briefs = {h["name"]: h["prompt"] for h in world.agent.body["customSubagents"]}
+        assert "If the lead gives you the path of a skill" in briefs["builder"]
+        assert "path of a skill" not in briefs["reviewer"]

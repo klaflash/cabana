@@ -18,6 +18,7 @@ from cabana.config import REPO, CabanaError, Project, locked
 from cabana.gate import CheckFailed
 from cabana.runner.base import RunnerError, SessionLost, SessionStatus
 from cabana.runner.cursor_cloud import Helper, KeyRefused, Refused
+from cabana.skills import Skill
 from cabana.store import now, older_than, parse_id
 from cabana.workflows import Catalog
 from cabana.worktree import git
@@ -208,7 +209,14 @@ def _commits(repo: Path, tip: str, without: str) -> int:
     return int(git(repo, "rev-list", "--count", tip, "--not", without))
 
 
-def prompt(ops: "Ops", task_id: int, files: Catalog, project: Project, text: str | None) -> str:
+def prompt(
+    ops: "Ops",
+    task_id: int,
+    files: Catalog,
+    project: Project,
+    text: str | None,
+    found: dict[str, Skill],
+) -> str:
     """The first message. It holds what an agent on this computer would load as it goes."""
     t = ops.store.task(task_id)
     flow = files.workflow(t["workflow"]) if t["workflow"] else None
@@ -224,12 +232,12 @@ def prompt(ops: "Ops", task_id: int, files: Catalog, project: Project, text: str
         out.append(f"<skill name={name!r}>\n{body}\n</skill>")
     if not flow:
         for w in files.for_lead(project.name):
-            steps = prompts.instructions(w, task_id)
+            steps = prompts.instructions(w, task_id, found, cloud=True)
             out.append(f"<workflow name={w.name!r}>\n{steps}\n</workflow>")
     out.append(
-        prompts.start(ops.store, task_id, files, project)
+        prompts.start(ops.store, task_id, files, project, found)
         if text is None
-        else prompts.handoff(ops.store, task_id, files, project, text)
+        else prompts.handoff(ops.store, task_id, files, project, text, found)
     )
     return "\n\n".join(out)
 
@@ -241,11 +249,17 @@ def folder(task_id: int) -> Path:
 
 def helpers(ops: "Ops", task_id: int, files: Catalog, project: Project) -> list[Helper]:
     job = "The message that started you says what to do."
+    # The lead can choose the workflow later, so it names the skill's path itself.
+    skilled = {s.role for w in files.workflows.values() for s in w.steps if s.skill}
+    rules = prompts.helper_skill(None)
     return [
         Helper(
             r.name,
             r.description,
-            prompts.subagent(ops.store, task_id, r, project, folder(task_id), job),
+            prompts.subagent(
+                *(ops.store, task_id, r, project, folder(task_id), job),
+                skill=rules if r.name in skilled else "",
+            ),
             project.models[r.model],
         )
         for r in files.roles.values()
@@ -263,6 +277,8 @@ def start(ops: "Ops", task_id: int, text: str | None = None) -> str:
     fetch(repo, project.base)
     if text is None:
         ops.check_skills(task_id)
+    found = ops.found_skills(task_id, [s for w in files.workflows.values() for s in w.steps])
+    files = files.with_skills(found, t["workflow"])
     base = git(repo, "rev-parse", f"refs/remotes/origin/{project.base}").strip()
     if new := _tip(repo, branch) is None:
         _remote(repo, "push", "--no-verify", "origin", f"{base}:refs/heads/{branch}", timeout=600)
@@ -273,7 +289,7 @@ def start(ops: "Ops", task_id: int, text: str | None = None) -> str:
         run = ops.cloud.create(
             agent,
             f"T{task_id} {t['name'] or t['title']}",
-            prompt(ops, task_id, files, project, text),
+            prompt(ops, task_id, files, project, text, found),
             model,
             url,
             branch,

@@ -50,9 +50,10 @@ def find(name: str, project: Project, agent: str, cloud: bool = False) -> Skill:
             f"{label} does not have the skill {name} in the cloud, where only the project's own "
             f"skills exist. Add it to {project.name} in {folders[0]} on {base}."
         )
+    fetch = "" if base == project.base else " If it is there already, run `git fetch`."
     raise CabanaError(
         f"{label} does not have the skill {name}. Install it in ~/{folders[0]}, or add it to "
-        f"{project.name} in {folders[0]} on {base}."
+        f"{project.name} in {folders[0]} on {base}.{fetch}"
     )
 
 

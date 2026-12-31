@@ -343,6 +343,17 @@ class Catalog:
         out.roles = {n: r for n, r in self.roles.items() if not r.proves}
         return out
 
+    def with_skills(self, found, chosen: str | None) -> "Catalog":
+        """Without the workflows whose skills are not all in `found`, except the chosen one. In the
+        cloud the lead would learn only at its next report that it cannot use one."""
+        out = copy(self)
+        out.workflows = {
+            n: w
+            for n, w in self.workflows.items()
+            if n == chosen or all(s.skill in found for s in w.steps if s.skill)
+        }
+        return out
+
     def check_cloud(self, name: str | None) -> None:
         if name in self.workflows and self.workflows[name].proves:
             raise CabanaError(f"{name} does not run in the cloud yet. Pick another workflow.")

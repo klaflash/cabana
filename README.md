@@ -95,7 +95,7 @@ Start an auditor, then ask the user which findings to fix. Report with `cabana d
   - Cursor: `.agents/skills`, `.cursor/skills`, `.claude/skills` or `.codex/skills`
   - Codex: `.agents/skills`
 
-  If you and the project both have it, the project's is used. In the cloud, only the project's count. Skills from plugins never count.
+  If you and the project both have it, the project's is used. In the cloud, only the project's count. Skills from plugins never count. `cabana`'s own rules win over a skill: questions come as cards, pushes wait for your approval, and the agent asks before it changes anything else outside the repository, unless the task says to.
 - `skills: false`: the lead loads no `cabana` skill first. Only for a file that explains everything itself, like `quick.md`.
 - `TASK` in the text becomes the task's ID.
 
