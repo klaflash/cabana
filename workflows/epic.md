@@ -30,10 +30,21 @@ If the plan turns out to need only one part, build it with one builder, without 
 
 ## 2. Build
 
+First record every part in the order of the plan, each with its round, so the user sees on the task page what is
+still to come. Do it again, with all parts, if the split changes:
+
+```sh
+cabana parts TASK <<'PARTS'
+1: the storage
+2: the settings page
+2: the import
+PARTS
+```
+
 The parts of a round are built at the same time, each by a new builder in its own worktree. For each round:
 
 1. Commit what you have. A worktree starts at your last commit.
-2. Start one builder per part, at most 4 at once. Give it the paths of `plan.md` and its part file, and what
+2. Start one builder per part, at most 4 at once. Name it `part N: ...`, with N its line in that list. Give it the paths of `plan.md` and its part file, and what
    earlier builders reported that it must know:
 
    ```sh

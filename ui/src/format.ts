@@ -119,7 +119,7 @@ function agentLine(a: Subagent): { tone: Tone; text: string } {
 /** How to show a step. The one at hand looks like its task: working, waiting for you or stopped. */
 export function stepLine(s: Step, t: Task): { tone: Tone; icon: IconName; text: string; says: string } {
   const agent = s.agent && agentLine(s.agent);
-  const text = agent?.text ?? '';
+  const text = agent?.text ?? (s.part ? `part ${s.part.number}: ${s.part.name}` : '');
   if (s.state === 'done') return { tone: 'ok', icon: 'ok', text, says: 'Done' };
   if (s.state === 'failed') return { tone: 'bad', icon: 'bad', text, says: 'Failed' };
   if (s.state === 'next') return { tone: 'mute', icon: 'idle', text, says: 'Not started' };

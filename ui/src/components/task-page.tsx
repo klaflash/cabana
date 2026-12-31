@@ -288,6 +288,9 @@ export function TaskPage({ id, state }: { id: number; state: ServerState }) {
                       </span>
                     </Sub>
                   )}
+                  {s.part && (
+                    <Sub className="text-right max-sm:col-start-2 max-sm:text-left">Round {s.part.round}</Sub>
+                  )}
                   {s.time && (
                     <Sub className="text-right max-sm:col-start-2 max-sm:text-left">
                       <span

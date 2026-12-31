@@ -56,7 +56,7 @@ These commands become extra fields of the report:
   There is no `--worktree` here, so run sub-agents that change files one after another.
 - `cabana repo` and `cabana request-project`: not possible here. This task changes one repository. If another must
   change too, say so with `ask` or `tell`, so that the user can start a task for it on their computer.
-- `cabana step`, `cabana finds`, `cabana context` and `cabana answered`: leave them out.
+- `cabana step`, `cabana parts`, `cabana finds`, `cabana context` and `cabana answered`: leave them out.
 
 Work on the branch that is checked out. Never create or switch branches, never touch the base branch, never open
 a pull request. Unlike the text below says, you DO push: commit, then push this branch before you end any turn in

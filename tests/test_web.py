@@ -307,6 +307,7 @@ def test_subagents_show_on_the_task_that_started_them(ops, task, sup):
         "state": "now",
         "agent": expected,
         "time": None,
+        "part": None,
     }
 
 

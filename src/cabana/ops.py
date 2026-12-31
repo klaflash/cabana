@@ -173,6 +173,24 @@ class Ops:
             raise CabanaError(f"Unknown step '{name}'. {chosen} has: {', '.join(steps)}.")
         self.store.event(task_id, "step", name)
 
+    def parts(self, task_id: int, text: str) -> int:
+        """The lead split a step into parts, one `ROUND: name` per line. This replaces an earlier
+        split. Returns how many there are."""
+        t = self.store.task(task_id)
+        flow = self.files(task_id).workflows.get(t["workflow"])
+        if not flow or not any(s.parts for s in flow.steps):
+            raise CabanaError("This task's workflow has no step with parts.")
+        parts = []
+        for line in filter(str.strip, text.splitlines()):
+            m = re.fullmatch(r"\s*(\d+):\s*(\S.*?)\s*", line)
+            if not m:
+                raise CabanaError(f"Send one `ROUND: name` per line, not: {line.strip()}")
+            parts.append({"round": int(m[1]), "name": m[2]})
+        if not parts:
+            raise CabanaError("Send the parts on stdin, one `ROUND: name` per line.")
+        self.store.event(task_id, "parts", json.dumps(parts))
+        return len(parts)
+
     def assign(self, task_id: int, project: str) -> None:
         """Give a task saved without a project its project. It does not start."""
         self.cfg.project(project)  # refuses an unknown one
@@ -1559,6 +1577,14 @@ class Ops:
             other = a.name.partition(": ")[0]
             if busy and does.edits and other in editors and not worktree:
                 raise CabanaError(f"{other} is already running. End your turn and wait for it.")
+        flow = files.workflows.get(t["workflow"])
+        splits = flow and any(s.parts and s.role == does.name for s in flow.steps)
+        if worktree and splits and not self.store.events(task_id, "parts"):
+            raise CabanaError(
+                "First record all parts of the plan in order, so the user sees what is to come: "
+                f"`cabana parts T{task_id}` with one `ROUND: name` per line on stdin. "
+                'Then start each builder as "part N: name".'
+            )
         folder = self.cfg.home / "files" / f"T{task_id}" / "work"
         folder.mkdir(parents=True, exist_ok=True)
         project = self._setup(t)
