@@ -322,6 +322,8 @@ export function TaskPage({ id, state }: { id: number; state: ServerState }) {
     </Section>
   );
   const works = d.doing.length > 0;
+  // A sub-agent's line starts with its role, and the lead's with its step.
+  const step = d.steps.find((s) => s.state === 'now' && !s.agent && s.name !== 'Your approval')?.name;
   return (
     <Column>
       {items.map((i) => (
@@ -348,7 +350,10 @@ export function TaskPage({ id, state }: { id: number; state: ServerState }) {
           <CollapsibleTrigger title="What it runs right now" className="group flex items-center gap-2 rounded-lg text-left">
             <span className="flex flex-col">
               {d.doing.map((x, n) => (
-                <Working key={n}>{!x.role && !x.since ? (agentLineOf(t) ?? lineOf(t)) : doingLine(x)}</Working>
+                <Working key={n}>
+                  {!x.role && step && `${step}: `}
+                  {!x.role && !x.since ? (agentLineOf(t) ?? lineOf(t)) : doingLine(x)}
+                </Working>
               ))}
             </span>
             <Chevron />

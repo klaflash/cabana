@@ -24,6 +24,7 @@ from cabana.runner.base import RunnerError, SessionLost, SessionStatus
 from cabana.runner.both import BothRunners
 from cabana.store import Store
 from cabana.supervisor import Supervisor
+from cabana.web.app import doing_line
 from cabana.worktree import git, worktree_for
 
 FAKES = Path(__file__).parent / "fakes"
@@ -369,6 +370,13 @@ def test_what_it_does_now(acp, home, lead):
     now = until(lambda: (d := acp.doing().get(lead)) and d["since"] and d)
     assert now["for"] == f"sleep {N8}; echo done" and now["kind"] == "execute"
     assert now["recent"] == [{"text": "hello"}, {"text": "looking"}]
+
+
+def test_a_command_that_has_not_arrived_has_no_name(acp, app, lead):
+    acp.send(lead, "unnamed")
+    now = until(lambda: (d := acp.doing().get(lead)) and d["since"] and d)
+    assert now["kind"] == "execute" and now["for"] == ""
+    assert doing_line(now, app) == "Running a command"
 
 
 # beside Orchestrator

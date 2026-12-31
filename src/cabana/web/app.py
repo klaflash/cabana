@@ -253,6 +253,8 @@ def doing_line(does: dict, project) -> str:
     """What an agent does right now, in a few words. No model writes them."""
     what, kind = does["for"], does["kind"]
     if kind == "execute":
+        if not what:
+            return "Running a command"
         for name, commands in (("tests", project.test), ("lint", project.lint)):
             if any(c in what for c in commands):
                 return f"Running {name}"
@@ -279,7 +281,7 @@ def view_doing(ops: Ops, supervisor: Supervisor, t, s) -> list[dict]:
             "role": role,
             "line": doing_line(does, project),
             "since": does["since"],
-            "command": does["for"][:DOING_CHARS] if does["kind"] == "execute" else None,
+            "command": does["for"][:DOING_CHARS] or None if does["kind"] == "execute" else None,
             "recent": [
                 {
                     "text": (x.get("text") or x.get("for") or "")[:DOING_CHARS],

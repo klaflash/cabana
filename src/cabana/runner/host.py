@@ -299,9 +299,11 @@ class Live:
             if not self.turn:
                 return None
             call = list(self.calls.values())[-1] if self.calls else {}
+            # Cursor names a call "Terminal" until it sends the command.
+            unnamed = call.get("kind") == "execute" and not call.get("input")
             return {
                 "kind": call.get("kind", ""),
-                "for": aim(call, full=True),
+                "for": "" if unnamed else aim(call, full=True),
                 "since": call.get("at"),
                 "recent": list(self.recent),
             }
