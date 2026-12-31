@@ -8,7 +8,8 @@ from cabana import prompts
 
 
 def toast(page):
-    return page.locator("[data-sonner-toast]")
+    """The message on screen, without one that is leaving."""
+    return page.locator("[data-sonner-toast][data-removed=false]")
 
 
 def passed(w, answer="a", title="Which store?"):  # noqa: F811
@@ -50,6 +51,35 @@ def test_undo_in_the_toast_opens_the_card_again(w, ui):  # noqa: F811
     expect(toast(page).get_by_text("The card is open again")).to_be_visible()
     opened(page, "Which store?")
     assert w.store.item(q)["state"] == "open"
+
+
+@pytest.mark.parametrize("leaves", ["pressed", "expired"])
+def test_a_message_stays_when_the_one_before_it_is_leaving(w, ui, page, leaves):  # noqa: F811
+    w.ask(w.task())
+    w.ask(w.task("Other", "Other"), "Another question?")
+    page.clock.install()
+    page = ui()
+    button(page, "Go with SQLite").first.click()
+    expect(toast(page)).to_contain_text("Answer saved")
+    page.clock.pause_at(page.evaluate("Date.now() / 1000 + 1"))
+    if leaves == "pressed":
+        toast(page).get_by_role("button", name="Undo").click()
+        opened(page, "Which store?")
+        text = "The card is open again"
+    else:
+        for _ in range(200):  # it shows for 8 seconds, then takes 0.2 to leave
+            if not toast(page).count():
+                break
+            page.clock.run_for(50)
+        expect(page.locator("[data-sonner-toast][data-removed=true]")).to_have_count(1)
+        button(page, "Go with SQLite").click()
+        expect(card(page, "Another question?")).to_have_count(0)
+        text = "Answer saved"
+    page.clock.run_for(50)
+    expect(toast(page).get_by_text(text)).to_be_visible()
+    page.clock.run_for(400)
+    expect(page.locator("[data-sonner-toast]")).to_have_count(1)
+    expect(toast(page).get_by_text(text)).to_be_visible()
 
 
 def test_requested_changes_and_an_approval_can_be_undone_too(w, ui):  # noqa: F811

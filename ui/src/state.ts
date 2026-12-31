@@ -163,9 +163,21 @@ export interface Offer {
   run: () => void;
 }
 
+let shown = 1; // the message on screen, which the next one replaces
+
 export function say(text: string, offer?: Offer): void {
-  const action = offer && { label: offer.label, onClick: offer.run };
-  toast(text, { id: 'one', duration: offer ? 8000 : 1800 + text.length * 30, action });
+  const id = shown;
+  // While a message leaves, it would take the next one with it. So that one starts anew.
+  const leave = () => {
+    if (shown === id) shown++;
+  };
+  const press = (run: () => void) => () => {
+    leave();
+    run();
+  };
+  const action = offer && { label: offer.label, onClick: press(offer.run) };
+  const duration = offer ? 8000 : 1800 + text.length * 30;
+  toast(text, { id, duration, action, onAutoClose: leave, onDismiss: leave });
 }
 
 function receive(next: ServerState): void {
