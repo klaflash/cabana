@@ -319,7 +319,11 @@ def answer(item, text: str, added: str | None = None) -> str:
         )
     if item["kind"] == "push":
         state = "was not merged" if p.get("local") else "was not pushed"
-        if p.get("pushed"):
+        keep = ""
+        if p.get("undone"):
+            state = "was pushed and its pull request is open, but the user stopped the merge"
+            keep = "Add new commits. Do not rewrite the pushed ones. "
+        elif p.get("pushed"):
             state = "was pushed, but has no pull request yet"
         before = ""
         if was and same:
@@ -336,7 +340,7 @@ def answer(item, text: str, added: str | None = None) -> str:
             f"Q{item['id']} ({item['title']}) {state}. "
             f"{before}The user wants changes first:\n{text}\n\n"
             "Do this, commit, then run `cabana request-push` again. "
-            f"If you already did, ignore this. {RULES}"
+            f"If you already did, ignore this. {keep}{RULES}"
         )
     if was and same:
         return (

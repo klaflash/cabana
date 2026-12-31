@@ -236,14 +236,6 @@ def test_a_push_you_sent_back_can_be_reopened(ops, task, tree, sup, automatic): 
     assert "The user wants changes first:\nRename the folder." in text
 
 
-def test_an_approved_push_cannot_be_undone_yet(ops, task, tree, host):  # noqa: F811
-    q = ops.request_push(task, request())
-    ops.approve(q)
-    assert offered(ops, q) is None
-    with pytest.raises(CabanaError, match="moved on"):
-        undo.undo(ops, q)
-
-
 # Change decision
 
 

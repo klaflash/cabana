@@ -127,6 +127,7 @@ def view_push(store: Store, i) -> dict | None:
         "more": p.get("more", False),
         "automatic": p.get("automatic", False),
         "error": p.get("error"),
+        "undone": p.get("undone", False),
         "before_merge": render(p["before_merge"]) if p.get("before_merge") else None,
     }
 

@@ -458,7 +458,14 @@ class Ops:
 
     def _approved(self, task_id: int):
         """The last push you approved."""
-        return [i for i in self.store.answered(task_id) if i["kind"] == "push"][-1]
+        if pushes := [i for i in self.store.answered(task_id) if i["kind"] == "push"]:
+            return pushes[-1]
+        raise CabanaError(f"T{task_id} has no approved push.")  # you used Undo meanwhile
+
+    def _merge_lock(self, task_id: int):
+        """Held around each merge of the task's pull request, so that Undo and Change decision can
+        stop one. Take it before the task's lock, never after."""
+        return locked(self.cfg.home, f"merge-{task_id}")
 
     # several repositories
     def _pushed_to(self, t, payload: dict) -> tuple[Project, str]:
@@ -995,6 +1002,7 @@ class Ops:
             if self.store.item(item_id)["state"] != "open":
                 return url  # you asked for changes meanwhile, so the task goes on
             p["auto"] = not p.get("before_merge")
+            p.pop("undone", None)
             self.store.set(
                 "item",
                 item_id,
@@ -1145,19 +1153,23 @@ class Ops:
             if pr.checks in ("running", "failed"):
                 state = "are still running" if pr.checks == "running" else "failed"
                 raise CabanaError(f"Not merged. The pull request's checks {state}.")
-            try:
-                host.merge(t["pr_url"], json.loads(approved["payload"])["commit"])
-                self.store.withdraw_ready(task_id)
-            except forge.NeedsApproval as e:
-                with self.store.tx():  # you asked for the merge, so it needs no second click
-                    p = json.loads(approved["payload"]) | {"auto": True}
-                    self.store.set("item", approved["id"], payload=json.dumps(p))
-                    self._wait_for_approval(task_id, str(e))
-                raise CabanaError(f"Not merged yet. {e} cabana merges it after that.") from e
-            except CabanaError:
-                if not self._conflicts(host, t["pr_url"]):
-                    raise
-                conflict = True
+            with self._merge_lock(task_id):
+                if not self.store.pr_open(task_id):  # you used Undo meanwhile
+                    raise CabanaError(f"T{task_id} has no approved pull request to merge.")
+                approved = self._approved(task_id)
+                try:
+                    host.merge(t["pr_url"], json.loads(approved["payload"])["commit"])
+                    self._record_merge(task_id)
+                except forge.NeedsApproval as e:
+                    with self.store.tx():  # you asked for the merge, so it needs no second click
+                        p = json.loads(self.store.item(approved["id"])["payload"]) | {"auto": True}
+                        self.store.set("item", approved["id"], payload=json.dumps(p))
+                        self._wait_for_approval(task_id, str(e))
+                    raise CabanaError(f"Not merged yet. {e} cabana merges it after that.") from e
+                except CabanaError:
+                    if not self._conflicts(host, t["pr_url"]):
+                        raise
+                    conflict = True
         try:
             self.watch_pr(task_id)
         except CabanaError:  # the next check tries again
@@ -1334,32 +1346,42 @@ class Ops:
             payload=json.dumps(payload),
         )
 
-    def _auto_merge(self, task_id: int, push, host, url: str) -> None:
-        p = json.loads(push["payload"])
-        try:
-            host.merge(url, p["commit"])
-        except forge.NeedsApproval as e:
-            with self.store.tx():
-                # You may have written to the agent meanwhile, which leaves the merge to you.
-                if json.loads(self.store.item(push["id"])["payload"]).get("auto"):
-                    self._wait_for_approval(task_id, str(e))
-            return
-        except forge.NotYet:  # the next check tries again
-            waiting = json.dumps({"state": "open", "checks": "running", "waiting": True})
-            self.store.set("task", task_id, pr=waiting)
-            return
-        except CabanaError as e:  # trying again by itself would not help
-            if self._conflicts(host, url):
-                self.watch_pr(task_id)
-                return
-            with self.store.tx():
-                self.store.set("item", push["id"], payload=json.dumps(p | {"auto": False}))
-                self.store.withdraw_ready(task_id)
-                self._ready(task_id, push, f"It could not be merged automatically:\n\n{e}")
-            return
+    def _record_merge(self, task_id: int) -> None:
+        """Call it under the merge lock, so that whoever waited for it sees the merge."""
         self.store.withdraw_ready(task_id)
         merged = json.dumps({"state": "merged", "checks": "running", "waiting": True})
         self.store.set("task", task_id, pr=merged)
+
+    def _auto_merge(self, task_id: int, push, host, url: str) -> None:
+        with self._merge_lock(task_id):
+            current = self.store.item(push["id"])
+            p = json.loads(current["payload"])
+            if current["state"] != "answered" or not p.get("auto"):
+                return  # you used Undo or wrote to the agent since the check
+            try:
+                host.merge(url, p["commit"])
+            except forge.NeedsApproval as e:
+                with self.store.tx():
+                    # You may have written to the agent meanwhile, which leaves the merge to you.
+                    if json.loads(self.store.item(push["id"])["payload"]).get("auto"):
+                        self._wait_for_approval(task_id, str(e))
+                return
+            except forge.NotYet:  # the next check tries again
+                waiting = json.dumps({"state": "open", "checks": "running", "waiting": True})
+                self.store.set("task", task_id, pr=waiting)
+                return
+            except CabanaError as e:  # trying again by itself would not help
+                if not self._conflicts(host, url):
+                    with self.store.tx():
+                        p = json.loads(self.store.item(push["id"])["payload"]) | {"auto": False}
+                        self.store.set("item", push["id"], payload=json.dumps(p))
+                        self.store.withdraw_ready(task_id)
+                        self._ready(task_id, push, f"It could not be merged automatically:\n\n{e}")
+                    return
+            else:
+                self._record_merge(task_id)
+                return
+        self.watch_pr(task_id)  # a conflict. It can come back here, so not under the lock
 
     def may_be_late(self, t) -> bool:
         """It finished without waiting for checks, so one may still appear."""
