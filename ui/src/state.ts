@@ -16,6 +16,7 @@ export type OpenDialog =
   | { kind: 'settings'; agent?: string; at?: 'Guide'; closed?: () => void } // agent: opens at its models. "cloud" is one here
   | { kind: 'project'; added?: (name: string) => void } // add one
   | { kind: 'link' | 'delete'; task: number }
+  | { kind: 'revert'; task: number }
   | { kind: 'close' | 'done'; task: number; working: boolean }
   | { kind: 'cancel'; task: number; working: boolean; pr: boolean };
 
@@ -369,6 +370,14 @@ export const task = {
   close: (id: number, data: object) => onTask(id, 'close', data, 'Chat closed'),
   finish: (id: number, force: boolean) => onTask(id, 'done', { force }, 'Done'),
   cancel: (id: number) => onTask(id, 'cancel', {}, 'Cancelled'),
+  async revert(id: number) {
+    if (!(await onTask(id, 'revert', {}, 'The agent prepares the revert'))) return false;
+    // What it shipped changes with the revert, so load that again once it is done.
+    const { [id]: _, ...completed } = ui.completed;
+    set({ completed });
+    goTo(`task/${id}`);
+    return true;
+  },
   link: (id: number, data: object) => onTask(id, 'links', data),
   done(t: Task, d: Detail) {
     if (d.working) set({ dialog: { kind: 'done', task: t.id, working: true } });

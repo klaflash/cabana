@@ -111,6 +111,12 @@ export function Dialogs() {
           </p>
         </Form>
       );
+    case 'revert':
+      return (
+        <Form title="Revert this task?" label="Revert" onSend={() => task.revert(dialog.task)}>
+          <p className="mb-3.5">The agent undoes everything this task merged and asks you before it pushes. Later changes stay.</p>
+        </Form>
+      );
     case 'delete':
       return (
         <Form title="Delete this task?" label="Delete" onSend={() => task.remove(dialog.task)}>

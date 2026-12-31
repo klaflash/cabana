@@ -4,7 +4,7 @@ import type { ServerState, Task } from '@/api';
 import { Chevron, Icon } from '@/components/icons';
 import { Sketch } from '@/components/sketch';
 import { Column, Empty, External, Md, Sub, Title } from '@/components/text';
-import { buttonVariants } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Larger, Visual } from '@/components/visual';
@@ -86,6 +86,11 @@ function Row({ task: t }: { task: Task }) {
         <div data-row className="mt-4 flex flex-wrap gap-2">
           {past?.pr_url && <External href={past.pr_url} className={ACTION}>View PR</External>}
           <a href={`#task/${t.id}`} className={ACTION}>View task</a>
+          {past?.can_revert && (
+            <Button variant="outline" onClick={() => set({ dialog: { kind: 'revert', task: t.id } })}>
+              Revert
+            </Button>
+          )}
         </div>
       </CollapsibleContent>
     </Collapsible>

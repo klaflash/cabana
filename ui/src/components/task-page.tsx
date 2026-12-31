@@ -152,6 +152,11 @@ function Acts({ t, d, items, state }: { t: Task; d: Detail; items: Item[]; state
           Delete
         </Button>
       )}
+      {d.can_revert && (
+        <Button variant={variant} disabled={off} onClick={() => set({ dialog: { kind: 'revert', task: t.id } })}>
+          Revert
+        </Button>
+      )}
     </div>
   );
 }

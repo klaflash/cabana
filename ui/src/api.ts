@@ -144,6 +144,7 @@ export interface Past {
   try_it: string | null; // HTML
   visual: string | null;
   pr_url: string | null;
+  can_revert: boolean;
 }
 
 /** The lead's model, like `claude-opus-5-6@low`, and the agent whose list it is from. */
@@ -184,6 +185,7 @@ export interface Detail {
   branch: string | null;
   pr_url: string | null;
   merged: boolean; // its pull request
+  can_revert: boolean; // it is done, and what it merged can be taken back
   kept: string | null; // why folders and branches of a task that is over are still there, and where
   wake_at: string | null;
   waiting: string | null;
