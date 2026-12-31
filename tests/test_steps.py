@@ -7,6 +7,7 @@ import pytest
 from test_cabana import question
 from test_push import configure
 
+from cabana.config import CabanaError
 from cabana.runner.base import SessionStatus, Subagent
 from cabana.supervisor import Supervisor
 from cabana.web.app import view
@@ -100,6 +101,46 @@ def test_a_build_in_parts_lasts_until_the_review(ops, task, seen):
     seen(planner, built, built)
     push(ops, task)
     assert seen() == "+Plan, +Build, +Build, +Run tests, >Your approval"  # without a review
+
+
+def test_the_parts_still_to_come_show_under_build(ops, sup, task):
+    begin(ops, task, "epic")
+
+    def rows(*helpers):
+        sup.subagents = [
+            Subagent(f"b{n}", "s1", f"Builder: {doing}", "m", state, "t", "t")
+            for n, (doing, state) in enumerate(helpers)
+        ]
+        steps = view(ops, sup, task)["detail"]["steps"]
+        return [
+            (s["state"], s["agent"]["doing"] if s["agent"] else (s["part"] or {}).get("name"))
+            for s in steps
+            if s["name"] == "Build"
+        ]
+
+    with pytest.raises(CabanaError, match="cabana parts"):
+        ops.subagent(task, "builder", "part 1: store", "Job", "s1", worktree=True)
+    for wrong in ("", "the store"):
+        with pytest.raises(CabanaError, match="ROUND: name"):
+            ops.parts(task, wrong)
+    assert ops.parts(task, "1: store\n2: page\n2: import\n") == 3
+    ops.subagent(task, "builder", "part 1: store", "Job", "s1", worktree=True)
+    page, imports = ("next", "page"), ("next", "import")
+    assert rows() == [("next", "store"), page, imports]  # still planning
+    one = ("part 1: store", "done")
+    assert rows(("part 1: store", "working")) == [("now", "part 1: store"), page, imports]
+    built = ("done", "part 1: store")
+    assert rows(one) == [built, ("now", None), page, imports]
+    both = rows(one, ("part 3: import", "working"), ("part 2: page", "working"))
+    assert both == [built, ("now", "part 2: page"), ("now", "part 3: import")]
+    ops.step(task, "Fix review findings")
+    assert rows(one) == [built]  # the lead went on without the others
+
+
+def test_only_a_workflow_with_parts_takes_them(ops, task):
+    begin(ops, task, "simple")
+    with pytest.raises(CabanaError, match="no step with parts"):
+        ops.parts(task, "1: store")
 
 
 def test_a_simple_task(ops, task, seen):

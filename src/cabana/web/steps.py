@@ -6,6 +6,7 @@ knows, so the lead reports only what cabana cannot see (`cabana step`).
 
 import json
 import os
+import re
 from datetime import datetime
 from itertools import zip_longest
 
@@ -91,8 +92,15 @@ def times(store: Store, task_id: int) -> dict[str, dict]:
     return out
 
 
+def part_of(agent: dict) -> int:
+    """The number of the part it builds. The lead names it "part 2: the settings page"."""
+    m = re.match(r"part (\d+)\b", agent["doing"], re.IGNORECASE)
+    return int(m[1]) if m else 0
+
+
 def steps_of(ops: Ops, t, agents: list[dict], line: str) -> list[dict]:
-    """Each step's name, state (done, now, next or failed) and the sub-agent that does it.
+    """Each step's name, state (done, now, next or failed) and the sub-agent that does it, or the
+    part of the plan that no sub-agent has begun.
     A step without one has its own time, or None if cabana did not record it."""
     store = ops.store
     session = store.session(t["id"])
@@ -103,7 +111,7 @@ def steps_of(ops: Ops, t, agents: list[dict], line: str) -> list[dict]:
 
     def step(name: str, state: str, agent: dict | None = None) -> dict:
         time = None if agent or state == "next" else timed.get(name)
-        return {"name": name, "state": state, "agent": agent, "time": time}
+        return {"name": name, "state": state, "agent": agent, "time": time, "part": None}
 
     def of_agent(a: dict, name: str | None = None) -> dict:
         role = files.roles.get(a["role"].lower())
@@ -147,10 +155,19 @@ def steps_of(ops: Ops, t, agents: list[dict], line: str) -> list[dict]:
 
     said = {e["body"] for e in store.events(t["id"], "step")}
     out = [of_agent(a) for a in agents if a["role"].lower() not in {s.role for s in steps}]
+    split = store.events(t["id"], "parts")
+    parts = list(enumerate(json.loads(split[-1]["body"]), 1)) if split else []
     skipped = False  # the last step before this one
     for n, s in enumerate(steps):
         own = [of_agent(a, s.name) for a in agents if s.role == a["role"].lower()]
-        out += own
+        begun = {part_of(s["agent"]) for s in own}
+        to_come = [
+            step(s.name, "next") | {"part": {"number": number, **part}}
+            for number, part in parts
+            if s.parts and n >= at and number not in begun
+        ]
+        # Parts of a round start in any order. What is not a part comes after them.
+        out += sorted(own, key=lambda x: part_of(x["agent"]) or len(parts) + 1) if parts else own
         if own and own[-1]["state"] != "failed":
             skipped = False
             if n == at and not waits:
@@ -158,12 +175,15 @@ def steps_of(ops: Ops, t, agents: list[dict], line: str) -> list[dict]:
                     out.append(by_lead(n, s.name))
                 else:
                     own[-1]["state"] = "now"
+            out += to_come
             continue
         seen = own or n >= at or s.name in said
         # What the lead does after a skipped step, like fixing what a review found, went with it.
         skipped = not seen and (s.optional or (skipped and not s.role))
-        if not skipped:
-            out.append(by_lead(n, s.name))
+        lead = by_lead(n, s.name)
+        if not skipped and not (to_come and lead["state"] == "next"):
+            out.append(lead)
+        out += to_come
     if changing:
         landed = json.loads(pushes[-1]["payload"] or "{}").get("over")
         out.append(by_lead(end + FIX, "Next part" if landed else "Make changes"))

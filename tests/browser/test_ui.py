@@ -1264,6 +1264,16 @@ def test_only_the_page_scrolls_not_the_window(w, ui):
     assert page.evaluate("document.documentElement.scrollHeight - innerHeight") == 0
 
 
+def test_steps_list_the_parts_still_to_come(w, ui):
+    t = w.task(workflow="epic")
+    w.ops.parts(t, "1: the storage\n2: the settings page")
+    w.helper(t, "Builder: part 1: the storage", "m-cheap", "working")
+    rows = ui(f"#task/{t}").get_by_role("main").get_by_role("listitem").filter(has_text="Build")
+    expect(rows).to_have_count(2)
+    expect(rows.first).to_contain_text("part 1: the storage")
+    expect(rows.last).to_have_text("Build (Not started) part 2: the settings pageRound 2")
+
+
 def test_cost_by_subagent(w, ui):
     t = w.task()
     w.helper(t, "Planner: the plan", "claude-opus-5-6@medium")
