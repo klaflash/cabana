@@ -856,7 +856,9 @@ def test_a_push_shows_what_the_verifier_found(w, ui):
     expect(main.get_by_text("<b>0 wk</b>")).to_be_visible()  # output is never HTML
     for says in ("Task, Failed", "Task, Not tested", "Your message, For you to check"):
         expect(main.get_by_text(says)).to_be_visible()
-    expect(main.get_by_text("Output 4")).to_have_count(0)  # passed, so folded
+    expect(main.get_by_text("Wish 4")).to_have_count(0)  # passed, so folded into the count
+    main.get_by_role("button", name="1 of 4 confirmed").click()
+    expect(main.get_by_text("Output 4")).to_have_count(0)
     main.get_by_role("button", name="Wish 4 Q31, Passed").click()
     expect(main.get_by_text("Output 4")).to_be_visible()
     picture = main.get_by_role("img", name="Screenshot: Wish 4")
