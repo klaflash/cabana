@@ -41,7 +41,7 @@ def test_what_cabana_ships_is_valid():
     files = Catalog(REPO)
     assert files.problems == []
     assert list(files.workflows) == ["quick", "simple", "verified", "complex", "epic"]
-    assert [w.name for w in files.for_lead()] == ["simple", "verified", "complex", "epic"]
+    assert [w.name for w in files.for_lead("")] == ["simple", "verified", "complex", "epic"]
     assert files.workflows["quick"].model == "quick"
     assert [w.name for w in files.workflows.values() if w.proves] == ["verified"]
     assert files.workflows["complex"].steps[0] == Step("Plan", "planner", ask=True, optional=True)
@@ -137,6 +137,11 @@ def test_only_one_editing_role_at_a_time(ops, task):
         ),
         ("mine", "---\ndescription: x\nsteps:\n  - A (parts)\n---\nDo", "parts but no role"),
         ("mine", "---\ndescription: x\nsteps:\n  - A\n  - A\n---\nDo", "same name"),
+        (
+            "mine",
+            "---\ndescription: x\nprojects:\n---\nDo",
+            "projects without a name",
+        ),
         ("save", "---\ndescription: x\n---\nDo", "another command"),
         ("My One", "---\ndescription: x\n---\nDo", "lowercase"),
     ],
@@ -216,3 +221,84 @@ def test_a_role_of_yours_can_prove(ops):
     put(ops.cfg.home, "agents/tester.md", "---\ndescription: x\nproves: true\n---\nTest it")
     put(ops.cfg.home, "workflows/mine.md", "---\ndescription: x\nsteps:\n  - T (tester)\n---\nDo")
     assert Catalog(ops.cfg.home).workflow("mine").proves == "tester"
+
+
+def limited(*names):
+    listed = "".join(f"  - {n}\n" for n in names)
+    return f"---\ndescription: Only some projects\nprojects:\n{listed}---\nDo it.\n"
+
+
+def with_app(ops, repo):
+    path = ops.cfg.home / "config.toml"
+    text = (REPO / "config.example.toml").read_text()
+    path.write_text(text + f'\n[projects.app]\npath = "{repo}"\nrunner_project = "app"\n')
+
+
+def test_a_workflow_can_name_its_projects(ops):
+    put(ops.cfg.home, "workflows/one.md", limited("web"))
+    put(ops.cfg.home, "workflows/two.md", limited("web", "api"))
+    put(ops.cfg.home, "workflows/three.md", limited("web", "api", "docs"))
+    put(ops.cfg.home, "workflows/all.md", "---\ndescription: All\n---\nDo it.\n")
+    files = Catalog(ops.cfg.home)
+    assert files.workflow("all").projects == ()
+    assert files.workflow("all").fits("app") and files.workflow("all").only_for == ""
+    assert files.workflow("one").only_for == "Only for web"
+    assert files.workflow("two").only_for == "Only for web and api"
+    assert files.workflow("three").only_for == "Only for web, api and docs"
+    assert files.workflow("one").fits("web") and not files.workflow("one").fits("app")
+    assert files.workflow("one").fits("")
+    assert {"one", "two", "three"} <= {w.name for w in files.for_lead("web")}
+    assert "one" not in [w.name for w in files.for_lead("app")]
+
+
+def test_an_unknown_project_is_named_and_the_rest_still_works(ops, repo, monkeypatch, capsys, sup):  # noqa: F811
+    put(ops.cfg.home, "workflows/lock-audit.md", limited("app", "foo", "bar"))
+    with_app(ops, repo)
+    files = Catalog(ops.cfg.home)
+    assert files.problems == []
+    assert files.workflow("lock-audit").fits("app")
+    [line] = files.unknown_projects(["app"])
+    assert line == "workflows/lock-audit.md names projects that do not exist: foo, bar."
+    assert line in view(ops, sup)["workflow_problems"]
+    monkeypatch.setenv("CABANA_HOME", str(ops.cfg.home))
+    cli.run(cli.parser().parse_args(["workflows"]))
+    out = capsys.readouterr().out
+    assert "lock-audit: Only some projects (only for app, foo and bar)" in out
+    assert line in out
+    t = ops.store.new_task("Check", "app", workflow="lock-audit")
+    ops.start(t)
+    assert ops.store.session(t)
+
+
+def test_a_workflow_that_does_not_fit_is_refused(ops, repo, task, sup, monkeypatch):  # noqa: F811
+    put(ops.cfg.home, "workflows/lock-audit.md", limited("web", "api"))
+    said = "lock-audit is only for web and api, not app"
+    with_app(ops, repo)
+    monkeypatch.setenv("CABANA_HOME", str(ops.cfg.home))
+    with pytest.raises(CabanaError, match=said):
+        cli.run(cli.parser().parse_args(["new", "x", "-p", "app", "--workflow", "lock-audit"]))
+    web = TestClient(create_app(sup), base_url=HOST, headers={"Origin": HOST})
+    data = {"title": "x", "project": "app", "workflow": "lock-audit"}
+    out = web.post("/api/tasks", json=data)
+    assert out.status_code == 409 and said in out.json()["detail"]
+    ops.start(task)
+    with pytest.raises(CabanaError, match=said):
+        ops.choose_workflow(task, "lock-audit")
+    saved = ops.store.new_task("Later", "app", workflow="lock-audit")
+    put(ops.cfg.home, "workflows/lock-audit.md", limited("web"))
+    with pytest.raises(CabanaError, match="only for web, not app"):
+        ops.start(saved)
+
+
+def test_the_first_message_lists_only_what_fits(ops, task):
+    put(ops.cfg.home, "workflows/lock-audit.md", limited("web"))
+    ops.start(task)
+    prompt = ops.runner.started[0][1]
+    assert "- simple:" in prompt and "- lock-audit:" not in prompt
+
+
+def test_a_task_without_a_project_takes_any_workflow(ops, sup):  # noqa: F811
+    put(ops.cfg.home, "workflows/lock-audit.md", limited("web"))
+    web = TestClient(create_app(sup), base_url=HOST, headers={"Origin": HOST})
+    data = {"title": "x", "project": "", "workflow": "lock-audit"}
+    assert web.post("/api/tasks", json=data).status_code == 200

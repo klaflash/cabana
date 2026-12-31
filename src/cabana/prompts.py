@@ -169,7 +169,7 @@ def start(store: Store, task_id: int, files: Catalog, project: Project) -> str:
     if flow:
         out.append(f"# Workflow: {flow.name}\n\n{instructions(flow, task_id)}")
     else:
-        choices = files.for_lead()
+        choices = files.for_lead(project.name)
         if not choices:
             raise CabanaError("No workflow lets the lead choose it. Pick one for this task.")
         listed = "\n".join(f"- {w.name}: {w.when}" for w in choices)

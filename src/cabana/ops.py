@@ -154,6 +154,7 @@ class Ops:
         kept = self._kept_files(task_id)
         files = Catalog(self.cfg.home).copy_to(kept)  # later changes are for later tasks
         try:
+            files.check_project(t["workflow"], t["project"])
             if t["cloud"]:
                 files.check_cloud(t["workflow"])
                 return cloud.start(self, task_id)
@@ -177,6 +178,7 @@ class Ops:
         if not flow.auto:
             raise CabanaError(f"Only the user chooses {name}.")
         t = self.store.task(task_id)
+        self.files(task_id).check_project(name, t["project"])
         if t["cloud"]:
             self.files(task_id).check_cloud(name)
         now_on = self.files(task_id).workflows.get(t["workflow"])
@@ -213,8 +215,9 @@ class Ops:
         self.store.event(task_id, "parts", json.dumps(parts))
         return len(parts)
 
-    def assign(self, task_id: int, project: str) -> None:
-        """Give a task saved without a project its project. It does not start."""
+    def assign(self, task_id: int, project: str) -> str | None:
+        """Give a task saved without a project its project. It does not start.
+        If its workflow is not for that project, the workflow is cleared and its label returned."""
         self.cfg.project(project)  # refuses an unknown one
         with self.store.tx():
             t = self.store.task(task_id)
@@ -222,7 +225,14 @@ class Ops:
                 raise CabanaError(f"T{task_id} is done.")
             if t["project"]:
                 raise CabanaError(f"T{task_id} is already in {t['project']}.")
-            self.store.set("task", task_id, project=project)
+            dropped = None
+            flow = Catalog(self.cfg.home).workflows.get(t["workflow"]) if t["workflow"] else None
+            if flow and not flow.fits(project):
+                dropped = flow.label
+                self.store.set("task", task_id, project=project, workflow=None, workflow_by=None)
+            else:
+                self.store.set("task", task_id, project=project)
+            return dropped
 
     def pick_lead(self, task_id: int, agent: str, model: str) -> None:
         """Choose the agent and lead model of a task that has not started. What is the same as the

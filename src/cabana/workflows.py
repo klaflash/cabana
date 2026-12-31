@@ -51,10 +51,27 @@ class Workflow:
     steps: tuple[Step, ...]
     text: str
     proves: str | None = None  # the role whose result a push request needs (proof.py)
+    projects: tuple[str, ...] = ()  # empty: every project
 
     @property
     def label(self) -> str:
         return self.name.replace("-", " ").capitalize()
+
+    def fits(self, project: str) -> bool:
+        return not self.projects or not project or project in self.projects
+
+    @property
+    def only_for(self) -> str:
+        names = self.projects
+        if not names:
+            return ""
+        if len(names) == 1:
+            listed = names[0]
+        elif len(names) == 2:
+            listed = f"{names[0]} and {names[1]}"
+        else:
+            listed = f"{', '.join(names[:-1])} and {names[-1]}"
+        return f"Only for {listed}"
 
 
 @dataclass(frozen=True)
@@ -192,6 +209,7 @@ def workflow_of(path: Path, roles: dict[str, Role]) -> Workflow:
         skills=h.flag("skills", True),
         steps=steps,
         text=text,
+        projects=_projects(h),
     )
     h.end()
     if path.stem in TAKEN:
@@ -206,6 +224,15 @@ def workflow_of(path: Path, roles: dict[str, Role]) -> Workflow:
     if len({*names}) < len(names) or len({*used}) < len(used):
         raise CabanaError("has two steps with the same name or role.")
     return replace(flow, proves=proving[0].role if proving else None)
+
+
+def _projects(h: Header) -> tuple[str, ...]:
+    if "projects" not in h.values:
+        return ()
+    names = tuple(h.items("projects"))
+    if not names:
+        raise CabanaError("has projects without a name under it. Leave the key out to allow all.")
+    return names
 
 
 class Catalog:
@@ -261,8 +288,8 @@ class Catalog:
         """The model setting of a task's lead. One whose workflow is gone uses the usual one."""
         return self.workflows[name].model if name in self.workflows else "lead"
 
-    def for_lead(self) -> list[Workflow]:
-        return [w for w in self.workflows.values() if w.auto]
+    def for_lead(self, project: str) -> list[Workflow]:
+        return [w for w in self.workflows.values() if w.auto and w.fits(project)]
 
     def for_cloud(self) -> "Catalog":
         """Without what needs a proof, whose result cabana reads from this computer."""
@@ -274,6 +301,22 @@ class Catalog:
     def check_cloud(self, name: str | None) -> None:
         if name in self.workflows and self.workflows[name].proves:
             raise CabanaError(f"{name} does not run in the cloud yet. Pick another workflow.")
+
+    def check_project(self, name: str | None, project: str) -> None:
+        if name not in self.workflows:
+            return
+        flow = self.workflows[name]
+        if not flow.fits(project):
+            listed = flow.only_for.removeprefix("Only for ")
+            raise CabanaError(f"{name} is only for {listed}, not {project}. Pick another workflow.")
+
+    def unknown_projects(self, known) -> list[str]:
+        known = set(known)
+        return [
+            f"workflows/{w.name}.md names projects that do not exist: {', '.join(missing)}."
+            for w in self.workflows.values()
+            if (missing := [p for p in w.projects if p not in known])
+        ]
 
     def copy_to(self, folder: Path) -> "Catalog":
         """Keep all files as they are now. The lead may choose its workflow later."""

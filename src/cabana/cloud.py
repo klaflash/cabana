@@ -221,7 +221,7 @@ def prompt(ops: "Ops", task_id: int, files: Catalog, project: Project, text: str
         body = (REPO / "skills" / name / "SKILL.md").read_text().split("\n---\n", 1)[1].strip()
         out.append(f"<skill name={name!r}>\n{body}\n</skill>")
     if not flow:
-        for w in files.for_lead():
+        for w in files.for_lead(project.name):
             steps = prompts.instructions(w, task_id)
             out.append(f"<workflow name={w.name!r}>\n{steps}\n</workflow>")
     out.append(

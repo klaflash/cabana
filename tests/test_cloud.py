@@ -826,6 +826,16 @@ def test_a_rejected_reply_goes_back_while_the_rest_is_held(world):
     assert "Your report was rejected" in world.agent.runs[-1]["text"]
 
 
+def test_the_cloud_prompt_leaves_out_what_does_not_fit(world):
+    path = world.ops.cfg.home / "workflows" / "lock-audit.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("---\ndescription: Audit\nprojects:\n  - web\n---\nDo it.\n")
+    world.start()
+    text = world.agent.body["prompt"]["text"]
+    assert "- complex:" in text and "- lock-audit:" not in text
+    assert "<workflow name='lock-audit'>" not in text
+
+
 def test_a_workflow_with_a_verifier_does_not_run_there(world, monkeypatch, sup):
     monkeypatch.setattr(cloud, "ready", lambda *a: None)
     with pytest.raises(CabanaError, match="does not run in the cloud"):

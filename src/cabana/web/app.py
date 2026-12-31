@@ -646,11 +646,13 @@ def view(
                 "description": w.description,
                 "auto": w.auto,
                 "model": w.model,
+                "projects": list(w.projects),
             }
             for w in files.workflows.values()
         ],
         "workflow_problems": [
             *files.problems,
+            *files.unknown_projects(now.projects),
             *(workflows.newer(name) for name in workflows.outdated(ops.cfg.home)),
         ],
         "lead": {"agent": now.harness, "model": now.models["lead"]},
@@ -969,7 +971,9 @@ def create_app(supervisor: Supervisor) -> FastAPI:
             if body.project:
                 cfg.project(body.project)
             if body.workflow:
-                workflows.Catalog(cfg.home).workflow(body.workflow)  # refuses an unknown one
+                files = workflows.Catalog(cfg.home)
+                files.workflow(body.workflow)  # refuses an unknown one
+                files.check_project(body.workflow, body.project)
             if body.cloud:
                 cloud.ready(ops, body.project)
                 workflows.Catalog(cfg.home).check_cloud(body.workflow)
@@ -1003,8 +1007,8 @@ def create_app(supervisor: Supervisor) -> FastAPI:
     @app.post("/api/tasks/{task_id}/project")
     def assign(task_id: int, body: Assign, task: int | None = None):
         with opened() as ops:
-            ops.assign(task_id, body.project)
-            return shown(ops, task)
+            dropped = ops.assign(task_id, body.project)
+            return shown(ops, task) | {"dropped": dropped}
 
     @app.post("/api/tasks/{task_id}/start")
     def start(task_id: int, task: int | None = None):

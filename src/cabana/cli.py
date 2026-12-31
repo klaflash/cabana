@@ -329,9 +329,11 @@ def add_project(cfg: config.Config, runner: Runner, a) -> None:
 def list_workflows(cfg: config.Config) -> None:
     files = workflows.Catalog(cfg.home)
     for w in files.workflows.values():
-        print(f"{w.name}: {w.description}{'' if w.auto else ' (only you choose it)'}")
+        only = f" ({w.only_for[0].lower()}{w.only_for[1:]})" if w.only_for else ""
+        print(f"{w.name}: {w.description}{'' if w.auto else ' (only you choose it)'}{only}")
     print(f"Files: {cfg.home / 'workflows'} and {cfg.home / 'agents'}")
-    for line in [*files.problems, *map(workflows.newer, workflows.outdated(cfg.home))]:
+    extra = files.unknown_projects(cfg.now.projects)
+    for line in [*files.problems, *extra, *map(workflows.newer, workflows.outdated(cfg.home))]:
         print(line)
 
 
@@ -479,7 +481,9 @@ def run(a) -> None:
             if a.automerge and config.own_chat():
                 raise CabanaError("`--automerge` is for the user, not an agent.")
             if a.workflow:
-                workflows.Catalog(cfg.home).workflow(a.workflow)  # refuses an unknown one
+                files = workflows.Catalog(cfg.home)
+                files.workflow(a.workflow)  # refuses an unknown one
+                files.check_project(a.workflow, project)
             if a.cloud:
                 cloud.ready(ops, project)
                 workflows.Catalog(cfg.home).check_cloud(a.workflow)

@@ -612,6 +612,24 @@ def test_a_task_without_a_project_waits_for_one(ops, web):
     assert web.post(f"{url}/start").status_code == 200
 
 
+def test_assign_drops_a_workflow_that_does_not_fit(ops, web):
+    home = ops.cfg.home / "workflows"
+    home.mkdir(parents=True, exist_ok=True)
+    (home / "lock-audit.md").write_text(
+        "---\ndescription: Audit\nprojects:\n  - web\n---\nDo it.\n"
+    )
+    dropped = ops.store.new_task("x", "", workflow="lock-audit")
+    out = web.post(f"/api/tasks/{dropped}/project", json={"project": "app"}).json()
+    assert out["dropped"] == "Lock audit"
+    t = ops.store.task(dropped)
+    assert t["project"] == "app" and t["workflow"] is None and t["workflow_by"] is None
+    (home / "for-app.md").write_text("---\ndescription: App\nprojects:\n  - app\n---\nDo it.\n")
+    kept = ops.store.new_task("y", "", workflow="for-app")
+    out = web.post(f"/api/tasks/{kept}/project", json={"project": "app"}).json()
+    assert out["dropped"] is None
+    assert ops.store.task(kept)["workflow"] == "for-app"
+
+
 def test_a_done_task_gets_no_project(ops):
     t = ops.store.new_task("x", "")
     ops.done(t)
