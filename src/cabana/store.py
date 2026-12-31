@@ -446,15 +446,17 @@ class Store:
 
     def card_points(self, item) -> dict[str, list[dict] | None]:
         """The two lists on every question and push request. None if the card has no such list."""
-        if item["kind"] not in ("decision", "push"):
-            return {"risks": None, "decided": None}
         payload = json.loads(item["payload"] or "{}")
+        # A changed decision is your card, not the agent's, so it lists nothing.
+        if item["kind"] not in ("decision", "push") or "reverses" in payload:
+            return {"risks": None, "decided": None}
         codes, major = payload.get("risks"), payload.get("major", [])
         risks = {p["code"]: p for p in self.points(item["task_id"], "risk")}
         # A decision shows on one card only: the first you answer after it was made.
         last = self.one(
             "SELECT max(answered_at) AS at FROM item WHERE task_id = ? AND id < ? "
-            "AND state = 'answered' AND kind IN ('decision', 'push')",
+            "AND state = 'answered' AND kind IN ('decision', 'push') "
+            "AND json_extract(payload, '$.reverses') IS NULL",
             item["task_id"],
             item["id"],
         )
@@ -641,6 +643,14 @@ class Store:
             task_id,
         )
 
+    def later(self, item) -> list[sqlite3.Row]:
+        """The task's items after this one, whatever their state."""
+        return self.all(
+            "SELECT * FROM item WHERE task_id = ? AND id > ? ORDER BY id",
+            item["task_id"],
+            item["id"],
+        )
+
     def answered(self, task_id: int) -> list[sqlite3.Row]:
         return self.all(
             "SELECT * FROM item WHERE task_id = ? AND state = 'answered' ORDER BY id", task_id
@@ -666,9 +676,12 @@ class Store:
 
     def pr_open(self, task_id: int) -> bool:
         """The last thing that happened is that you approved a push, so its PR is what is left. Not
-        if the task went on after it, which `over` says."""
+        if the task went on after it, which `over` says. A changed decision is not the agent going
+        on."""
         last = self.one(
-            "SELECT * FROM item WHERE task_id = ? AND kind != 'reminder' ORDER BY id DESC", task_id
+            "SELECT * FROM item WHERE task_id = ? AND kind != 'reminder' "
+            "AND json_extract(payload, '$.reverses') IS NULL ORDER BY id DESC",
+            task_id,
         )
         return bool(
             last
@@ -751,6 +764,23 @@ class Store:
             if not (s and s["stopped"]):
                 return waiting[:1]
         return sorted(waiting, key=lambda m: (m["kind"] != "answer", m["id"]))
+
+    def answer_messages(self, item) -> list[sqlite3.Row]:
+        """What carries the item's current answer to the agent. None if you answered in the chat."""
+        return self.all(
+            "SELECT * FROM message WHERE item_id = ? AND kind = 'answer' AND created_at >= ? "
+            "ORDER BY id",
+            item["id"],
+            item["answered_at"],
+        )
+
+    def drop_answers(self, item_id: int) -> None:
+        """Take back what was answered to this item and has not arrived."""
+        self.db.execute(
+            "UPDATE message SET unsent = 1 "
+            "WHERE item_id = ? AND kind = 'answer' AND delivered_at IS NULL",
+            (item_id,),
+        )
 
     def drop_pending(self, task_id: int, why: str) -> None:
         self.db.execute(

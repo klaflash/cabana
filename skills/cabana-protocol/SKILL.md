@@ -276,7 +276,8 @@ the code. Commit finished work before you ask or report.
 ## Rules
 
 - `cabana context T12` prints the task, its links, past answers and the open question.
-- If you already acted on an answer and it arrives again, ignore it.
+- If you already acted on an answer and it arrives again, ignore it. A message that says the user
+  changed an answer always counts.
 - Never run `cabana answer`, `approve`, `close`, `done` or `resume`. Those are the user's.
 - Commit your work, but never push, merge into the base branch, or open a pull request or merge
   request. `cabana` does that after the user approves. If a command is blocked, do not look for a way around it.

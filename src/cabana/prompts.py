@@ -60,6 +60,8 @@ def context(store: Store, task_id: int) -> str:
             lines = [f"- {p['code']} {p['text']}" for p in points]
             out.append(f"## {heading}\n" + "\n".join(lines))
     if answered := store.answered(task_id):
+        changed = {json.loads(i["payload"] or "{}").get("reverses") for i in answered}
+        answered = [i for i in answered if i["id"] not in changed]  # no longer counts
         lines = [f"- Q{i['id']} {i['title']}: {i['answer']}" for i in answered]
         out.append("## Answered\n" + "\n".join(lines))
     if notes := store.notes(task_id)[-5:]:
@@ -297,27 +299,81 @@ def project_brief(why: str, path: str, p: dict) -> str:
     return f"{why}\n\n" + "\n".join(f"- {label}: {text}" for label, text in facts)
 
 
+KEEP_WORK = "Keep the work you already did, and remove only what depended on the old answer."
+
+
+def _changed_from(was: str, now: str) -> str:
+    return f"Before, it was:\n{was}\n\nThat no longer counts. It is now:\n{now}\n\n{KEEP_WORK}"
+
+
 def answer(item, text: str, added: str | None = None) -> str:
-    """`added` is the project that this answer added."""
+    """`added` is the project that this answer added. `was` in the item's payload is the answer that
+    the agent had before you used Undo."""
+    p = json.loads(item["payload"] or "{}")
+    was = p.get("was")
+    same = was == text
     if added:
         text += (
             f"\n\nThe repository is now the project {added}. Open it for this task with "
             f"`cabana repo T{item['task_id']} {added}`, which prints its folder. Then carry on."
         )
     if item["kind"] == "push":
-        p = json.loads(item["payload"] or "{}")
         state = "was not merged" if p.get("local") else "was not pushed"
         if p.get("pushed"):
             state = "was pushed, but has no pull request yet"
+        before = ""
+        if was and same:
+            before = (
+                f"The user reopened Q{item['id']} and chose the same again. "
+                "Carry on where you stopped.\n\n"
+            )
+        elif was:
+            before = (
+                f"The user changed the answer to Q{item['id']}. Before, it was:\n{was}\n\n"
+                f"That no longer counts. {KEEP_WORK}\n\n"
+            )
         return (
-            f"Q{item['id']} ({item['title']}) {state}. The user wants changes first:\n{text}\n\n"
+            f"Q{item['id']} ({item['title']}) {state}. "
+            f"{before}The user wants changes first:\n{text}\n\n"
             "Do this, commit, then run `cabana request-push` again. "
             f"If you already did, ignore this. {RULES}"
         )
+    if was and same:
+        return (
+            f"The user reopened Q{item['id']} ({item['title']}) and chose the same again:\n{text}\n\n"
+            f"Carry on where you stopped. {RULES}"
+        )
+    if was:
+        changed_answer = f"The user changed the answer to Q{item['id']} ({item['title']})."
+        return f"{changed_answer} {_changed_from(was, text)} {RULES}"
     return (
         f"Answer to Q{item['id']} ({item['title']}):\n{text}\n\n"
-        f"If you already acted on Q{item['id']}, ignore this. {RULES}"
+        f"If you already acted on this same answer, ignore this. {RULES}"
     )
+
+
+def changed(
+    old, new: int, text: str, withdrawn: list[int], open_: list[int], url: str | None
+) -> str:
+    """You used Change decision on `old`, and the card `new` holds the choice. `withdrawn` are the
+    cards that rested on the old one, `open_` the questions that stay, `url` an approved pull request
+    that is not merged."""
+    first = f"The user changed the answer to Q{old['id']} ({old['title']}),"
+    first += f" which is now decided by Q{new}."
+    out = [f"{first} {_changed_from(old['answer'], text)}"]
+    out += [
+        f"Q{i} was withdrawn. Request again when the work fits the new choice." for i in withdrawn
+    ]
+    if url:
+        out.append(
+            f"The pull request {url} is open and its automatic merge is off. If the new choice "
+            "changes it, commit and run `cabana request-push` again."
+        )
+    out += [
+        f"Q{i} is still open. If this changes it, say how with `cabana reply Q{i}` when you are done."
+        for i in open_
+    ]
+    return "\n\n".join([*out, RULES])
 
 
 def landed(item, project: Project, sha: str, place: str = "") -> str:

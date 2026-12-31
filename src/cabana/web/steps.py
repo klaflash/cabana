@@ -58,7 +58,8 @@ def where(store: Store, t, steps: tuple[Step, ...], agents: list[dict]) -> int:
     if steps[reached].ask and not any(
         i["kind"] == "decision"
         and i["answered_at"] > (last["started_at"] or "")
-        and "project" not in json.loads(i["payload"] or "{}")  # it was not about the result
+        # Neither was it about the result if it added a project, or changed an older decision.
+        and not {"project", "reverses"} & json.loads(i["payload"] or "{}").keys()
         for i in store.answered(t["id"])
     ):
         return max(told, reached)  # the lead reads the result and asks you about it
