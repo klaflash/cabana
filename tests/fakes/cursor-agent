@@ -72,6 +72,10 @@ def turn(id_, text):
             say(rest)
         elif word == "run":
             tool(number, f"sleep {rest}; echo done")
+        elif word == "unnamed":  # its command has not arrived yet
+            call = {"toolCallId": f"call\n{number}", "title": "Terminal", "kind": "execute"}
+            update(sessionUpdate="tool_call", **call, status="pending")
+            cancel.wait(30)
         elif word == "start":
             subprocess.Popen(["sleep", rest], start_new_session=True)
         elif word == "env":

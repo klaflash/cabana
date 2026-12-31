@@ -888,7 +888,7 @@ def test_a_working_agent_shows_beside_an_open_card(w, ui):
 
 
 def test_what_a_running_agent_does(w, ui, page):
-    t = w.task()
+    t = w.task(workflow="simple")
     chat = w.store.session(t)["runner_id"]
     test = "cd /tmp/app && true --all"
     before = [{"text": "The form is done. Now its tests."}, {"kind": "edit", "for": "/a/form.py"}]
@@ -897,7 +897,7 @@ def test_what_a_running_agent_does(w, ui, page):
     w.working(t)
     ui(f"#task/{t}")
     main = page.get_by_role("main")
-    status = main.get_by_role("button", name="Running tests 4m")
+    status = main.get_by_role("button", name="Build: Running tests 4m", exact=True)
     expect(status).to_be_visible()
     expect(main.get_by_text(test)).to_have_count(0)
     expect(main.get_by_role("button", name="Copy chat path")).to_have_count(0)  # ao has it
@@ -908,7 +908,7 @@ def test_what_a_running_agent_does(w, ui, page):
     w.runner.busy_with = {chat: now | {"for": "npm run build", "since": ago(minutes=1)}}
     w.sup.tick()
     expect(
-        main.get_by_role("button", name="Running npm run build 1m")
+        main.get_by_role("button", name="Build: Running npm run build 1m")
     ).to_be_visible()  # stays open
     expect(main.get_by_text("npm run build", exact=True)).to_be_visible()
     # The lead waits for a sub-agent, so only that one shows.
