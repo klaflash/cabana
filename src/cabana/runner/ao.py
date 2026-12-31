@@ -60,6 +60,18 @@ def model_args(model: str) -> list[str]:
     return [f"--model={name}", *([f"--effort={effort}"] if effort else [])]
 
 
+def reaches(harness: str | None) -> bool:
+    """Whether this agent can reach its provider."""
+    host = PROVIDER_HOST.get(harness)
+    if host is None or "https" in getproxies():
+        return True  # a direct connection says nothing behind a proxy
+    try:
+        socket.create_connection((host, 443), timeout=3).close()
+    except OSError:
+        return False
+    return True
+
+
 class AoRunner:
     def __init__(self, cfg: Config):
         self.cfg = cfg
@@ -145,13 +157,20 @@ class AoRunner:
         self.harnesses = {s["id"]: s.get("harness") for s in out["data"]}
         return {s["id"]: to_status(s) for s in out["data"]}
 
-    def show(self, title: str, page: str) -> None:
+    def status_of(self, runner_id: str) -> SessionStatus:
+        return self.status().get(runner_id, SessionStatus.GONE)
+
+    def show(self, title: str, page: str) -> bool:
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "page.html"
             path.write_text(page)
             self._ao("render", str(path), f"--title={title}")  # ao keeps its own copy
+        return True
 
-    def subagents(self) -> list[Subagent]:
+    def doing(self) -> dict[str, dict]:
+        return {}
+
+    def subagents(self, parent: str | None = None) -> list[Subagent]:
         out = self._ao("subagent", "ls", "--include-terminated")
         return [
             Subagent(
@@ -164,6 +183,7 @@ class AoRunner:
                 active_at=s.get("lastActivityAt", ""),
             )
             for s in sorted(out["data"], key=lambda s: s.get("createdAt", ""))
+            if parent is None or s.get("parentSessionId", "") == parent
         ]
 
     def costs(self) -> dict[str, Cost]:
@@ -235,14 +255,7 @@ class AoRunner:
 
     def online(self, runner_id: str) -> bool:
         # An open chat keeps its agent when the project moves to another one.
-        host = PROVIDER_HOST.get(self.harnesses.get(runner_id))
-        if host is None or "https" in getproxies():
-            return True  # a direct connection says nothing behind a proxy
-        try:
-            socket.create_connection((host, 443), timeout=3).close()
-        except OSError:
-            return False
-        return True
+        return reaches(self.harnesses.get(runner_id))
 
     def models(self, agent: str) -> list[Model]:
         out = self._ao("call", "agent.models", f"--input={json.dumps({'agent': agent})}")

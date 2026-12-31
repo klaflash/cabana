@@ -1,0 +1,506 @@
+"""Runs the agents of projects with `runner = "acp"`, in a process of its own.
+
+`cabana serve` restarts with each update, which would cut off every turn. So the first chat starts
+this process, and it goes on without `serve`. It answers one JSON line per connection on a socket
+that only the user can open. It never touches the database.
+"""
+
+import hashlib
+import json
+import os
+import secrets
+import shutil
+import socket
+import sys
+import threading
+import time
+import traceback
+from collections import deque
+from pathlib import Path
+
+from cabana.config import lock
+from cabana.runner import chats, cursor, processes
+from cabana.runner.base import RunnerError, SessionLost, SessionStatus
+from cabana.runner.chats import LINE, PREFIX, Chat, now
+from cabana.runner.client import Agent
+from cabana.worktree import NO_PUSH
+
+SAMPLE_SECONDS = 2  # between looks at what the agents started
+TOGETHER_SECONDS = 1  # sub-agents that end this close together wake the lead once
+CANCEL_SECONDS = 3  # for a turn to end by itself before its process is ended
+START_TRIES = 3  # Cursor sometimes refuses a new chat, and accepts it a second later
+OURS = {"AO_SESSION_ID", "CABANA_CHAT_ID", "XPC_SERVICE_NAME"}
+ENDED = {"completed", "failed"}  # tool calls
+
+
+def version() -> str:
+    """Of the code that a running host keeps in memory."""
+    here = Path(__file__).parent
+    names = ("host", "chats", "client", "cursor", "processes")
+    return hashlib.sha256(b"".join((here / f"{n}.py").read_bytes() for n in names)).hexdigest()
+
+
+def socket_path(home: Path) -> Path:
+    return home / "host.sock"
+
+
+def clean_env() -> dict[str, str]:
+    """Without what belongs to the chat whose command may have started this."""
+    ours = OURS | ({"CURSOR_CONFIG_DIR"} if "CABANA_CHAT_ID" in os.environ else set())
+    return {
+        k: v for k, v in os.environ.items() if k not in ours and not k.startswith("GIT_CONFIG_")
+    }
+
+
+class Live:
+    """One chat. Its agent is loaded or not."""
+
+    def __init__(self, host: "Host", chat: Chat):
+        self.host, self.chat, self.id = host, chat, chat.id
+        self.agent: Agent | None = None
+        self.turn = self.cancelled = False
+        self.held = False  # you pressed Stop, so what waits stays until the next message
+        self.text: list[str] = []  # of the message that is arriving
+        self.said = ""  # the last whole message
+        self.calls: dict[str, dict] = {}  # tool calls under way
+        self.recent: deque[dict] = deque(maxlen=2)
+        self.lock = threading.RLock()  # for a moment, around the state above
+        self.loading = threading.Lock()  # around starting or ending the process
+        self.over = threading.Event()  # no turn is running
+        self.over.set()
+
+    @property
+    def meta(self) -> dict:
+        return self.chat.meta
+
+    @property
+    def parent(self) -> str | None:
+        return self.meta.get("parent")
+
+    # the process
+    def open(self) -> None:
+        """Start its agent, with a new session or the one it had."""
+        with self.loading:
+            if self.agent:
+                return
+            cwd, own = Path(self.meta["cwd"]), self.chat.path / "cursor"
+            if self.meta["state"] == "gone" or not own.is_dir() or not cwd.is_dir():
+                raise SessionLost(f"{self.id} is gone.")
+            env = {
+                **self.host.env,
+                **NO_PUSH,
+                "CABANA_CHAT_ID": self.id,
+                "CURSOR_CONFIG_DIR": str(own),
+            }
+            agent = Agent(
+                *(cursor.COMMAND, cwd, env, self.chat.path / "cursor.log", self._update),
+                self._exited,
+            )
+            root = agent.process.pid
+            started = processes.table().get(root, (0, ""))[1]
+            self.chat.save(family=[[root, started]])  # before anything can fail
+            try:
+                if session := self.meta.get("session"):
+                    cursor.load_session(agent, cwd, session)
+                else:
+                    session = cursor.new_session(agent, cwd, self.meta["model"])
+            except RunnerError as e:
+                self._end_processes()
+                if self.meta.get("session") and cursor.is_lost(e):
+                    raise SessionLost(f"{self.id}: {e}") from e
+                raise
+            with self.lock:
+                if agent.process.poll() is not None:
+                    raise RunnerError("Cursor's process ended.")
+                self.agent = agent
+                self.chat.save(session=session, state="idle")
+
+    def close(self, state: str = "stopped") -> None:
+        """End its agent and every command that the agent started."""
+        with self.loading:
+            with self.lock:
+                agent, self.agent = self.agent, None
+                self.cancelled = True
+                if agent and self.turn:
+                    try:
+                        agent.notify("session/cancel", {"sessionId": self.meta["session"]})
+                    except RunnerError:
+                        pass  # it just ended
+            if agent:
+                self.sample(processes.table())
+                self.over.wait(CANCEL_SECONDS)
+                self._end_processes()
+                self.over.wait(CANCEL_SECONDS)
+            with self.lock:
+                if not self.parent:
+                    self.chat.save(state=state)
+                elif self.meta["state"] in ("starting", "working"):
+                    self.chat.save(state=state, finished_at=now())
+
+    def _end_processes(self) -> None:
+        processes.end(tuple(x) for x in self.meta.get("family", []))
+        self.chat.save(family=[])
+
+    def sample(self, table: dict) -> None:
+        """Remember what it started. After a crash, nothing else says which commands were its own."""
+        old = self.meta.get("family", [])
+        new = [list(x) for x in processes.family((tuple(x) for x in old), table)]
+        if new != old and self.agent:
+            self.chat.save(family=new)
+
+    def _exited(self, agent: Agent) -> None:
+        """The process ended without being asked."""
+        with self.lock:
+            if self.agent is not agent:
+                return
+            self.agent = None
+            if not self.parent:
+                self.chat.save(state="stopped")
+        self._end_processes()
+
+    # turns
+    def send(self, text: str) -> None:
+        with self.lock:
+            if not self.agent:
+                raise RunnerError(f"{self.id} is closed. Resume it first.")
+            self.held = False
+            self._queue("message", text)
+            self._begin()
+
+    def _queue(self, kind: str, text: str) -> None:
+        self.chat.save(queue=[*self.meta["queue"], {"kind": kind, "text": text}])
+
+    def result(self, text: str) -> None:
+        """A sub-agent ended. Wait a moment, in case another one does too."""
+        with self.lock:
+            self._queue("result", text)
+        timer = threading.Timer(TOGETHER_SECONDS, self._begin)
+        timer.daemon = True
+        timer.start()
+
+    def _begin(self) -> None:
+        with self.lock:
+            waiting = self.meta["queue"]
+            if not self.agent or self.turn or self.held or not waiting:
+                return
+            self.turn, self.cancelled = True, False
+            self.over.clear()
+            self.said = ""
+            self.chat.save(queue=[], state="working")
+            text = "\n\n".join(q["text"] for q in waiting)
+            threading.Thread(target=self._turn, args=(self.agent, text), daemon=True).start()
+
+    def _turn(self, agent: Agent, text: str) -> None:
+        self.chat.add(role="user", text=text)
+        error, reason = "", ""
+        try:
+            prompt = [{"type": "text", "text": text}]
+            params = {"sessionId": self.meta["session"], "prompt": prompt}
+            reason = agent.request("session/prompt", params, timeout=None).get("stopReason", "")
+        except RunnerError as e:
+            error = str(e)
+        with self.lock:
+            self._flush()
+            for call in list(self.calls.values()):
+                self._call_ended(call, "cut off")
+            self.calls.clear()
+            cancelled = self.cancelled or reason == "cancelled"
+            if error and not cancelled:
+                self.chat.add(role="error", text=error)
+            self.turn = False
+            if not self.parent:
+                self.chat.save(state="idle" if self.agent else "stopped")
+            elif self.meta["state"] == "working":
+                state = "stopped" if cancelled else "failed" if error else "done"
+                self.chat.save(state=state, finished_at=now())
+                self.host.ended(self, state, error or self.said)
+            self.over.set()
+        self._begin()
+
+    def interrupt(self) -> bool:
+        with self.lock:
+            if not self.agent:
+                return False
+            self.held = True
+            # The user is told that stopped sub-agents will not report.
+            self.chat.save(queue=[q for q in self.meta["queue"] if q["kind"] == "message"])
+            if self.turn:
+                self.cancelled = True
+                self.agent.notify("session/cancel", {"sessionId": self.meta["session"]})
+        for helper in self.host.helpers(self.id):
+            helper.close()
+        return True
+
+    # what the agent does
+    def _update(self, update: dict) -> None:
+        with self.lock:
+            if not self.turn:
+                return  # the history that Cursor repeats when a chat is loaded
+            kind = update.get("sessionUpdate")
+            if kind == "agent_message_chunk":
+                self.text.append(update["content"].get("text") or "")
+            elif kind in ("tool_call", "tool_call_update"):
+                self._flush()
+                self._call(update)
+
+    def _flush(self) -> None:
+        text = "".join(self.text).strip()
+        self.text = []
+        if text:
+            self.said = text
+            self.chat.add(role="agent", text=text)
+            self.recent.append({"text": text})
+
+    def _call(self, update: dict) -> None:
+        id_ = update["toolCallId"]
+        if id_ not in self.calls:
+            if update["sessionUpdate"] == "tool_call_update" and update.get("status") in ENDED:
+                return  # of a turn that is over
+            self.calls[id_] = {"number": self.chat.next_tool(), "at": now()}
+        call = self.calls[id_]
+        names = {"rawInput": "input", "rawOutput": "output"}
+        for key in ("title", "kind", "status", "rawInput", "rawOutput", "content", "locations"):
+            if update.get(key):
+                call[names.get(key, key)] = update[key]
+        if call.get("status") in ENDED:
+            self._call_ended(self.calls.pop(id_), call["status"])
+        elif call.get("input"):
+            self.chat.write_tool(call["number"], call)
+
+    def _call_ended(self, call: dict, status: str) -> None:
+        call |= {"status": status, "ended_at": now()}
+        self.chat.write_tool(call["number"], call)
+        output = call.get("output")
+        code = output.get("exitCode") if isinstance(output, dict) else None
+        does = {"tool": f"{call['number']:04}", "kind": call.get("kind", ""), "for": aim(call)}
+        self.chat.add(**does, result=status if code is None else f"exit {code}")
+        self.recent.append({"kind": does["kind"], "for": aim(call, full=True)})
+
+    # what others see
+    def works(self) -> bool:
+        """A lead also works while a sub-agent does, or while a result waits. Otherwise the
+        supervisor would remind it to go on."""
+        waits = self.agent and self.meta["queue"] and not self.held
+        return bool(self.turn or waits or self.host.helpers(self.id))
+
+    def status(self) -> SessionStatus:
+        state = self.meta["state"]
+        if state == "starting":
+            return SessionStatus.STARTING
+        if state == "gone":
+            return SessionStatus.GONE
+        if not self.agent:
+            return SessionStatus.STOPPED
+        return SessionStatus.WORKING if self.works() else SessionStatus.IDLE
+
+    def doing(self) -> dict | None:
+        """The newest command or tool call under way, and the last two things before it."""
+        with self.lock:
+            if not self.turn:
+                return None
+            call = list(self.calls.values())[-1] if self.calls else {}
+            return {
+                "kind": call.get("kind", ""),
+                "for": aim(call, full=True),
+                "since": call.get("at"),
+                "recent": list(self.recent),
+            }
+
+
+def aim(call: dict, full: bool = False) -> str:
+    """What a tool call is for: its command or file, else its title."""
+    given = call.get("input")
+    given = given if isinstance(given, dict) else {}
+    text = given.get("command") or given.get("path") or call.get("title") or ""
+    return str(text) if full else " ".join(str(text).split())[:LINE]
+
+
+class Host:
+    def __init__(self, home: Path):
+        self.home, self.env, self.version = home, clean_env(), version()
+        self.lock = threading.Lock()
+        self.closing = False
+        self.busy = 0  # requests that must not be cut off
+        self.lives: dict[str, Live] = {}
+        for id_, meta in chats.read(home).items():
+            meta.setdefault("queue", [])
+            self.lives[id_] = Live(self, Chat(chats.folder(home) / id_, meta))
+        for live in list(self.lives.values()):
+            self._recover(live)
+
+    def _recover(self, live: Live) -> None:
+        """The host before this one ended without ending its agents."""
+        live._end_processes()
+        state = live.meta["state"]
+        if live.parent:
+            if state in ("starting", "working"):
+                live.chat.save(state="failed", finished_at=now())
+                self.ended(live, "failed", "It was cut off.")
+        elif state == "starting":
+            live.chat.save(state="gone")
+        elif state != "gone":
+            live.chat.save(state="stopped")
+
+    def helpers(self, id_: str) -> list[Live]:
+        """Its sub-agents that still run."""
+        return [
+            x
+            for x in list(self.lives.values())
+            if x.parent == id_ and x.meta["state"] in ("starting", "working")
+        ]
+
+    def ended(self, helper: Live, state: str, said: str) -> None:
+        if state != "stopped" and (lead := self.lives.get(helper.parent)):
+            how = "is done. Its last message" if state == "done" else "failed"
+            lead.result(f'Your sub-agent "{helper.meta["name"]}" {how}:\n\n{said or "Nothing."}')
+        threading.Thread(target=helper.close, daemon=True).start()  # it is not needed any more
+
+    def live(self, id_: str) -> Live:
+        if id_ not in self.lives:
+            raise SessionLost(f"{id_} is gone.")
+        return self.lives[id_]
+
+    # requests
+    def do_version(self) -> str:
+        return self.version
+
+    def do_start(
+        self,
+        name: str,
+        project: str,
+        cwd: str,
+        model: str,
+        prompt: str,
+        parent: str | None = None,
+        tree: str | None = None,
+    ) -> str:
+        """`tree` is the branch of a worktree made for this chat alone."""
+        if parent and not self.live(parent).agent:
+            raise RunnerError("The lead's chat is closed.")
+        about = {"name": name, "project": project, "cwd": cwd, "model": model}
+        id_ = PREFIX + secrets.token_hex(4)
+        chat = Chat.create(self.home, id_, **about, parent=parent, tree=tree)
+        live = self.lives[id_] = Live(self, chat)
+        try:
+            cursor.copy_config(chat.path / "cursor")
+            for left in reversed(range(START_TRIES)):
+                try:
+                    live.open()
+                    break
+                except RunnerError as e:
+                    if not left or isinstance(e, cursor.NoModel):
+                        raise
+                    time.sleep(1)
+            with live.lock:
+                if live.cancelled:
+                    raise RunnerError("It was stopped before it began.")
+                live.send(prompt)
+        except BaseException:
+            live.close()
+            del self.lives[id_]
+            shutil.rmtree(chat.path, ignore_errors=True)  # it never got the prompt
+            raise
+        return id_
+
+    def do_send(self, id: str, text: str) -> None:
+        self.live(id).send(text)
+
+    def do_resume(self, id: str) -> None:
+        self.live(id).open()
+
+    def do_stop(self, id: str) -> None:
+        self.live(id).close()
+
+    def do_interrupt(self, id: str) -> bool:
+        return self.live(id).interrupt()
+
+    def do_discard(self, id: str) -> None:
+        for helper in self.helpers(id):
+            helper.close()
+        self.live(id).close("gone")
+
+    def do_status(self) -> dict[str, str]:
+        return {x.id: x.status() for x in list(self.lives.values())}
+
+    def do_doing(self) -> dict[str, dict]:
+        found = {x.id: x.doing() for x in list(self.lives.values())}
+        return {id_: d for id_, d in found.items() if d}
+
+    def do_retire(self) -> bool:
+        """End, unless a chat works. The next request starts a host with the new code, and idle
+        chats are loaded again when they get a message."""
+        with self.lock:
+            if self.busy > 1 or any(x.works() for x in list(self.lives.values())):
+                return False
+            self.closing = True
+        for live in list(self.lives.values()):
+            if live.agent:
+                live.close()
+        return True
+
+    # the socket
+    def answer(self, connection: socket.socket) -> None:
+        retired = False
+        with connection, connection.makefile("rw") as f:
+            try:
+                request = json.loads(f.readline())
+                with self.lock:
+                    if self.closing:
+                        reply = {"closing": True}
+                        request = None
+                    else:
+                        self.busy += 1
+                if request:
+                    try:
+                        said = getattr(self, f"do_{request['do']}")(**request["args"])
+                        reply = {"said": said}
+                        retired = request["do"] == "retire" and said
+                    except RunnerError as e:
+                        reply = {"error": str(e), "lost": isinstance(e, SessionLost)}
+                    except Exception as e:  # noqa: BLE001 - one bad request must not end the others
+                        traceback.print_exc()
+                        reply = {"error": f"{type(e).__name__}: {e}", "lost": False}
+                    finally:
+                        with self.lock:
+                            self.busy -= 1
+                f.write(json.dumps(reply) + "\n")
+                f.flush()
+            except (OSError, ValueError):
+                pass  # the caller is gone
+        if retired:
+            socket_path(self.home).unlink(missing_ok=True)
+            os._exit(0)
+
+    def watch(self) -> None:
+        while True:
+            time.sleep(SAMPLE_SECONDS)
+            try:
+                loaded = [x for x in list(self.lives.values()) if x.agent]
+                table = processes.table() if loaded else {}
+                for live in loaded:
+                    live.sample(table)
+            except Exception:  # noqa: BLE001 - it must go on
+                traceback.print_exc()
+
+    def serve(self) -> None:
+        path = socket_path(self.home)
+        path.unlink(missing_ok=True)
+        with socket.socket(socket.AF_UNIX) as server:
+            old = os.umask(0o177)  # only here, or the agents' files would get it too
+            try:
+                server.bind(str(path))
+            finally:
+                os.umask(old)
+            server.listen(64)
+            threading.Thread(target=self.watch, daemon=True).start()
+            while True:
+                connection, _ = server.accept()
+                threading.Thread(target=self.answer, args=(connection,), daemon=True).start()
+
+
+def main() -> None:
+    home = Path(sys.argv[1])
+    held = lock(home, "host")
+    if held is None:
+        sys.exit("The host is already running.")
+    Host(home).serve()

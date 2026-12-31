@@ -12,7 +12,7 @@ from cabana import cloud, forge, prompts, update
 from cabana.config import CabanaError, lock, locked
 from cabana.notify import notify
 from cabana.ops import Ops
-from cabana.runner.base import FINISHED, Cost, SessionStatus, Subagent
+from cabana.runner.base import FINISHED, Cost, Partial, SessionStatus, Subagent
 from cabana.store import Store, automatic, now, older_than
 
 POLL_SECONDS = 5
@@ -22,6 +22,7 @@ RUNNING_SECONDS = 15  # while its checks run for longer than that
 QUIET_SECONDS = 30  # while it waits for you
 CLOUD_SECONDS = 10
 CHECK_SECONDS = 15  # between looks at which projects can run in the cloud
+PRUNE_SECONDS = 60 * 60  # between looks for old tool details to delete
 VERSION_SECONDS = 60 * 60  # between looks for a new version of cabana
 RETRY = timedelta(seconds=30)
 START_GRACE = timedelta(minutes=2)  # new chats read idle until the agent starts
@@ -72,7 +73,10 @@ class Supervisor:
         except CabanaError as e:  # old statuses stay and show their age
             self.error = str(e)
             raise
-        self.error, self.checked_at = None, now()
+        self.checked_at = now()
+        if not isinstance(statuses, Partial):
+            statuses = Partial(statuses, {})
+        self.error = " ".join(statuses.errors.values()) or None
         try:
             self.subagents = self.runner.subagents()
         except CabanaError as e:  # nothing depends on these, so carry on with the old list
@@ -88,6 +92,8 @@ class Supervisor:
             if a.state in FINISHED and a.active_at:
                 self.store.subagent_done(a.id, a.active_at)
         for s in self.store.open_sessions():
+            if statuses.hides(s["runner_id"]):
+                continue  # its runner is down, so its status stays
             status = statuses.get(s["runner_id"], SessionStatus.GONE)
             self.store.set("session", s["id"], status=status, status_at=now())
             if s["turn_open"] and not self.store.due(s["task_id"]):
@@ -138,12 +144,14 @@ class Supervisor:
                 self.store.add_item(s["task_id"], "stopped", title, brief)
                 self.store.end_turn(s["task_id"])
 
-    def _deliver(self, statuses: dict[str, SessionStatus], turns: dict[int, tuple | None]) -> None:
+    def _deliver(self, statuses: Partial, turns: dict[int, tuple | None]) -> None:
         """`turns` are from before `statuses`, so a turn that began since is not taken as over."""
         for task_id in dict.fromkeys(m["task_id"] for m in self.store.pending()):
             if self.store.task(task_id)["cloud"]:
                 continue  # `cloud_loop` sends these
             s = self.store.session(task_id)
+            if s and statuses.hides(s["runner_id"]):
+                continue
             busy = s and statuses.get(s["runner_id"]) in (
                 SessionStatus.WORKING,
                 SessionStatus.STARTING,
@@ -216,12 +224,15 @@ def watch_loop(ops: Ops) -> None:
     ops = Ops(ops.cfg, Store(ops.cfg.home / "cabana.db"), ops.runner, ops.cloud)
     seen: dict[int, str] = {}
     pace = Pace()
-    look = 0.0
+    look = prune = 0.0
     while True:
         try:
             ops.approve_routine()
             watch_prs(ops, seen, pace)
             ops.clear_branches()
+            if time.monotonic() >= prune:
+                prune = time.monotonic() + PRUNE_SECONDS
+                ops.forget_details()
             update.start(ops)
             # An agent at work calls cabana, so a new version waits until all are done. Those in the
             # cloud do not.

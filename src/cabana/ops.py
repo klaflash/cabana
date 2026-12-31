@@ -15,6 +15,7 @@ from pathlib import Path
 
 from cabana import automerge, cloud, config, forge, local, projects, prompts, repos, revert
 from cabana.config import FAST_MODE, CabanaError, Config, Project, agents_known, locked
+from cabana.runner import chats
 from cabana.runner.base import (
     FINISHED,
     RUNNING,
@@ -23,6 +24,7 @@ from cabana.runner.base import (
     SessionLost,
     SessionStatus,
     Subagent,
+    runner_of,
 )
 from cabana.runner.cursor_cloud import CursorCloud
 from cabana.store import Store, automatic, now, older_than
@@ -36,6 +38,7 @@ SETTLE_SECONDS = 45  # for checks to appear. They did within 20 on GitHub and 1 
 SECOND_SECONDS = 15  # a new pull request can get more checks than its commit had
 LATE_SECONDS = 120  # after a merge, keep looking for a check this long, also once the task is done
 IN_USE = timedelta(hours=1)  # how long a merged branch waits for its folder to go
+KEEP_DETAILS = timedelta(days=30)  # after its task ended, for the tool details of a chat
 INTERRUPT_SECONDS = 10  # for an interrupted agent to stop working
 SEND_BYTES = 4000  # of messages that go out as one. `ao send` refuses much more
 CLOUD_LOG = (
@@ -291,7 +294,10 @@ class Ops:
         if not agent:
             setting = self.files(t["id"]).setting(t["workflow"])
             agent = now.standard(t["project"], setting)["agent"]
-        return now.project(t["project"], agent)
+        project = now.project(t["project"], agent)
+        runner = runner_of(s["runner_id"]) if s else project.runner
+        # cabana's own runner knows only Cursor so far.
+        return replace(project, runner=runner if project.harness == "cursor" else "ao")
 
     def branch_name(self, t) -> str:
         slug = re.sub(r"[^a-z0-9]+", "-", t["title"].lower()).strip("-")[:40].strip("-")
@@ -330,7 +336,7 @@ class Ops:
             raise CabanaError(f"T{task_id} has no chat. Use `cabana start T{task_id}`.")
         rid = s["runner_id"]
         try:
-            status = self.runner.status().get(rid, SessionStatus.GONE)
+            status = self.runner.status_of(rid)
             if status is SessionStatus.GONE:
                 raise SessionLost(f"{rid} is gone.")
             if self._block_push(task_id) and status in LOADED:
@@ -446,7 +452,7 @@ class Ops:
         rid = s["runner_id"]
         try:
             try:
-                helpers = [a for a in self.runner.subagents() if a.parent == rid]
+                helpers = self.runner.subagents(rid)
                 loaded = self.runner.interrupt(rid)
                 stuck = loaded and not self._settles(rid)
             except SessionLost:
@@ -467,7 +473,7 @@ class Ops:
         for second in range(INTERRUPT_SECONDS + 1):
             if second:
                 time.sleep(1)
-            if self.runner.status().get(runner_id) is not SessionStatus.WORKING:
+            if self.runner.status_of(runner_id) is not SessionStatus.WORKING:
                 return True
         return False
 
@@ -752,7 +758,7 @@ class Ops:
                 raise CabanaError(f"T{task_id} is working. Add --force to interrupt it.")
             cloud.stop(self, s)
         elif s and not s["closed_at"]:
-            status = self.runner.status().get(s["runner_id"], SessionStatus.GONE)
+            status = self.runner.status_of(s["runner_id"])
             if status in (SessionStatus.WORKING, SessionStatus.STARTING) and not force:
                 raise CabanaError(f"T{task_id} is working. Add --force to interrupt it.")
             if status not in (SessionStatus.GONE, SessionStatus.STOPPED):
@@ -772,8 +778,8 @@ class Ops:
                 self.store.set("task", task_id, **changes)
 
     def _stop_subagents(self, task_id: int, runner_id: str) -> None:
-        for a in self.runner.subagents():
-            if a.parent == runner_id and a.state not in FINISHED:
+        for a in self.runner.subagents(runner_id):
+            if a.state not in FINISHED:
                 try:
                     self.runner.stop(a.id)
                 except SessionLost:  # it ended by itself
@@ -917,6 +923,8 @@ class Ops:
                 tip = git(repo, "for-each-ref", "--format=%(objectname)", ref).strip()
                 if tip and tip != commit:
                     why = "it has other commits"
+                elif tip and self._clear_folder(task_id, repo, branch):
+                    git(repo, "branch", "-D", branch)
                 elif tip and worktree_for(repo, branch):
                     if not older_than(e["created_at"], IN_USE):
                         continue
@@ -927,6 +935,29 @@ class Ops:
                 why = str(err)
             said = f"was not deleted here: {why}" if why else "was deleted here"
             self.store.event(task_id, "branch", f"{branch} {said}")
+
+    def _clear_folder(self, task_id: int, repo: Path, branch: str) -> bool:
+        """Orchestrator removes the folder of a finished task. For a chat of its own runner, cabana
+        does."""
+        s, tree = self.store.session(task_id), worktree_for(repo, branch)
+        if not s or not tree or runner_of(s["runner_id"]) != "acp" or (tree / ".git").is_dir():
+            return False
+        if git(tree, "status", "--porcelain").strip():
+            return False
+        self.runner.discard(s["runner_id"])
+        git(repo, "worktree", "remove", str(tree))
+        return True
+
+    def forget_details(self) -> None:
+        """Delete the tool details of cabana's own chats a while after their task ended. They are
+        large and can hold secrets. The messages stay."""
+        leads = {
+            s["runner_id"]
+            for t in self.store.tasks(include_done=True)
+            if t["state"] == "done" and t["done_at"] and older_than(t["done_at"], KEEP_DETAILS)
+            for s in self.store.sessions(t["id"])
+        }
+        chats.prune(self.cfg.home, {x for x in leads if runner_of(x) == "acp"})
 
     def _finish(self, task_id: int) -> None:
         self.store.set(
@@ -1186,6 +1217,9 @@ class Ops:
         except CabanaError as e:  # the runner is down. Only the chat is left over
             self.store.event(task_id, "chat", f"Not closed after the merge: {e}")
         self._note_kept(task_id, self._clear_repos(task_id))
+        t, s = self.store.task(task_id), self.store.session(task_id)
+        if s and runner_of(s["runner_id"]) == "acp" and branch == t["branch"]:
+            self.store.event(task_id, "in_use", p["commit"])  # `clear_branches` deletes both
         return said
 
     def _answer_merged(self, item_id: int, p: dict, said: str) -> None:
@@ -1869,7 +1903,8 @@ class Ops:
         if page is None:
             return ""
         try:
-            self.runner.show(f"Q{item_id} {item['title']}", page)
+            if not self.runner.show(f"Q{item_id} {item['title']}", page):
+                return ""
         except CabanaError as e:  # the question is saved, and the UI has the visuals
             return f" Its visuals are in cabana, but not in this chat ({e})."
         return " Its visuals now show in this chat. Do not describe them again."

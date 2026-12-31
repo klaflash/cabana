@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Speaks ACP like Cursor's agent. A prompt's lines are what it does:
+
+say TEXT, run SECONDS, start SECONDS (a command that goes on), crash, fail, env NAME, ask
+"""
+
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+OWN = Path(os.environ["CURSOR_CONFIG_DIR"])
+SAVED = OWN / "session.json"
+EFFORTS = ["low", "medium", "high"]
+state = {"model": "big-1", "effort": "high", "fast": "true"}
+lock, cancel, answers = threading.Lock(), threading.Event(), {}
+
+
+def out(**message):
+    with lock:
+        print(json.dumps({"jsonrpc": "2.0", **message}), flush=True)
+
+
+def update(**fields):
+    out(method="session/update", params={"sessionId": "s", "update": fields})
+
+
+def say(text):
+    for part in (text[:3], text[3:]):
+        update(sessionUpdate="agent_message_chunk", content={"type": "text", "text": part})
+
+
+def options():
+    def one(name, values):
+        choices = [{"value": v, "name": v} for v in values]
+        return {"id": name, "currentValue": state[name], "options": choices}
+
+    found = [one("model", ["big-1", "small-2"])]
+    if state["model"] == "big-1":
+        found += [one("effort", EFFORTS), one("fast", ["false", "true"])]
+    return found
+
+
+def tool(number, command):
+    call = {"toolCallId": f"call\n{number}"}
+    update(sessionUpdate="tool_call", **call, title="Terminal", kind="execute", status="pending")
+    update(sessionUpdate="tool_call_update", **call, rawInput={"command": command})
+    update(sessionUpdate="tool_call_update", **call, status="in_progress")
+    p = subprocess.Popen(
+        ["/bin/sh", "-c", command], stdout=subprocess.PIPE, text=True, start_new_session=True
+    )
+    while p.poll() is None and not cancel.is_set():
+        time.sleep(0.02)
+    if cancel.is_set():
+        os.killpg(p.pid, 9)
+        return
+    output = {"exitCode": p.returncode, "stdout": p.stdout.read(), "stderr": ""}
+    update(sessionUpdate="tool_call_update", **call, status="completed", rawOutput=output)
+
+
+def turn(id_, text):
+    history = json.loads(SAVED.read_text())
+    SAVED.write_text(json.dumps([*history, text]))
+    for number, line in enumerate(text.splitlines()):
+        word, _, rest = line.partition(" ")
+        if cancel.is_set():
+            break
+        if word == "say":
+            say(rest)
+        elif word == "run":
+            tool(number, f"sleep {rest}; echo done")
+        elif word == "start":
+            subprocess.Popen(["sleep", rest], start_new_session=True)
+        elif word == "env":
+            say(f"{rest}={os.environ.get(rest)}")
+        elif word == "history":
+            say(json.dumps(history))
+        elif word == "crash":
+            os._exit(3)
+        elif word == "fail":
+            return out(id=id_, error={"code": -32603, "message": "no network"})
+        elif word == "ask":
+            kinds = [{"optionId": k, "kind": k, "name": k} for k in ("allow_once", "reject_once")]
+            answers["p"] = threading.Event()
+            out(id="p", method="session/request_permission", params={"options": kinds})
+            answers["p"].wait(5)
+            say(answers["said"])
+    reason = "cancelled" if cancel.is_set() else "end_turn"
+    out(id=id_, result={"stopReason": reason})
+
+
+def main():
+    if sys.argv[1:] != ["--trust", "acp"]:
+        sys.exit(f"unexpected arguments {sys.argv[1:]}")
+    for line in sys.stdin:
+        m = json.loads(line)
+        method, params, id_ = m.get("method"), m.get("params", {}), m.get("id")
+        if method == "initialize":
+            out(id=id_, result={"protocolVersion": 1})
+        elif method == "session/new":
+            SAVED.write_text("[]")
+            out(id=id_, result={"sessionId": "s", "configOptions": options()})
+        elif method == "session/load":
+            if not SAVED.exists():
+                out(id=id_, error={"code": -32602, "message": "Session not found"})
+                continue
+            say("from before")
+            out(id=id_, result={})
+        elif method == "session/set_config_option":
+            state[params["configId"]] = params["value"]
+            (OWN / "model.json").write_text(json.dumps(state))
+            out(id=id_, result={"configOptions": options()})
+        elif method == "session/cancel":
+            cancel.set()
+        elif method == "session/prompt":
+            cancel.clear()
+            threading.Thread(target=turn, args=(id_, params["prompt"][0]["text"])).start()
+        elif id_ == "p":
+            answers["said"] = m["result"]["outcome"]["optionId"]
+            answers["p"].set()
+    time.sleep(600)  # like the real one, it stays when its input ends
+
+
+main()

@@ -99,6 +99,8 @@ class Project:
     # How it finds other projects on this computer: by project, an environment variable or a hint.
     finds: dict[str, str] = field(default_factory=dict)
     automerge: bool | None = None  # None: the one in [push]
+    # What runs its agents: Orchestrator ("ao"), or cabana itself ("acp"), which knows only Cursor.
+    runner: str = "ao"
 
 
 @dataclass(frozen=True)
@@ -195,6 +197,11 @@ class Config:
             self.now = parse(self.home, read(self.home)).now
 
 
+def own_chat() -> str | None:
+    """The chat whose agent runs this command. None: you run it."""
+    return os.environ.get("CABANA_CHAT_ID") or os.environ.get("AO_SESSION_ID")
+
+
 def home_dir() -> Path:
     return Path(os.environ.get("CABANA_HOME") or Path.home() / ".cabana")
 
@@ -271,6 +278,10 @@ def parse(home: Path, text: str) -> Config:
                 f"{path}: {p.name} runs on {p.harness}, so set {p.name}.models for "
                 f"{', '.join(missing)} too."
             )
+        if p.runner not in ("ao", "acp"):
+            raise CabanaError(f"{path}: {p.name}.runner must be ao or acp.")
+        if p.runner == "acp" and (p.harness or harness) != "cursor":
+            raise CabanaError(f"{path}: {p.name}.runner acp works only with cursor.")
         if p.forge not in ("github", "gitlab"):
             raise CabanaError(f"{path}: {p.name}.forge must be github or gitlab.")
         if p.merge not in ("squash", "merge", "rebase"):
@@ -331,6 +342,7 @@ def append_project(home: Path, p: Project) -> None:
     del values["harness"], values["models"]
     del values["finds"]  # you add this by hand
     del values["automerge"]  # it starts as the settings say
+    del values["runner"]
     # JSON strings and string arrays are also valid TOML, except for a bare DEL.
     lines = [
         f"{k} = {json.dumps(v, ensure_ascii=False)}".replace("\x7f", "\\u007F")

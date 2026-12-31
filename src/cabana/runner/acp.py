@@ -1,0 +1,270 @@
+"""Runs Cursor without Orchestrator, for projects with `runner = "acp"`. Talks to host.py."""
+
+import json
+import os
+import re
+import secrets
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from cabana import repos
+from cabana.config import CabanaError, Config, Project, locked
+from cabana.runner import chats, host
+from cabana.runner.ao import reaches
+from cabana.runner.base import Cost, RunnerError, SessionLost, SessionStatus, Subagent
+from cabana.worktree import block_push, git
+
+ANSWER_SECONDS = 30
+OPEN_SECONDS = 5 * 60  # starting or loading a chat
+BOOT_SECONDS = 15
+SETUP_SECONDS = 15 * 60
+TAIL = 400  # characters of each of the last messages
+
+
+class Closing(Exception):
+    """The host is ending, so ask the next one."""
+
+
+class AcpRunner:
+    def __init__(self, cfg: Config):
+        self.cfg, self.home = cfg, cfg.home
+
+    # the host
+    def _ask(self, do: str, args: dict, timeout: float):
+        """Raises ConnectionRefusedError or FileNotFoundError if no host runs."""
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(timeout)
+            s.connect(str(host.socket_path(self.home)))
+            try:
+                with s.makefile("rw") as f:
+                    f.write(json.dumps({"do": do, "args": args}) + "\n")
+                    f.flush()
+                    line = f.readline()
+            except TimeoutError as e:
+                raise RunnerError(f"cabana's host did not answer in {timeout:.0f}s.") from e
+            except OSError as e:
+                raise RunnerError(f"cabana's host: {e}") from e
+        if not line:
+            raise RunnerError("cabana's host ended during a request.")
+        reply = json.loads(line)
+        if reply.get("closing"):
+            raise Closing
+        if "error" in reply:
+            raise (SessionLost if reply["lost"] else RunnerError)(reply["error"])
+        return reply["said"]
+
+    def _call(self, do: str, timeout: float = ANSWER_SECONDS, **args):
+        """Ask the host, and start one if none runs."""
+        end = time.monotonic() + BOOT_SECONDS
+        while True:
+            try:
+                return self._ask(do, args, timeout)
+            except (ConnectionRefusedError, FileNotFoundError, Closing):
+                if time.monotonic() > end:
+                    log = self.home / "host.log"
+                    raise RunnerError(f"cabana's host does not start. See {log}.") from None
+                self._boot()
+            except OSError as e:
+                raise RunnerError(f"cabana's host: {e}") from e
+
+    def _running(self) -> bool:
+        try:
+            self._ask("version", {}, ANSWER_SECONDS)
+        except (ConnectionRefusedError, FileNotFoundError, Closing):
+            return False
+        except OSError as e:
+            raise RunnerError(f"cabana's host: {e}") from e
+        return True
+
+    def _boot(self) -> None:
+        """In a session of its own, so it outlives `cabana serve`, like an update does."""
+        with locked(self.home, "host-start"):
+            if self._running():
+                return
+            with (self.home / "host.log").open("a") as log:
+                p = subprocess.Popen(
+                    [sys.executable, "-c", "from cabana.runner.host import main; main()"]
+                    + [str(self.home)],
+                    cwd=self.home,
+                    env=host.clean_env(),
+                    stdin=subprocess.DEVNULL,
+                    stdout=log,
+                    stderr=log,
+                    start_new_session=True,
+                )
+            end = time.monotonic() + BOOT_SECONDS
+            # It ends at once if the one before still holds the lock.
+            while time.monotonic() < end and p.poll() is None and not self._running():
+                time.sleep(0.1)
+        if p.poll() is not None:
+            time.sleep(0.2)
+
+    # chats
+    def start(
+        self, project: Project, name: str, prompt: str, model: str, branch: str, fast: bool = False
+    ) -> str:
+        folder = self._folder(project, branch)
+        new = not repos.has_branch(project, branch)
+        repos.create(project, branch, folder)
+        try:
+            block_push(folder)
+            self._setup(project, folder)
+            return self._open(name=name, project=project.name, cwd=folder, model=model, text=prompt)
+        except BaseException:
+            if new:
+                repos.undo(project, branch, folder)
+            else:  # the branch holds work from before
+                git(project.path, "worktree", "remove", "--force", str(folder))
+            raise
+
+    def _folder(self, project: Project, branch: str) -> Path:
+        name = re.sub(r"[^A-Za-z0-9_-]+", "-", branch.removeprefix("cabana/"))
+        path = self.home / "worktrees" / project.name / name
+        return path if not path.exists() else path.with_name(f"{name}-{secrets.token_hex(2)}")
+
+    def _setup(self, project: Project, folder: Path) -> None:
+        for command in project.setup:
+            try:
+                p = subprocess.run(
+                    command,
+                    shell=True,  # written by the user in config.toml
+                    cwd=folder,
+                    env=host.clean_env(),
+                    check=False,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    stdin=subprocess.DEVNULL,
+                    text=True,
+                    errors="replace",
+                    timeout=SETUP_SECONDS,
+                )
+            except subprocess.TimeoutExpired as e:
+                minutes = SETUP_SECONDS // 60
+                raise RunnerError(f"`{command}` did not finish in {minutes} minutes.") from e
+            if p.returncode:
+                raise RunnerError(f"`{command}` failed: {p.stdout.strip()[-300:]}")
+
+    def _open(self, text: str, cwd: Path, **about) -> str:
+        return self._call("start", OPEN_SECONDS, cwd=str(cwd), prompt=text, **about)
+
+    def send(self, runner_id: str, text: str) -> None:
+        self._call("send", id=runner_id, text=text)
+
+    def status(self) -> dict[str, SessionStatus]:
+        """Never starts a host: without one, no chat is loaded."""
+        known = chats.read(self.home)
+        if not known:
+            return {}
+        try:
+            if self._ask("version", {}, ANSWER_SECONDS) != host.version():
+                self._ask("retire", {}, ANSWER_SECONDS)  # an update came. It ends once all are idle
+            said = self._ask("status", {}, ANSWER_SECONDS)
+            return {id_: SessionStatus(s) for id_, s in said.items()}
+        except (ConnectionRefusedError, FileNotFoundError, Closing):
+            gone, stopped = SessionStatus.GONE, SessionStatus.STOPPED
+            return {i: gone if m["state"] == "gone" else stopped for i, m in known.items()}
+        except OSError as e:
+            raise RunnerError(f"cabana's host: {e}") from e
+
+    def status_of(self, runner_id: str) -> SessionStatus:
+        return self.status().get(runner_id, SessionStatus.GONE)
+
+    def doing(self) -> dict[str, dict]:
+        try:
+            return self._ask("doing", {}, ANSWER_SECONDS)
+        except (ConnectionRefusedError, FileNotFoundError, Closing):
+            return {}
+        except OSError as e:
+            raise RunnerError(f"cabana's host: {e}") from e
+
+    def show(self, title: str, page: str) -> bool:
+        return False
+
+    def subagents(self, parent: str | None = None) -> list[Subagent]:
+        return [
+            Subagent(
+                id=id_,
+                parent=m["parent"],
+                name=m["name"],
+                model=m["model"],
+                state="working" if m["state"] == "starting" else m["state"],
+                started_at=m["created_at"],
+                active_at=m.get("finished_at", ""),
+            )
+            for id_, m in chats.read(self.home).items()
+            if m.get("parent") and parent in (None, m["parent"])
+        ]
+
+    def costs(self) -> dict[str, Cost]:
+        return {}  # Cursor leaves token counts out of ACP
+
+    def start_subagent(
+        self, project: Project, name: str, brief: str, model: str, worktree: bool = False
+    ) -> None:
+        parent = os.environ.get("CABANA_CHAT_ID", "")
+        lead = chats.read(self.home).get(parent)
+        if not lead:
+            raise RunnerError("Only a chat that cabana runs can start this sub-agent.")
+        about = {"name": name, "project": project.name, "model": model, "parent": parent}
+        own = Path(lead["cwd"])
+        if not worktree:
+            self._open(brief, own, **about)
+            return
+        # From the lead's last commit, so it has the parts that are done.
+        branch = git(own, "branch", "--show-current").strip() or "cabana/part"
+        branch = f"{branch}-part-{secrets.token_hex(2)}"
+        folder = self._folder(project, branch)
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        add = ("worktree", "add", "--no-track", "-b", branch, str(folder), "HEAD")
+        git(own, *add, timeout=repos.ADD_SECONDS)
+        try:
+            block_push(folder)
+            self._setup(project, folder)
+            self._open(brief, folder, tree=branch, **about)
+        except BaseException:
+            repos.undo(project, branch, folder)
+            raise
+
+    def interrupt(self, runner_id: str) -> bool:
+        return self._call("interrupt", id=runner_id)
+
+    def stop(self, runner_id: str) -> None:
+        self._call("stop", id=runner_id)
+
+    def resume(self, runner_id: str) -> None:
+        self._call("resume", OPEN_SECONDS, id=runner_id)
+
+    def url(self, project: Project, runner_id: str) -> str | None:
+        return None
+
+    def discard(self, runner_id: str) -> None:
+        known = chats.read(self.home)
+        try:
+            self._call("discard", id=runner_id)
+        except SessionLost:
+            pass
+        lead = known.get(runner_id)
+        for meta in known.values():
+            if lead and meta.get("parent") == runner_id and meta.get("tree"):
+                self._clear_part(Path(lead["cwd"]), Path(meta["cwd"]), meta["tree"])
+
+    def _clear_part(self, own: Path, folder: Path, branch: str) -> None:
+        """Remove a sub-agent's worktree and branch, unless they hold work that the lead lacks."""
+        try:
+            if folder.exists():
+                git(own, "worktree", "remove", str(folder))  # refuses if anything is uncommitted
+            missing = git(own, "cherry", "HEAD", branch)
+            if not any(line.startswith("+") for line in missing.splitlines()):
+                git(own, "branch", "-D", branch)
+        except (CabanaError, OSError) as e:
+            print(f"{branch} was kept: {e}", file=sys.stderr, flush=True)
+
+    def tail(self, runner_id: str) -> str:
+        said = [x for x in chats.lines(self.home, runner_id) if x.get("role") in ("agent", "error")]
+        return "\n\n".join(x["text"][-TAIL:] for x in said[-3:])
+
+    def online(self, runner_id: str) -> bool:
+        return reaches("cursor")

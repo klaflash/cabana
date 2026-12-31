@@ -33,6 +33,7 @@ class FakeRunner:
         self.agents, self.registered = [], []  # what each chat and sub-agent was started on
         self.catalog = {}  # by agent
         self.spent = {}  # each chat's Cost
+        self.busy_with = {}  # by chat, as `doing` tells it
         self.fast = []  # the chats started in fast mode
         self.interrupted, self.stubborn = [], False  # stubborn: an interrupt does not take
 
@@ -61,12 +62,19 @@ class FakeRunner:
         self._up()
         return dict(self.sessions)
 
+    def status_of(self, rid):
+        return self.status().get(rid, SessionStatus.GONE)
+
+    def doing(self):
+        return self.busy_with
+
     def show(self, title, page):
         self._up()
         self.shown.append((title, page))
+        return True
 
-    def subagents(self):
-        return self.helpers
+    def subagents(self, parent=None):
+        return [a for a in self.helpers if parent in (None, a.parent)]
 
     def costs(self):
         return self.spent
@@ -140,6 +148,7 @@ def never_the_real_cabana(tmp_path, monkeypatch):
     monkeypatch.setattr(update, "spawn", refuse)
     monkeypatch.setenv("CABANA_HOME", str(tmp_path / "home"))
     monkeypatch.delenv("XPC_SERVICE_NAME", raising=False)
+    monkeypatch.delenv("CABANA_CHAT_ID", raising=False)
     monkeypatch.delenv("GIT_CONFIG_COUNT", raising=False)  # an agent's chat blocks pushes with it
 
 

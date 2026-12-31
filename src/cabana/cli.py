@@ -1,6 +1,5 @@
 import argparse
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -24,8 +23,9 @@ from cabana import (
 )
 from cabana.config import CabanaError
 from cabana.ops import Ops
-from cabana.runner.ao import AoRunner
-from cabana.runner.base import Runner
+from cabana.runner import chats
+from cabana.runner.base import Runner, runner_of
+from cabana.runner.both import BothRunners
 from cabana.store import Store, parse_id
 from cabana.supervisor import serve
 from cabana.worktree import block_push
@@ -132,6 +132,7 @@ def parser() -> argparse.ArgumentParser:
     cmd("sync", "install the skills and apply project settings to ao")
     cmd("release", "publish cabana: move its release branch up to main")
     cmd("doctor", "check this computer")
+    cmd("chat", "where a task's chats are stored, to find out what happened in them", "task")
     cmd("context", "agent: print the task", "task")
     cmd("ask", "agent: ask a question, JSON on stdin", "task")
     c = cmd("subagent", "agent: start a helper, its job on stdin", "task")
@@ -159,6 +160,30 @@ def parser() -> argparse.ArgumentParser:
     cmd("worktree-setup", "ao: stop agents in this worktree from pushing")
     cmd("done-step", "agent: finished with nothing to push or merge, summary on stdin", "task")
     return p
+
+
+def list_chats(cfg: config.Config, store: Store, task_id: int) -> None:
+    store.task(task_id)
+    sessions = store.sessions(task_id)
+    if not sessions:
+        print(f"T{task_id} has no chat yet.")
+    known, own = chats.read(cfg.home), False
+    for s in sessions:
+        rid = s["runner_id"]
+        if store.task(task_id)["cloud"] or runner_of(rid) != "acp":
+            place = "Cursor's cloud" if store.task(task_id)["cloud"] else "Orchestrator"
+            print(f"{rid} ({s['model']}): in {place}, not in files")
+            continue
+        for id_, m in known.items():
+            if rid in (id_, m.get("parent")):
+                own = True
+                name = m["name"] if m.get("parent") else "Lead"
+                print(f"{name} ({m['model']}, {m['state']}): {chats.folder(cfg.home) / id_}")
+    if own:
+        print(
+            "\nRead messages.jsonl first: a line per message and tool call. The full input and "
+            "output of call 0012 is in tools/0012.json, until 30 days after the task ended."
+        )
 
 
 def session_line(s) -> str:
@@ -313,7 +338,7 @@ def sync(cfg: config.Config) -> None:
             print(f"Linked {link}")
     for p in cfg.projects.values():
         try:
-            AoRunner(cfg).register(p.path, p.base, p.setup, cfg.harness_for(p.name))
+            BothRunners(cfg).register(p.path, p.base, p.setup, cfg.harness_for(p.name))
         except CabanaError as e:
             raise CabanaError(forge.without_logins(str(e))) from None
         print(f"Applied settings to {p.name}")
@@ -399,6 +424,9 @@ def doctor(cfg: config.Config) -> bool:
             check(False, problem)
     for p in cfg.projects.values():
         check(p.path.is_dir(), f"project {p.name} at {p.path}")
+        if p.runner == "acp":
+            works = "ACP" in run("cursor-agent", "acp", "--help")
+            check(works, f"{p.name} can run without Orchestrator (cursor-agent acp)")
         try:
             alone = p.path.is_dir() and local.no_remote(p.path)
         except CabanaError:
@@ -425,16 +453,16 @@ def doctor(cfg: config.Config) -> bool:
 
 
 def run(a) -> None:
-    if a.cmd in HUMAN_ONLY and os.environ.get("AO_SESSION_ID"):
+    if a.cmd in HUMAN_ONLY and config.own_chat():
         raise CabanaError(f"`cabana {a.cmd}` is for the user, not an agent.")
     cfg = config.load()
     store = Store(cfg.home / "cabana.db")
-    ops = Ops(cfg, store, AoRunner(cfg))
+    ops = Ops(cfg, store, BothRunners(cfg))
     match a.cmd:
         case "new":
             project = a.project or project_here(cfg)
             cfg.project(project)
-            if a.automerge and os.environ.get("AO_SESSION_ID"):
+            if a.automerge and config.own_chat():
                 raise CabanaError("`--automerge` is for the user, not an agent.")
             if a.workflow:
                 workflows.Catalog(cfg.home).workflow(a.workflow)  # refuses an unknown one
@@ -458,7 +486,7 @@ def run(a) -> None:
         case "show":
             show_task(store, T(a.task))
         case "name":
-            if os.environ.get("AO_SESSION_ID") and store.task(T(a.task))["name"]:
+            if config.own_chat() and store.task(T(a.task))["name"]:
                 raise CabanaError(f"{a.task} already has a name. Keep it.")
             store.rename(T(a.task), a.name)
         case "link":
@@ -504,6 +532,7 @@ def run(a) -> None:
         case "project":
             add_project(cfg, ops.runner, a)
         case "serve":
+            ops.runner.log = True
             serve(ops)
         case "open":
             notify.open_item(Q(a.item), cfg.port)
@@ -529,6 +558,8 @@ def run(a) -> None:
         case "doctor":
             if not doctor(cfg):
                 raise SystemExit(1)
+        case "chat":
+            list_chats(cfg, store, T(a.task))
         case "context":
             print(prompts.context(store, T(a.task)))
         case (
@@ -553,7 +584,7 @@ def run(a) -> None:
 
 def agent(store: Store, ops: Ops, a) -> None:
     task_id = store.item(Q(a.item))["task_id"] if "item" in a else T(a.task)
-    if runner_id := os.environ.get("AO_SESSION_ID"):
+    if runner_id := config.own_chat():
         own = store.one("SELECT task_id FROM session WHERE runner_id = ?", runner_id)
         if own and own["task_id"] != task_id:
             raise CabanaError(f"This chat belongs to T{own['task_id']}, not T{task_id}.")

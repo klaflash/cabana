@@ -18,7 +18,12 @@ def base_ref(project: Project) -> str:
 
 
 def create(project: Project, branch: str, folder: Path) -> None:
-    """A worktree on a new branch, which starts at the newest base branch."""
+    """A worktree on a new branch, which starts at the newest base branch. One that a lost chat
+    left behind is used again."""
+    if has_branch(project, branch):
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        git(project.path, "worktree", "add", str(folder), branch, timeout=ADD_SECONDS)
+        return
     if not local.no_remote(project.path):
         cloud.fetch(project.path, project.base)
     folder.parent.mkdir(parents=True, exist_ok=True)
@@ -26,8 +31,12 @@ def create(project: Project, branch: str, folder: Path) -> None:
     git(project.path, *args, timeout=ADD_SECONDS)
 
 
+def has_branch(project: Project, branch: str) -> bool:
+    return bool(git(project.path, "for-each-ref", f"refs/heads/{branch}").strip())
+
+
 def undo(project: Project, branch: str, folder: Path) -> None:
-    """Take back `create`, before any work was done there."""
+    """Take back `create` of a new branch, before any work was done there."""
     git(project.path, "worktree", "remove", "--force", str(folder), timeout=ADD_SECONDS)
     git(project.path, "branch", "-D", branch)
 

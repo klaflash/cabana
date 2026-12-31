@@ -192,6 +192,11 @@ cabana answered Q31 a
 
 If they only ask something about the question, answer here and leave it open.
 
+## Find out what happened in a chat
+
+When the user asks what an agent did or why, `cabana chat T12` says where the chats of a task are stored, its sub-agents'
+too. Search `messages.jsonl` first and open single tool calls only as needed. Answer the question. Do not paste the chat.
+
 ## Reply to a follow-up
 
 This is for a message that says "Follow-up on Q31". The user has not decided yet. Change no files. Answer only what they asked.

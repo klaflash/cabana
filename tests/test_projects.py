@@ -363,7 +363,7 @@ def test_adding_keeps_the_rest_of_the_config_file(cfg, tmp_path):
 
 @pytest.fixture
 def cabana(cfg, runner, monkeypatch):
-    monkeypatch.setattr(cli, "AoRunner", lambda cfg: runner)
+    monkeypatch.setattr(cli, "BothRunners", lambda cfg: runner)
 
     def run(*args):
         cli.run(cli.parser().parse_args(["project", "add", *map(str, args)]))

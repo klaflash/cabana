@@ -559,7 +559,7 @@ def test_card_status_and_failure(ops, task, tree, repo, sup, monkeypatch):
 def test_command_line(ops, task, tree, repo, monkeypatch, capsys):
     monkeypatch.delenv("AO_SESSION_ID", raising=False)
     monkeypatch.setattr(cli.config, "load", lambda: ops.cfg)
-    monkeypatch.setattr(cli, "AoRunner", lambda _: ops.runner)
+    monkeypatch.setattr(cli, "BothRunners", lambda _: ops.runner)
     monkeypatch.setattr("sys.stdin", io.StringIO(request(before_merge="Migrate.")))
 
     def run(*args):

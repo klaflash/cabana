@@ -52,6 +52,23 @@ class RunnerError(CabanaError):
     code: str | None = None  # the runner's own name for what went wrong
 
 
+class Partial(dict[str, SessionStatus]):
+    """The status of the chats that could be checked. `errors` says why others could not, by
+    runner. Their chats are missing here, but not gone."""
+
+    def __init__(self, statuses: dict[str, SessionStatus], errors: dict[str, str]):
+        super().__init__(statuses)
+        self.errors = errors
+
+    def hides(self, runner_id: str) -> bool:
+        return runner_of(runner_id) in self.errors
+
+
+def runner_of(runner_id: str) -> str:
+    """The `runner` setting that a chat was started with."""
+    return "acp" if runner_id.startswith("acp-") else "ao"
+
+
 class SessionLost(RunnerError):
     """This chat cannot be resumed. Continue in a new one."""
 
@@ -64,8 +81,13 @@ class Runner(Protocol):
     ) -> str: ...
     def send(self, runner_id: str, text: str) -> None: ...
     def status(self) -> dict[str, SessionStatus]: ...
-    def show(self, title: str, page: str) -> None: ...  # HTML in the chat this runs in
-    def subagents(self) -> list[Subagent]: ...
+    # The same for one chat. Raises if its runner cannot be reached.
+    def status_of(self, runner_id: str) -> SessionStatus: ...
+    # HTML in the chat this runs in. False: that chat cannot show any.
+    def show(self, title: str, page: str) -> bool: ...
+    def subagents(self, parent: str | None = None) -> list[Subagent]: ...  # of one chat, or all
+    # What each working chat does right now, by chat. Empty if the runner cannot tell.
+    def doing(self) -> dict[str, dict]: ...
     def costs(self) -> dict[str, Cost]: ...  # by chat, only those whose agent reports it
 
     # Called inside the parent's chat, which the runner wakes with the result.
@@ -77,7 +99,8 @@ class Runner(Protocol):
     def stop(self, runner_id: str) -> None: ...
     def resume(self, runner_id: str) -> None: ...
 
-    def url(self, project: Project, runner_id: str) -> str: ...  # opens the chat in the runner
+    # Opens the chat in the runner. None if it cannot be opened.
+    def url(self, project: Project, runner_id: str) -> str | None: ...
 
     # Used only when a lost chat is replaced or reported.
     def discard(self, runner_id: str) -> None: ...

@@ -413,7 +413,7 @@ def saved(ops, task, tree, server):
 def test_the_lead_saves_how_one_finds_the_other(ops, task, saved, monkeypatch, capsys):
     assert f"cabana finds T{task} PROJECT OTHER HOW" in ops.open_repo(task, "api")
     before = saved.read_text()
-    monkeypatch.setattr(cli, "AoRunner", lambda cfg: ops.runner)
+    monkeypatch.setattr(cli, "BothRunners", lambda cfg: ops.runner)
     cli.run(cli.parser().parse_args(["finds", f"T{task}", "app", "api", "API_DIR"]))
     assert "recorded as D1" in capsys.readouterr().out
     line = '\nfinds = {api = "API_DIR"}\n'
