@@ -12,7 +12,7 @@ from itertools import zip_longest
 
 from cabana.ops import Ops
 from cabana.store import Store, automatic
-from cabana.workflows import Catalog, Step, checks_step
+from cabana.workflows import Catalog, Step
 
 UNSIZED = (Step("Build", "builder"),)  # until the workflow is known, or if its file is gone
 YOURS = "Your approval"
@@ -59,8 +59,9 @@ def where(store: Store, t, steps: tuple[Step, ...], agents: list[dict]) -> int:
     if steps[reached].ask and not any(
         i["kind"] == "decision"
         and i["answered_at"] > (last["started_at"] or "")
-        # Neither was it about the result if it added a project, or changed an older decision.
-        and not {"project", "reverses"} & json.loads(i["payload"] or "{}").keys()
+        # Neither was it about the result if it added a project, was about a check, or changed an
+        # older decision.
+        and not {"project", "check", "reverses"} & json.loads(i["payload"] or "{}").keys()
         for i in store.answered(t["id"])
     ):
         return max(told, reached)  # the lead reads the result and asks you about it
@@ -200,8 +201,8 @@ def steps_of(ops: Ops, t, agents: list[dict], line: str) -> list[dict]:
     if changing:
         landed = json.loads(pushes[-1]["payload"] or "{}").get("over")
         out.append(by_lead(end + FIX, "Next part" if landed else "Make changes"))
-    if project := ops.checked(t):
-        out.append(by_lead(end + TESTS, checks_step(project)))
+    if name := ops.checks_step(t):
+        out.append(by_lead(end + TESTS, name))
     alone = any(automatic(i) for i in items) or (over and pushes and automatic(pushes[-1]))
     out.append(by_lead(end + APPROVAL, BY_ITSELF if alone else YOURS))
     return out

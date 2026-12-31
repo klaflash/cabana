@@ -13,7 +13,19 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from cabana import automerge, cloud, config, forge, local, projects, prompts, proof, repos, revert
+from cabana import (
+    automerge,
+    cloud,
+    config,
+    forge,
+    gate,
+    local,
+    projects,
+    prompts,
+    proof,
+    repos,
+    revert,
+)
 from cabana.config import FAST_MODE, CabanaError, Config, Project, agents_known, locked
 from cabana.runner import chats
 from cabana.runner.base import (
@@ -29,7 +41,7 @@ from cabana.runner.base import (
 from cabana.runner.cursor_cloud import CursorCloud
 from cabana.store import Store, automatic, now, older_than
 from cabana.visuals import chat_page
-from cabana.workflows import Catalog, checks_step
+from cabana.workflows import Catalog, Step, Workflow
 from cabana.worktree import block_push, git, keep_fast, worktree_for
 
 VISUALS = (".html", ".png", ".svg")
@@ -184,18 +196,128 @@ class Ops:
         now_on = self.files(task_id).workflows.get(t["workflow"])
         if now_on and now_on.proves and name != now_on.name and proof.runs(self.store, task_id):
             raise CabanaError(f"T{task_id} has been checked, so it stays on {now_on.name}.")
+        if now_on and name != now_on.name and not revert.running(self.store, t):
+            for s in gate.checked(now_on):
+                if any(not r["passed"] for r in gate.runs(self.store, task_id, s)):
+                    raise CabanaError(f"T{task_id} failed {s.name}, so it stays on {now_on.name}.")
         self.store.choose_workflow(task_id, name)
         return prompts.instructions(flow, task_id)
 
     def step(self, task_id: int, name: str) -> None:
         """The lead begins a step that cabana cannot see by itself."""
-        chosen = self.store.task(task_id)["workflow"]
-        if not chosen:
-            raise CabanaError(f"Choose the workflow first, with `cabana workflow T{task_id} NAME`.")
-        steps = [s.name for s in self.files(task_id).workflow(chosen).steps]
+        t = self.store.task(task_id)
+        flow = self._flow(t)
+        steps = [s.name for s in flow.steps]
         if name not in steps:
-            raise CabanaError(f"Unknown step '{name}'. {chosen} has: {', '.join(steps)}.")
+            raise CabanaError(f"Unknown step '{name}'. {flow.name} has: {', '.join(steps)}.")
+        self._refuse_past_a_check(t, flow, steps.index(name))
         self.store.event(task_id, "step", name)
+
+    def _flow(self, t) -> Workflow:
+        if not t["workflow"]:
+            raise CabanaError(f"Choose the workflow first, with `cabana workflow T{t['id']} NAME`.")
+        return self.files(t["id"]).workflow(t["workflow"])
+
+    def _refuse_past_a_check(self, t, flow: Workflow, n: int) -> None:
+        """The lead begins the workflow's step number `n`."""
+        first = gate.first_unsettled(self.store, t["id"], flow)
+        if first is not None and n > first and not revert.running(self.store, t):
+            step = flow.steps[first]
+            raise CabanaError(
+                f"{step.name} has not passed yet. Commit, then run `{gate.command(t['id'], step)}`."
+            )
+
+    def check(self, task_id: int, name: str) -> str:
+        """Run the check of a step that the lead has done. Returns what to tell the lead, or raises
+        with the end of the output."""
+        t = self._named_task(task_id)
+        if t["cloud"]:
+            raise CabanaError("cabana runs the checks of a cloud task at its push request.")
+        flow = self._flow(t)
+        known = ", ".join(s.name for s in gate.checked(flow)) or "none"
+        step = next((s for s in flow.steps if s.name == name), None)
+        if not step:
+            raise CabanaError(f"Unknown step '{name}'. The steps with a check: {known}.")
+        if not step.check:
+            raise CabanaError(f"{name} has no check. The steps with one: {known}.")
+        if revert.running(self.store, t):
+            return "A revert needs no checks. Go on."
+        if gate.skipped(self.store, task_id, step):
+            raise CabanaError(f"The user skipped {name}. Go on.")
+        if any(i["kind"] == "decision" for i in self.store.open_items(task_id)):
+            raise CabanaError(f"T{task_id} has an open question. End your turn.")
+        chat = self.store.session(task_id)
+        commits = self._commits(t, "Commit it first, so that what is checked is what you push")
+        if gate.passed(self.store, task_id, step, commits):
+            return f"{name} already passed at this commit. Go on."
+        then = f"Fix the cause, commit and run `{gate.command(task_id, step)}` again."
+        self._run_step(t, chat, step, self._folders(t), commits, name, then)
+        return f"{name} passed. Go on."
+
+    def _run_step(
+        self,
+        t,
+        chat,
+        step: Step,
+        folders: dict[str, Path],
+        commits: dict[str, str],
+        what: str,
+        then: str,
+    ) -> None:
+        """Run a step's check and save the result. If it fails, raise `gate.CheckFailed` with `then`,
+        or ask the user after the last try. `chat` is the one that wanted it, as it was then."""
+        task_id = t["id"]
+        if t["project"] not in folders:
+            raise CabanaError(f"{what}: no worktree has T{task_id}'s branch.")
+        env = None
+        if len(folders) > 1:
+            env = repos.variables(self.cfg.project(t["project"]), folders)
+        failed = None
+        try:
+            run_check(folders[t["project"]], step.check, env, what, "")
+        except CabanaError as e:
+            failed = str(e)
+        self._still_on(task_id, chat)
+        saved = {"step": step.name, "command": step.check, "passed": not failed, "commits": commits}
+        if not failed:
+            self._unchanged(folders, commits, "The check left it", f"{what}. ")
+            with self.store.tx():
+                self._still_on(task_id, chat)
+                self.store.event(task_id, "check", json.dumps(saved | {"output": ""}))
+            return
+        first, more, output = failed.partition("\n")
+        said = first.strip().removeprefix(f"{what}: ")
+        output = output if more else said  # over the time limit, which leaves no output
+        item = None
+        with self.store.tx():
+            self._still_on(task_id, chat)
+            self.store.event(task_id, "check", json.dumps(saved | {"output": output}))
+            n = gate.failures(self.store, task_id, step)
+            if n >= step.tries:
+                self.store.withdraw(task_id, "decision")
+                item = self.store.add_item(
+                    task_id,
+                    "decision",
+                    f"{step.name} failed" + (f" {n} times" if n > 1 else ""),
+                    prompts.check_brief(step.check, output),
+                    payload=json.dumps({"check": {"step": step.name, "command": step.check}}),
+                    options=prompts.check_options(step),
+                )
+                self.store.end_turn(task_id)
+        text = f"{what}, try {n} of {step.tries}: {said}"
+        shown = f"\n{output}" if more and output else ""
+        if item:
+            text += f"{shown}\nThe user was asked as Q{item}. End your turn now."
+        else:
+            text += f" {then}{shown}"
+        raise gate.CheckFailed(text, item)
+
+    def _still_on(self, task_id: int, chat) -> None:
+        """Raises if you ended the task, or stopped or replaced its chat, since `chat` was read."""
+        self._agent_task(task_id)
+        s = self.store.session(task_id)
+        if chat and (s["id"], s["stops"]) != (chat["id"], chat["stops"]):
+            raise CabanaError(prompts.STOPPED)  # also if you wrote to it again since
 
     def parts(self, task_id: int, text: str) -> int:
         """The lead split a step into parts, one `ROUND: name` per line. This replaces an earlier
@@ -549,11 +671,20 @@ class Ops:
         folder = self._folders(t).get(name) if self.store.repos(t["id"]) else None
         return f"{name}, in {folder}" if folder else ""
 
-    def checked(self, t) -> Project | None:
-        """The project whose commands name the step in which cabana runs the checks."""
+    def checks_step(self, t) -> str | None:
+        """What the step before your approval is called, in which cabana runs the commands. None if
+        there are none."""
         names = [t["project"], *(r["project"] for r in self.store.repos(t["id"]))]
         found = [p for n in names if (p := self.cfg.projects.get(n)) and (p.test or p.lint)]
-        return next((p for p in found if p.test), found[0] if found else None)
+        if found:
+            return "Run tests" if any(p.test for p in found) else "Run lint"
+        return "Run checks" if self._gated(t) else None
+
+    def _gated(self, t) -> tuple[Step, ...]:
+        """The steps with a check that the task must pass. A revert needs none."""
+        if revert.running(self.store, t):
+            return ()
+        return gate.checked(self.files(t["id"]).workflows.get(t["workflow"]))
 
     def open_repo(self, task_id: int, name: str) -> str:
         """Give the lead a folder in another project's repository. Returns what it must know."""
@@ -1004,14 +1135,36 @@ class Ops:
         added = self._add_requested(item_id, text)
         with self.store.tx():
             item = self._open_item(item_id)
+            task_id = item["task_id"]
             full = prompts.option_text(item, text)
             self.store.set("item", item_id, state="answered", answer=full, answered_at=now())
-            told = prompts.answer(item, full, added)
-            self.store.add_message(item["task_id"], "answer", told, item_id)
-            self.store.release(item["task_id"])
-            if landed:
-                self._tell_landed(item, landed)
-            self._activate(item["task_id"])
+            check = json.loads(item["payload"] or "{}").get("check")
+            stops = check and gate.picked(self.store.item(item_id)) == "c"
+            if stops:
+                if self.store.session(task_id):
+                    self.store.halt(task_id)
+            else:
+                told = (
+                    self._check_answer(item_id, check)
+                    if check
+                    else prompts.answer(item, full, added)
+                )
+                self.store.add_message(task_id, "answer", told, item_id)
+                self.store.release(task_id)
+                if landed:
+                    self._tell_landed(item, landed)
+                self._activate(task_id)
+        if stops and not self.store.task(task_id)["cloud"]:  # there, its turn is over
+            self.cut_off(task_id)
+
+    def _check_answer(self, item_id: int, check: dict) -> str:
+        """What the agent hears once you answered the card about a failed check."""
+        item = self.store.item(item_id)
+        t = self.store.task(item["task_id"])
+        steps = gate.checked(self.files(t["id"]).workflows.get(t["workflow"]))
+        same = (s for s in steps if (s.name, s.check) == (check["step"], check["command"]))
+        step = next(same, Step(check["step"], check=check["command"]))
+        return prompts.check_answer(item, step, bool(t["cloud"]))
 
     def _add_requested(self, item_id: int, text: str) -> str | None:
         """Add the project that the agent asked for, if you picked that. Returns its name. If it
@@ -1921,6 +2074,9 @@ class Ops:
             if busy and other in clash:
                 raise CabanaError(f"{other} is still running. End your turn and wait for it.")
         flow = files.workflows.get(t["workflow"])
+        at = next((n for n, s in enumerate(flow.steps if flow else ()) if s.role == role), None)
+        if at is not None:
+            self._refuse_past_a_check(t, flow, at)
         splits = flow and any(s.parts and s.role == does.name for s in flow.steps)
         if worktree and splits and not self.store.events(task_id, "parts"):
             raise CabanaError(
@@ -1933,10 +2089,12 @@ class Ops:
         project = self._setup(t)
         run, checks = None, ""
         if does.proves:
-            commits = {}
-            for name, tree in self._folders(t).items():
-                self._clean(tree, "Commit it first, so that what is checked is what you push")
-                commits[name] = git(tree, "rev-parse", "HEAD").strip()
+            commits = self._commits(t, "Commit it first, so that what is checked is what you push")
+            for s in self._gated(t) if at is not None else ():  # all come before it
+                if not gate.settled(self.store, task_id, s, commits):
+                    raise CabanaError(
+                        f"{s.name} has not passed at this commit. Run `{gate.command(task_id, s)}`."
+                    )
             run, failed = proof.next_run(self.store, task_id, folder, commits)
             file = proof.path(folder, run["n"])
             file.unlink(missing_ok=True)
@@ -2018,6 +2176,11 @@ class Ops:
                 raise CabanaError(
                     f"Q{item_id} adds a project. Tell the user to answer it in cabana, then end your turn."
                 )
+            if "check" in json.loads(item["payload"] or "{}"):
+                raise CabanaError(
+                    f"Q{item_id} is about a failed check. Tell the user to answer it in cabana, then "
+                    "end your turn."
+                )
             task_id = item["task_id"]
             self._agent_task(task_id)
             full = prompts.option_text(item, text)
@@ -2036,13 +2199,33 @@ class Ops:
     def done_step(self, task_id: int, summary: str) -> int:
         if not summary.strip():
             raise CabanaError("The summary is empty.")
+        left = self._not_passed(self.store.task(task_id))
         with self.store.tx():
             t = self._named_task(task_id)
+            self._refuse_while_asked(task_id)
             self.store.withdraw(task_id, "finished", "decision", "push")
             self._in_use(task_id)
             self.store.set("task", task_id, summary=summary)
             self.store.end_turn(task_id)
-            return self.store.add_item(task_id, "finished", f"Finished: {t['title']}", summary)
+            brief = f"{summary}\n\nDid not pass: {', '.join(left)}." if left else summary
+            return self.store.add_item(task_id, "finished", f"Finished: {t['title']}", brief)
+
+    def _not_passed(self, t) -> list[str]:
+        """The checks that neither passed at the current commits nor were skipped."""
+        if not (steps := self._gated(t)):
+            return []
+        commits = None
+        if not t["cloud"]:  # there, they are not known here, so any pass counts
+            try:
+                commits = {n: self._head(tree) for n, tree in self._folders(t).items()}
+            except CabanaError:  # a folder is gone
+                commits = {}
+        return [s.name for s in steps if not gate.settled(self.store, t["id"], s, commits)]
+
+    def _refuse_while_asked(self, task_id: int) -> None:
+        """A failed check waits for you, and the agent must not get around that card."""
+        if item := gate.waiting(self.store, task_id):
+            raise CabanaError(f"Q{item['id']} waits for the user. End your turn.")
 
     def request_push(self, task_id: int, raw: str) -> int:
         try:
@@ -2074,6 +2257,7 @@ class Ops:
             raise CabanaError("Push request rejected: " + "; ".join(problems) + ".")
         visual = visual_path(q.get("visual"))
         t = self._named_task(task_id)
+        self._refuse_while_asked(task_id)
         chat = self.store.session(task_id)
         several = self._which_repo(t, name, last)
         name, more = name or t["project"], last is False
@@ -2091,7 +2275,7 @@ class Ops:
             ruling = automerge.verdict(judged, name, q.get("automerge")) if judged else None
         with self._tree(t, q) as tree:
             self._clean(tree, "Commit or remove it, then retry", REJECTED)
-            commit = git(tree, "rev-parse", "HEAD").strip()
+            commit = self._head(tree)
             alone = local.no_remote(project.path)
             size = diff_size(tree, project.base, alone)
             if not size["files"]:
@@ -2100,11 +2284,16 @@ class Ops:
                 )
             proven = self._proof(t, name, commit)
             checks = [("Tests", c) for c in project.test] + [("Lint", c) for c in project.lint]
+            folders, commits = {name: tree}, {name: commit}
+            gated = self._gated(t)
+            if gated and not t["cloud"]:
+                folders = self._folders(t)
+                commits = self._commits(t, "Commit or remove it, then retry", REJECTED)
+            due = [s for s in gated if not gate.settled(self.store, task_id, s, commits)]
             session = self.store.session(task_id)
-            if session and checks:
+            if session and (checks or due):
                 self.store.set("session", session["id"], checks_pid=os.getpid())  # shown as a step
-                step = checks_step(self.checked(t) or project)
-                self.store.stage(task_id, step)  # may end before the next tick
+                self.store.stage(task_id, self.checks_step(t) or "")  # may end before the next tick
             try:
                 if t["cloud"]:  # the folder is new
                     for command in project.setup:
@@ -2112,14 +2301,15 @@ class Ops:
                 env = repos.variables(project, self._folders(t)) if several else None
                 for _, command in checks:
                     run_check(tree, command, env)
+                left = "The test or lint commands left it"
+                self._unchanged({name: tree}, {name: commit}, left, REJECTED)
+                for s in due:
+                    what = f"Push request rejected: {s.name}"
+                    then = "Fix the cause, commit and request the push again."
+                    self._run_step(t, chat, s, folders, commits, what, then)
             finally:
                 if session:
                     self.store.set("session", session["id"], checks_pid=None)
-            self._clean(tree, "The test or lint commands left it", REJECTED)
-            if git(tree, "rev-parse", "HEAD").strip() != commit:
-                raise CabanaError(
-                    "Push request rejected: the branch moved during the tests. Retry."
-                )
             payload = {
                 "commit": commit,
                 "checks": list(dict.fromkeys(n for n, _ in checks)),
@@ -2137,12 +2327,9 @@ class Ops:
             if more:
                 payload["more"] = True
         with self.store.tx():
-            current = self._agent_task(task_id)  # you may have marked it done during the tests
-            if revert.running(self.store, current):
+            self._still_on(task_id, chat)  # you may have marked it done during the tests
+            if revert.running(self.store, self.store.task(task_id)):
                 payload["reverts"] = True
-            s = self.store.session(task_id)
-            if chat and (s["id"], s["stops"]) != (chat["id"], chat["stops"]):
-                raise CabanaError(prompts.STOPPED)  # also if you wrote to it again since
             self.store.withdraw(task_id, "finished", "decision", "push", "stopped")
             self.store.withdraw_ready(task_id)
             self._in_use(task_id)
@@ -2206,6 +2393,27 @@ class Ops:
     def _clean(self, tree: Path, hint: str, what: str = "") -> None:
         if changes := git(tree, "status", "--porcelain").rstrip():
             raise CabanaError(f"{what}There is uncommitted work. {hint}.\n{changes[:1000]}")
+
+    @staticmethod
+    def _head(tree: Path) -> str:
+        return git(tree, "rev-parse", "HEAD").strip()
+
+    def _commits(self, t, hint: str, what: str = "") -> dict[str, str]:
+        """The commit of each of the task's folders. Raises if one has uncommitted work."""
+        out = {}
+        for name, tree in self._folders(t).items():
+            self._clean(tree, hint, what)
+            out[name] = self._head(tree)
+        return out
+
+    def _unchanged(
+        self, folders: dict[str, Path], commits: dict[str, str], left: str, what: str
+    ) -> None:
+        """Raises if commands that ran in these folders changed something. `left` says which did."""
+        for name, tree in folders.items():
+            self._clean(tree, left, what)
+            if self._head(tree) != commits[name]:
+                raise CabanaError(f"{what}The branch moved during the tests. Retry.")
 
     def _agent_task(self, task_id: int):
         t = self.store.task(task_id)

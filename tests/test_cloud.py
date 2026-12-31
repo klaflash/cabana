@@ -855,3 +855,102 @@ def test_a_workflow_with_a_verifier_does_not_run_there(world, monkeypatch, sup):
     )
     with pytest.raises(CabanaError, match="does not run in the cloud"):
         world.ops.choose_workflow(world.task, "verified")
+
+
+# Checks of the workflow's steps
+
+
+CHECK = "echo looking; test -e fixed"
+
+
+def with_check(world, tries=2, **kw):
+    path = world.ops.cfg.home / "workflows" / "ship.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = f"  - Build\n  - Verify (check: {CHECK}, tries: {tries})\n"
+    path.write_text(f"---\ndescription: Ship\nsteps:\n{lines}---\nDo it.\n")
+    project(world, test=[], lint=[], **kw)
+    return world.start(workflow="ship")
+
+
+def last(world):
+    return world.agent.runs[-1]["text"]
+
+
+def test_a_failed_check_is_no_rejected_report(world):
+    task = with_check(world, tries=4)
+    for bad in range(2):
+        world.end({"kind": "nonsense"})
+        world.watch.round()
+        assert world.session["rejected"] == bad + 1
+    for n in range(1, 4):
+        world.end(world.push(world.commit(text=str(n))))
+        assert world.session["rejected"] == 2 and not world.store.open_items(task)
+        world.watch.round()
+        assert f"Verify, try {n} of 4: `{CHECK}` failed." in last(world)
+        assert "looking" in last(world) and "report was rejected" not in last(world)
+    world.end(world.push(world.commit(text="4")))
+    assert world.cards() == [("decision", "Verify failed 4 times")]
+    assert not world.store.pending(task) and world.session["status"] == SessionStatus.IDLE
+    runs = len(world.agent.runs)
+    world.watch.round()
+    assert len(world.agent.runs) == runs
+
+
+def failed(world, tries=1):
+    """The card after the last try."""
+    with_check(world, tries)
+    world.end(world.push())
+    return world.store.open_items(world.task)[0]["id"]
+
+
+def test_try_again_reaches_the_agent(world):
+    q = failed(world)
+    option = prompts.option_text(world.store.item(q), "a")
+    world.ops.answer(q, f"{option}\n\nLook at the clock")
+    world.watch.round()
+    assert "Look at the clock" in last(world) and "You have 1 more try." in last(world)
+    assert "commit, push and request the push again" in last(world)
+    assert "run `cabana check" not in last(world)
+    world.end(world.push(world.head()))  # the same commit runs again, because it failed
+    assert world.cards() == [("decision", "Verify failed")]
+    world.ops.answer(world.store.open_items(world.task)[0]["id"], "a")
+    world.watch.round()
+    world.end(world.push(world.commit("fixed")))
+    assert world.cards() == [("push", "Add a login page")]
+
+
+def test_a_skipped_check_lets_the_push_through(world):
+    world.ops.answer(failed(world), "b")
+    world.watch.round()
+    assert "the user skips Verify" in last(world)
+    world.end(world.push(world.head()))
+    assert world.cards() == [("push", "Add a login page")]
+
+
+def test_stop_sends_nothing_until_you_write(world):
+    q = failed(world)
+    world.ops.answer(q, "c")
+    world.watch.round()
+    assert not world.store.pending(world.task) and world.session["stopped"]
+    assert not any(path.endswith("/cancel") for _, path in world.cursor.asked)
+    runs = len(world.agent.runs)
+    world.ops.note(world.task, "Go on")
+    world.watch.round()
+    assert len(world.agent.runs) == runs + 1 and "Go on" in last(world)
+
+
+def test_a_check_runs_in_the_fresh_folder(world):
+    seen = world.work.parent / "seen"
+    with_check(world, setup=[f"pwd > {seen}"])
+    folder = world.ops.cfg.home / "files" / f"T{world.task}" / "checks"
+    world.end(world.push())
+    assert seen.read_text().strip().endswith(f"T{world.task}/checks") and not folder.exists()
+    with pytest.raises(CabanaError, match="at its push request"):
+        world.ops.check(world.task, "Verify")
+
+
+def test_the_cloud_prompt_leaves_out_the_command(world):
+    with_check(world)
+    text = world.agent.body["prompt"]["text"]
+    assert "`cabana step`, `cabana check`, `cabana parts`" in text
+    assert "cabana runs the checks itself when you send" in text

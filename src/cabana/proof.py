@@ -4,6 +4,7 @@ It saves a checklist with evidence. A push request needs one for its commit, and
 import json
 from pathlib import Path
 
+from cabana import prompts
 from cabana.config import CabanaError
 from cabana.store import Store
 from cabana.workflows import Role
@@ -92,7 +93,8 @@ def next_run(store: Store, task_id: int, folder: Path, commits: dict) -> tuple[d
         raise CabanaError("This commit has been checked. Request the push.")
     failed = [i for i in items if i["result"] == "fail"]
     # What you said since then can ask for more than the failed items.
-    said = [i["answered_at"] or "" for i in store.answered(task_id)]
+    answered = [i for i in store.answered(task_id) if not prompts.only_an_option(i)]
+    said = [i["answered_at"] or "" for i in answered]
     said += [m["created_at"] for m in store.notes(task_id)]
     if before["kind"] == "recheck" or not failed or max(said, default="") > before["at"]:
         return run, []

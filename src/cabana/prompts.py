@@ -8,7 +8,7 @@ from pathlib import Path
 from cabana import gate, local
 from cabana.config import CabanaError, Project
 from cabana.store import NAME_LIMIT, Store
-from cabana.workflows import Catalog, Role, Workflow
+from cabana.workflows import Catalog, Role, Step, Workflow
 
 RULES = "Use the cabana-protocol skill. Report only through the cabana command, then end your turn."
 
@@ -116,6 +116,17 @@ def subagent(
     )
 
 
+def only_an_option(item) -> bool:
+    """You answered the card about a failed check without a word of your own, so it asks for nothing
+    new."""
+    said = item["answer"] or ""
+    return (
+        "check" in json.loads(item["payload"] or "{}")
+        and gate.picked(item) is not None
+        and not said.partition("\n\n")[2].strip()
+    )
+
+
 def asked(store: Store, task_id: int) -> str:
     """Everything the user said they want, in their own words and each under its code."""
     t = store.task(task_id)
@@ -124,7 +135,7 @@ def asked(store: Store, task_id: int) -> str:
     changed = {json.loads(i["payload"] or "{}").get("reverses") for i in answered}
     for i in answered:
         approved = i["kind"] == "push" and i["answer"].startswith(("Approved. ", "Merged into "))
-        if i["id"] in changed or approved:
+        if i["id"] in changed or approved or only_an_option(i):
             continue
         said = f"## Q{i['id']}\nThe agent: {i['title']}\n{i['brief']}\n\nThe user: {i['answer']}"
         out.append((i["answered_at"], said))
@@ -338,6 +349,64 @@ def _code(text: str) -> str:
     """Text as Markdown code, also if it has backticks itself."""
     ticks = "`" * (max(map(len, re.findall("`+", text)), default=0) + 1)
     return f"{ticks} {text} {ticks}" if "`" in text else f"`{text}`"
+
+
+def _more_tries(step: Step) -> str:
+    return "1 more try" if step.tries == 1 else f"{step.tries} more tries"
+
+
+def check_options(step: Step) -> list[dict]:
+    texts = (
+        ("Try again", f"The agent gets your note and {_more_tries(step)}."),
+        (
+            "Skip this check",
+            "It no longer runs in this task. The push card says so and always asks you.",
+        ),
+        (
+            "Stop the task",
+            "The agent stops. The branch and folder stay, and a message from you starts it again.",
+        ),
+    )
+    return [
+        {"key": k, "label": label, "detail": detail, "recommended": k == "a", "visual": None}
+        for k, (label, detail) in zip("abc", texts, strict=True)
+    ]
+
+
+BRIEF_LINES, BRIEF_CHARACTERS = 15, 1500  # of a failed check's output, on its card
+
+
+def check_brief(command: str, output: str) -> str:
+    """The card's text for a check that failed too often."""
+    end = "\n".join(output.strip().splitlines()[-BRIEF_LINES:])[-BRIEF_CHARACTERS:].strip("\n")
+    failed = f"The command {_code(command)} still fails."
+    if not end:
+        return f"{failed} It printed nothing."
+    fence = "`" * max(3, *(len(x) + 1 for x in re.findall("`+", end)), 3)
+    return f"{failed} The end of its output:\n\n{fence}\n{end}\n{fence}"
+
+
+def check_answer(item, step: Step, cloud: bool) -> str:
+    """Your answer to the card about a failed check, unless you stopped the task with it. Your own
+    words count as a note to try again."""
+    key, note = gate.picked(item), item["answer"]
+    if key:
+        note = note.partition("\n\n")[2].strip()
+    if key == "b":
+        said = (
+            f"Q{item['id']}: the user skips {step.name} for the rest of this task. Do not run it. "
+            "Go on with the next step."
+        )
+        return "\n\n".join(x for x in (said, note, RULES) if x)
+    said = (
+        f"Q{item['id']}: the user wants you to try {step.name} again. You have {_more_tries(step)}."
+    )
+    how = (
+        "commit, push and request the push again"
+        if cloud
+        else f"commit and run {_code(gate.command(item['task_id'], step))}"
+    )
+    return "\n\n".join(x for x in (said, note, f"Fix the cause, {how}.", RULES) if x)
 
 
 def project_brief(why: str, path: str, p: dict) -> str:

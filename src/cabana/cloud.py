@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from cabana import forge, prompts
 from cabana.config import REPO, CabanaError, Project, locked
+from cabana.gate import CheckFailed
 from cabana.runner.base import RunnerError, SessionLost, SessionStatus
 from cabana.runner.cursor_cloud import Helper, KeyRefused, Refused
 from cabana.store import now, older_than, parse_id
@@ -56,7 +57,8 @@ These commands become extra fields of the report:
   There is no `--worktree` here, so run sub-agents that change files one after another.
 - `cabana repo` and `cabana request-project`: not possible here. This task changes one repository. If another must
   change too, say so with `ask` or `tell`, so that the user can start a task for it on their computer.
-- `cabana step`, `cabana parts`, `cabana finds`, `cabana context` and `cabana answered`: leave them out.
+- `cabana step`, `cabana check`, `cabana parts`, `cabana finds`, `cabana context` and `cabana answered`: leave them out.
+  cabana runs the checks itself when you send `"request-push"`. If one fails, you get its output as the next message.
 
 Work on the branch that is checked out. Never create or switch branches, never touch the base branch, never open
 a pull request. Unlike the text below says, you DO push: commit, then push this branch before you end any turn in
@@ -627,6 +629,14 @@ class Watch:
             self.store.set("session", s["id"], status=SessionStatus.IDLE, status_at=now())
         except RunnerError:  # The server could not be reached. The same turn is read again
             raise
+        except CheckFailed as e:  # the report was right in form, so it is not a rejected one
+            if e.item:  # the card ended the turn
+                self.store.set("session", s["id"], status=SessionStatus.IDLE, status_at=now())
+                return
+            with self.store.tx():
+                if self._current(s):
+                    self._idle(s)
+                    self.store.add_message(s["task_id"], "nudge", str(e))
         except CabanaError as e:
             if s["rejected"] >= REJECTIONS:
                 said = text.strip()[-SHOWN:] or "Nothing."

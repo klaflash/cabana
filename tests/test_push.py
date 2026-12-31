@@ -11,7 +11,7 @@ from conftest import sh
 from fastapi.testclient import TestClient
 from test_cabana import question
 
-from cabana import cli
+from cabana import cli, gate
 from cabana.config import CabanaError
 from cabana.runner.base import RunnerError, SessionStatus
 from cabana.web.app import create_app, view
@@ -610,3 +610,78 @@ def test_a_reopened_task_keeps_its_branch(ops, task, in_use, repo, tmp_path):
     sh("git", "worktree", "remove", str(tmp_path / "still-here"), cwd=repo)
     ops.clear_branches()
     assert has(in_use, repo)
+
+
+# Checks of the workflow's steps
+
+
+@pytest.fixture
+def gated(ops, task, tree):
+    """The task's workflow has a check that passes once `fixed` is committed."""
+    from test_workflows import put, steps
+
+    def use(*lines):
+        put(ops._kept_files(task), "workflows/ship.md", steps(*lines))
+        ops.store.set("task", task, workflow="ship")
+
+    use("Build", "Verify (check: echo looking; test -e fixed, tries: 2)")
+    return use
+
+
+def add(tree, name, text="x"):
+    path = tree / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    sh("git", "add", ".", cwd=tree)
+    sh("git", "commit", "-m", name, cwd=tree)
+
+
+def ran(ops, task):
+    return [json.loads(e["body"])["passed"] for e in ops.store.events(task, "check")]
+
+
+def test_a_push_request_runs_what_has_not_passed_at_its_commit(ops, task, tree, gated):
+    add(tree, "fixed")
+    ops.request_push(task, request())  # the lead never ran it
+    assert ran(ops, task) == [True]
+    ops.request_push(task, request())
+    assert ran(ops, task) == [True]
+    add(tree, "more")
+    ops.check(task, "Verify")
+    ops.request_push(task, request())
+    assert ran(ops, task) == [True, True]
+    add(tree, "again")
+    ops.request_push(task, request())
+    assert ran(ops, task) == [True, True, True]
+
+
+def test_a_check_that_fails_there_is_a_try_too(ops, task, tree, gated):
+    with pytest.raises(gate.CheckFailed) as e:
+        ops.request_push(task, request())
+    assert str(e.value) == (
+        "Push request rejected: Verify, try 1 of 2: `echo looking; test -e fixed` failed. "
+        "Fix the cause, commit and request the push again.\nlooking"
+    )
+    ops.ask(task, question())  # the only open question a push request can meet
+    with pytest.raises(gate.CheckFailed) as e:
+        ops.request_push(task, request())
+    [card] = ops.store.open_items(task)
+    assert card["id"] == e.value.item and card["title"] == "Verify failed 2 times"
+    assert not ops.store.session(task)["checks_pid"]
+    with pytest.raises(CabanaError, match="waits for the user"):
+        ops.request_push(task, request())
+    assert ran(ops, task) == [False, False]
+
+
+def test_the_projects_own_tests_come_first(ops, task, tree, gated):
+    configure(ops, test=["false"])
+    with pytest.raises(CabanaError, match="`false` failed"):
+        ops.request_push(task, request())
+    assert ran(ops, task) == []
+
+
+def test_a_project_without_tests_shows_its_checks(ops, task, tree, gated):
+    configure(ops, test=[], lint=[])
+    add(tree, "fixed")
+    ops.request_push(task, request())
+    assert [e["body"] for e in ops.store.events(task, "stage")] == ["Run checks"]

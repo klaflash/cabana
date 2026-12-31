@@ -39,11 +39,6 @@ class Step:
     tries: int = 3  # failures in a row before you are asked
 
 
-def checks_step(project) -> str:
-    """What the step before your approval is called."""
-    return "Run tests" if project.test else "Run lint"
-
-
 def listed(names) -> str:
     """Names as part of a sentence: "web, api and docs"."""
     *first, last = names
