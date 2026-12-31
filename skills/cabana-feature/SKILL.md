@@ -45,6 +45,10 @@ workflow has several steps in a row that you do yourself, report each one after 
 cabana step T12 "Write the draft"
 ```
 
+## Skills
+
+A step can name an installed skill. The rules about it in the workflow's instructions win over what the skill says.
+
 ## Checks
 
 If the workflow lists checks, `cabana` runs a command for those steps, and you cannot go past one until it

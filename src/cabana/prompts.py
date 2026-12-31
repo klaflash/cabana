@@ -7,6 +7,7 @@ from pathlib import Path
 
 from cabana import gate, local
 from cabana.config import CabanaError, Project
+from cabana.skills import Skill
 from cabana.store import NAME_LIMIT, Store
 from cabana.workflows import Catalog, Role, Step, Workflow
 
@@ -83,9 +84,11 @@ def subagent(
     worktree: bool = False,
     repos: list[str] | None = None,
     proof: str = "",
+    skill: str = "",
 ) -> str:
     """The whole brief. A subagent knows nothing else about the task. `repos` describes each
-    repository, if the task has several. `proof` is what only a role that tests the result gets."""
+    repository, if the task has several. `proof` is what only a role that tests the result gets, and
+    `skill` is `helper_skill`, for a step that names one."""
     checks = ", ".join(f"`{c}`" for c in [*project.test, *project.lint]) or "none configured"
     place = (
         "in your own worktree and branch, while others may change other parts in theirs. Commit "
@@ -111,6 +114,8 @@ def subagent(
         where += "\n\nThe task changes several repositories:\n" + "\n".join(repos)
     if proof:
         rules += f"\n\n{proof}"
+    if skill:
+        rules += f"\n\n{skill}"
     return "\n\n".join(
         [role.text, rules, where, context(store, task_id), f"# Your job\n{job.strip()}"]
     )
@@ -174,9 +179,79 @@ fails, fix the cause, commit and run it again. Never weaken, skip or delete a te
 make it pass. After the last try cabana asks the user: end your turn."""
 
 
-def instructions(flow: Workflow, task_id: int) -> str:
-    """What the workflow's file says, and its checks. TASK stands for the task in its commands."""
+READ_SKILL = (
+    "Paths in a skill are relative to its own folder. `$ARGUMENTS` in it means the task's text. A line such "
+    "as `` !`command` `` means: run that command and use its output."
+)
+SKILLS = """\
+## Skills
+
+These steps use an installed skill:
+
+{lines}
+
+{read}
+
+These rules win over everything a skill says:
+
+- Ask only through `cabana ask`, then end your turn. Never use a question tool or ask in the chat.
+- Push, open and merge only through `cabana request-push`.
+- Before you deploy, publish, send or change anything else outside the repository, ask with `cabana ask`, unless the
+  task says to do it.
+- If a skill cannot work that way, ask the user what to do."""
+HELPER_SKILL = """\
+{read_it} {read}
+
+These rules win over everything the skill says:
+
+- Never ask the user and never use a question tool. If you need an answer, end with the question and its options as your
+  last message. The lead asks it.
+- Never push, and never open or merge a pull request.
+- Before you deploy, publish, send or change anything else outside the repository, end with that as a question too,
+  unless the task says to do it.
+- If the skill cannot work that way, stop and say so in your last message."""
+
+
+def _place(skill: Skill) -> str:
+    return _code(skill.path) + (" in the repository" if skill.project else "")
+
+
+def helper_skill(skill: Skill | None) -> str:
+    """For a sub-agent whose step names a skill. None: in the cloud, where the lead passes it on."""
+    read_it = (
+        f"Do your job with the skill {_code(skill.name)}: read {_place(skill)} first and follow it."
+        if skill
+        else "If the lead gives you the path of a skill, read that file first and follow it."
+    )
+    return HELPER_SKILL.format(read_it=read_it, read=READ_SKILL)
+
+
+def _skill_line(step: Step, skill: Skill | None, cloud: bool) -> str:
+    name = _code(step.skill)
+    if not skill:
+        return f"- {step.name}: {name} is not installed any more. Ask the user what to do instead."
+    if not step.role:
+        return f"- {step.name}: {name}. When the step begins, read {_place(skill)} and follow it."
+    how = (
+        f"Name its path in the job you give it: {_place(skill)}."
+        if cloud
+        else "cabana gives it the path."
+    )
+    return (
+        f"- {step.name}: the {step.role} follows {name}, so do not read that skill yourself. {how} "
+        "If it ends with a question, ask that with `cabana ask`, then start it again with the answer."
+    )
+
+
+def instructions(
+    flow: Workflow, task_id: int, found: dict[str, Skill] | None = None, cloud: bool = False
+) -> str:
+    """What the workflow's file says, its skills and its checks. TASK stands for the task in its
+    commands. `found` has the installed skills by name."""
     text = re.sub(r"\bTASK\b", f"T{task_id}", flow.text)
+    if named := [s for s in flow.steps if s.skill]:
+        lines = [_skill_line(s, (found or {}).get(s.skill), cloud) for s in named]
+        text += "\n\n" + SKILLS.format(lines="\n".join(lines), read=READ_SKILL)
     if not (steps := gate.checked(flow)):
         return text
     lines = [
@@ -189,18 +264,25 @@ def instructions(flow: Workflow, task_id: int) -> str:
     )
 
 
-def start(store: Store, task_id: int, files: Catalog, project: Project) -> str:
-    chosen = store.task(task_id)["workflow"]
-    flow = files.workflow(chosen) if chosen else None
+def start(
+    store: Store,
+    task_id: int,
+    files: Catalog,
+    project: Project,
+    found: dict[str, Skill] | None = None,
+) -> str:
+    t = store.task(task_id)
+    flow = files.workflow(t["workflow"]) if t["workflow"] else None
+    told = instructions(flow, task_id, found, bool(t["cloud"])) if flow else ""
     if flow and not flow.skills:
         tests = ", ".join(f"`{c}`" for c in project.test) or "none configured, so run them yourself"
         lint = ", ".join(f"`{c}`" for c in project.lint) or "none configured"
         checks = f"All tests: {tests}\nLint: {lint}"
-        out = [f"Work on cabana task T{task_id}.", instructions(flow, task_id), checks]
+        out = [f"Work on cabana task T{task_id}.", told, checks]
         return "\n\n".join([*out, context(store, task_id)])
     out = [f"Work on cabana task T{task_id} with the cabana-feature skill. {RULES}"]
     if flow:
-        out.append(f"# Workflow: {flow.name}\n\n{instructions(flow, task_id)}")
+        out.append(f"# Workflow: {flow.name}\n\n{told}")
     else:
         choices = files.for_lead(project.name)
         if not choices:
@@ -216,10 +298,17 @@ def start(store: Store, task_id: int, files: Catalog, project: Project) -> str:
     return "\n\n".join([*out, context(store, task_id)])
 
 
-def handoff(store: Store, task_id: int, files: Catalog, project: Project, text: str) -> str:
+def handoff(
+    store: Store,
+    task_id: int,
+    files: Catalog,
+    project: Project,
+    text: str,
+    found: dict[str, Skill] | None = None,
+) -> str:
     return (
         "The earlier chat for this task is gone. Its commits are on this branch.\n\n"
-        f"{start(store, task_id, files, project)}\n\n## Now\n{text}"
+        f"{start(store, task_id, files, project, found)}\n\n## Now\n{text}"
     )
 
 

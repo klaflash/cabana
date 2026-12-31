@@ -7,8 +7,8 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from fnmatch import fnmatchcase
@@ -26,6 +26,7 @@ from cabana import (
     proof,
     repos,
     revert,
+    skills,
 )
 from cabana.config import FAST_MODE, CabanaError, Config, Project, agents_known, locked
 from cabana.runner import chats
@@ -40,6 +41,7 @@ from cabana.runner.base import (
     runner_of,
 )
 from cabana.runner.cursor_cloud import CursorCloud
+from cabana.skills import Skill
 from cabana.store import Store, automatic, now, older_than
 from cabana.visuals import chat_page
 from cabana.workflows import Catalog, Step, Workflow, listed
@@ -195,8 +197,18 @@ class Ops:
             files.check_project(t["workflow"], t["project"])
             if t["cloud"]:
                 files.check_cloud(t["workflow"])
-                return cloud.start(self, task_id)
-            return self._spawn(task_id, prompts.start(self.store, task_id, files, self._setup(t)))
+                return cloud.start(self, task_id)  # checks the skills on the newest base branch
+            try:
+                found = self.check_skills(task_id)
+            except CabanaError:
+                project = self.cfg.project(t["project"])
+                if local.no_remote(project.path):
+                    raise
+                with suppress(CabanaError):  # offline, the reason above says more
+                    cloud.fetch(project.path, project.base)  # it can be new there
+                found = self.check_skills(task_id)
+            first = prompts.start(self.store, task_id, files, self._setup(t), found)
+            return self._spawn(task_id, first)
         except BaseException:
             if not self.store.session(task_id):
                 shutil.rmtree(kept, ignore_errors=True)
@@ -209,6 +221,28 @@ class Ops:
         """The workflows and roles of a task: as they were when it started, or as they are now."""
         kept = self._kept_files(task_id)
         return Catalog(kept, shipped=None) if kept.is_dir() else Catalog(self.cfg.home)
+
+    def check_skills(self, task_id: int, steps: Iterable[Step] | None = None) -> dict[str, Skill]:
+        """The skills that these steps name, by name. Raises if the task's agent lacks one. Without
+        steps, those of the task's workflow. A task without a project is checked when it starts."""
+        t = self.store.task(task_id)
+        if steps is None:
+            flow = self.files(task_id).workflows.get(t["workflow"])
+            steps = flow.steps if flow else ()
+        names = dict.fromkeys(s.skill for s in steps if s.skill)
+        if not names or not t["project"]:
+            return {}
+        project, s = self.cfg.project(t["project"]), self.store.session(task_id)
+        agent = s["agent"] if s and s["agent"] else self.lead(t)["agent"]
+        return {n: skills.find(n, project, agent, bool(t["cloud"])) for n in names}
+
+    def found_skills(self, task_id: int, steps: Iterable[Step]) -> dict[str, Skill]:
+        """The same without those that the agent lacks, for a task that must go on."""
+        found = {}
+        for step in steps:
+            with suppress(CabanaError):
+                found |= self.check_skills(task_id, [step])
+        return found
 
     def choose_workflow(self, task_id: int, name: str) -> str:
         """The lead's own choice. Returns what the lead must do."""
@@ -226,8 +260,14 @@ class Ops:
             for s in gate.checked(now_on):
                 if any(not r["passed"] for r in gate.runs(self.store, task_id, s)):
                     raise CabanaError(f"T{task_id} failed {s.name}, so it stays on {now_on.name}.")
+        try:
+            found = self.check_skills(task_id, flow.steps)
+        except CabanaError as e:
+            raise CabanaError(
+                f"{name} cannot be used here. {e} Choose another workflow, and say so in `decided`."
+            ) from e
         self.store.choose_workflow(task_id, name)
-        return prompts.instructions(flow, task_id)
+        return prompts.instructions(flow, task_id, found, bool(t["cloud"]))
 
     def step(self, task_id: int, name: str) -> None:
         """The lead begins a step that cabana cannot see by itself."""
@@ -421,6 +461,7 @@ class Ops:
                 self.store.set("task", task_id, lead=None, lead_agent=agent if stays else None)
         by = "user" if name else None
         self.store.set("task", task_id, workflow=name or None, workflow_by=by)
+        self.check_skills(task_id)
 
     def pick_lead(self, task_id: int, agent: str, model: str) -> None:
         """Choose the agent and lead model of a task that has not started. What is the same as the
@@ -581,7 +622,10 @@ class Ops:
         if tree and tree.exists():
             git(repo, "worktree", "remove", str(tree))  # refuses if anything is uncommitted
         files = self.files(task_id)
-        self._spawn(task_id, prompts.handoff(self.store, task_id, files, self._setup(t), text))
+        flow = files.workflows.get(t["workflow"])
+        found = self.found_skills(task_id, flow.steps if flow else ())
+        first = prompts.handoff(self.store, task_id, files, self._setup(t), text, found)
+        self._spawn(task_id, first)
         self.store.event(task_id, "chat", f"{old_id} could not be resumed. Started a new chat.")
 
     def resume(self, task_id: int) -> None:
@@ -2146,8 +2190,14 @@ class Ops:
                 raise CabanaError(f"{other} is still running. End your turn and wait for it.")
         flow = files.workflows.get(t["workflow"])
         at = next((n for n, s in enumerate(flow.steps if flow else ()) if s.role == role), None)
+        skill = ""
         if at is not None:
             self._refuse_past_a_check(t, flow, at)
+            try:  # it can be gone since the start
+                found = self.check_skills(task_id, [flow.steps[at]])
+            except CabanaError as e:
+                raise CabanaError(f"{e} Ask the user what to do, with `cabana ask`.") from e
+            skill = "".join(map(prompts.helper_skill, found.values()))
         splits = flow and any(s.parts and s.role == does.name for s in flow.steps)
         if worktree and splits and not self.store.events(task_id, "parts"):
             raise CabanaError(
@@ -2172,7 +2222,9 @@ class Ops:
             checks = prompts.checklist(self.store, task_id, file, failed)
         others = [] if worktree else self._repo_lines(t)
         brief = prompts.subagent(
-            *(self.store, task_id, does, project, folder, job, worktree, others), proof=checks
+            *(self.store, task_id, does, project, folder, job, worktree, others),
+            proof=checks,
+            skill=skill,
         )
         model = project.models[does.model]
         self.runner.start_subagent(project, f"{does.label}: {doing}", brief, model, worktree)

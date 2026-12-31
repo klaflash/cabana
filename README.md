@@ -90,6 +90,12 @@ Start an auditor, then ask the user which findings to fix. Report with `cabana d
 - `model`: which model under "Models" the lead runs on: `lead` (the default), `cheap`, `strong`, `review` or `quick`. A workflow on `quick` runs on Cursor, or if Cursor is missing or logged out, on the project's agent. You can also pick Codex for it, which then runs in fast mode. It ends if you pick another model, or Claude Code while you have Cursor.
 - `steps`: what the task page shows, before the tests and your approval. In brackets: the sub-agent that does it, `ask` if it lasts until you answer the lead's question about it, `optional` if it is hidden when skipped, and `parts` if several sub-agents do it, one after another or at once. The lead lists them with `cabana parts TASK`, one `ROUND: name` per line.
 - `check: COMMAND` and `tries: N`, also in the brackets of a step: `cabana` runs the command, and the lead cannot go past the step until it passes. After 3 failures in a row, or `N`, you are asked. Example: `- Verify (check: npm run e2e, tries: 5)`. `check` comes last in the brackets, with only `tries` after it, so the command can have commas and brackets itself. It runs in the project's folder on committed work, and has 20 minutes. Every push request runs it again if the commit is a new one.
+- `skill: NAME`, also in the brackets of a step and before any `check`: whoever does the step follows this installed skill. Example: `- Polish (builder, skill: impeccable)`. A workflow is refused if the task's agent does not have the skill. Each skill is a folder with a `SKILL.md`, directly in one of these, in your home folder or committed on the project's base branch:
+  - Claude Code: `.claude/skills`
+  - Cursor: `.agents/skills`, `.cursor/skills`, `.claude/skills` or `.codex/skills`
+  - Codex: `.agents/skills`
+
+  If you and the project both have it, the project's is used. In the cloud, only the project's count. Skills from plugins never count. `cabana`'s own rules win over a skill: questions come as cards, pushes wait for your approval, and the agent asks before it changes anything else outside the repository, unless the task says to.
 - `skills: false`: the lead loads no `cabana` skill first. Only for a file that explains everything itself, like `quick.md`.
 - `TASK` in the text becomes the task's ID.
 

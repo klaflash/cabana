@@ -519,6 +519,7 @@ def run(a) -> None:
                 )
                 for url in a.link:
                     store.add_link(task_id, url)
+                ops.check_skills(task_id)
             print(f"T{task_id}")
             if a.start:
                 warn_of_limit(ops, task_id)
