@@ -12,14 +12,22 @@ from urllib.parse import quote
 from urllib.request import ProxyHandler, build_opener, getproxies
 
 from cabana.config import Config, Project
-from cabana.runner.base import Cost, Model, RunnerError, SessionLost, SessionStatus, Subagent
+from cabana.runner.base import (
+    FINISHED,
+    Cost,
+    Model,
+    RunnerError,
+    SessionLost,
+    SessionStatus,
+    Subagent,
+)
 from cabana.worktree import NO_PUSH
 
 LOST = {"SESSION_NOT_FOUND", "SESSION_TERMINATED", "CHAT_RESUME_FAILED"}
 # Cursor sometimes refuses a new chat with this, and accepts the same one seconds later.
 FLAKY_START = "Failed to initialize session services"
-# Agents whose background commands outlive an interrupt, and wake the chat when they end.
-WAKES = {"claude-code"}
+# Agents whose commands outlive an interrupt. Those of a sub-agent end only with its own process.
+OUTLIVE = {"claude-code", "codex"}
 START_RETRIES = 2
 RETRY_SECONDS = 1
 PROVIDER_HOST = {
@@ -183,6 +191,12 @@ class AoRunner:
         self._ao("subagent", "start", *args, "--", brief)
 
     def interrupt(self, runner_id: str) -> bool:
+        if runner_id not in self.harnesses:
+            self.status()
+        ends = self.harnesses.get(runner_id) in OUTLIVE
+        # The interrupt makes these read as stopped, although their commands still run.
+        helpers = self.subagents() if ends else []
+        helpers = [a.id for a in helpers if a.parent == runner_id and a.state not in FINISHED]
         try:
             self._ao("session", "interrupt", runner_id)
         except RunnerError as e:
@@ -190,10 +204,12 @@ class AoRunner:
                 return False
             if e.code != "CHAT_NO_ACTIVE_TURN":
                 raise
-        if runner_id not in self.harnesses:
-            self.status()
-        if self.harnesses.get(runner_id) in WAKES:  # only its process takes them with it
-            self.stop(runner_id)
+        for rid in [runner_id, *helpers] if ends else []:
+            try:
+                self.stop(rid)
+            except SessionLost:
+                if rid == runner_id:
+                    raise
         return True
 
     def stop(self, runner_id: str) -> None:

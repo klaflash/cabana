@@ -336,20 +336,29 @@ def refusal(code):
         ("claude-code", None, True, True),
         ("claude-code", "CHAT_NO_ACTIVE_TURN", True, True),  # a command may still run
         ("claude-code", "CHAT_CONTROLLER_NOT_READY", False, False),
+        ("codex", None, True, True),
     ],
 )
 def test_interrupting_an_ao_chat(ops, monkeypatch, harness, code, loaded, exits):
     calls = []
 
     def ao(self, *args, timeout=60):
-        calls.append(args[1])
+        calls.append(args[1:3])
         if args[1] == "interrupt" and code:
             raise refusal(code)
+        if args[0] == "subagent":
+            left = {"parentSessionId": "x", "state": "working"}
+            done = {"id": "old", "parentSessionId": "x", "state": "done"}
+            others = {"id": "other", "parentSessionId": "y", "state": "working"}
+            return {"data": [{"id": "gone"} | left, {"id": "a1"} | left, done, others]}
+        if args[1:] == ("exit-agent", "gone"):
+            raise SessionLost("gone")
         return {"data": [{"id": "x", "harness": harness}]}
 
     monkeypatch.setattr(AoRunner, "_ao", ao)
     assert AoRunner(ops.cfg).interrupt("x") is loaded
-    assert ("exit-agent" in calls) is exits
+    ended = [rid for what, rid in calls if what == "exit-agent"]
+    assert ended == (["x", "gone", "a1"] if exits else [])
 
 
 def test_an_interrupt_that_ao_refuses_raises(ops, monkeypatch):
