@@ -5,7 +5,7 @@ import re
 
 from playwright.sync_api import expect
 from server import PR, ago
-from test_ui import button, row, ui, w  # noqa: F401
+from test_ui import button, row, task_menu, ui, w  # noqa: F401
 
 QUESTION = "Revert this task?"
 BUTTON = "Revert"
@@ -30,18 +30,23 @@ def asked(page):
 def test_revert_from_the_task_page(w, ui):  # noqa: F811
     t = merged(w)
     page = ui(f"#task/{t}")
-    button(page, BUTTON).click()
+    expect(button(page, BUTTON)).to_have_count(0)
+    expect(page.get_by_role("link", name="View PR")).to_have_count(0)
+    menu = task_menu(page)
+    expect(menu.get_by_role("menuitem", name="View PR")).to_have_attribute("href", PR)
+    menu.get_by_role("menuitem", name=BUTTON).click()
     expect(asked(page)).to_contain_text("Later changes stay.")
     button(page, "Cancel").click()
     expect(asked(page)).to_have_count(0)
     assert w.store.task(t)["state"] == "done" and not w.store.pending(t)
 
-    button(page, BUTTON).click()
+    task_menu(page).get_by_role("menuitem", name=BUTTON).click()
     button(asked(page), BUTTON).click()
     expect(page.get_by_text("The agent prepares the revert")).to_be_visible()
     expect(asked(page)).to_have_count(0)
-    expect(button(page, BUTTON)).to_have_count(0)  # once
-    expect(button(page, "Cancel task")).to_be_visible()
+    menu = task_menu(page)
+    expect(menu.get_by_role("menuitem", name=BUTTON)).to_have_count(0)  # once
+    expect(menu.get_by_role("menuitem", name="Cancel task")).to_be_visible()
     assert w.store.task(t)["state"] == "active" and len(w.store.pending(t)) == 1
 
 
@@ -61,6 +66,6 @@ def test_revert_from_completed(w, ui):  # noqa: F811
     assert w.store.task(plain)["state"] == "done"
 
     # Cancelled, so the task is as before, and can be reverted again.
-    button(page, "Cancel task").click()
+    task_menu(page).get_by_role("menuitem", name="Cancel task").click()
     button(page.get_by_role("dialog"), "Cancel task").click()
-    expect(button(page, BUTTON)).to_be_visible()
+    expect(task_menu(page).get_by_role("menuitem", name=BUTTON)).to_be_visible()

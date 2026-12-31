@@ -73,7 +73,7 @@ function onKey(e: KeyboardEvent): void {
     byId('menu')?.focus();
     return;
   }
-  if (!ui.server || e.isComposing || ui.dialog || el.tagName === 'TEXTAREA') return;
+  if (!ui.server || e.isComposing || ui.dialog || el.tagName === 'TEXTAREA' || el.closest('[role=menu]')) return;
   if (ui.menu && byId('menu')?.offsetWidth) {
     if (e.key === 'Tab' && !e.altKey && !e.ctrlKey && !e.metaKey) tabInSidebar(e);
     return;

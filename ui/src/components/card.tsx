@@ -89,9 +89,11 @@ function Acts({ item: i, page }: { item: Item; page: boolean }) {
       <>
         {dismiss()}
         {chat}
-        <External className={link} href={i.ready}>
-          View PR
-        </External>
+        {!page && (
+          <External className={link} href={i.ready}>
+            View PR
+          </External>
+        )}
         {main(busy ? 'Working' : 'Merge', () => act.merge(i))}
       </>
     );
@@ -243,12 +245,13 @@ export function Card({ item: i, page = false, menu }: { item: Item; page?: boole
   const [tone, label]: [Tone, string] = i.push?.undone ? ['need', 'Merge stopped'] : kindOf(i);
   // A plain question or push request shows what it is by its title and buttons.
   const special = !['decision', 'push'].includes(i.kind) || i.failed || i.ready || (!page && i.push?.local) || i.push?.undone;
+  const stackStatus = menu && special && !i.push;
   const title = i.title.replace(/^(Finished|Reminder): /, '');
   return (
     <section id={`item${i.id}`} className={cn('scroll-mt-18', !page && 'mb-4 rounded-4xl border border-card-border bg-card')}>
-      <div className={cn('flex items-center gap-3.5 pt-5 text-sm/5 text-muted-foreground', !page && PAD)}>
+      <div className={cn('flex items-center gap-3.5 pt-5 text-sm/5 text-muted-foreground', !page && PAD, stackStatus && 'max-sm:flex-wrap')}>
         {page ? (
-          <span className="mr-auto wrap-anywhere">
+          <span className={cn('mr-auto wrap-anywhere', stackStatus && 'max-sm:flex-1')}>
             {projectOf(i)} / {i.name}
             {i.push && <span className="whitespace-nowrap"> · T{i.task}</span>}
           </span>
@@ -263,13 +266,15 @@ export function Card({ item: i, page = false, menu }: { item: Item; page?: boole
             <Icon name="open" className="size-3.5" />
           </a>
         )}
-        {special && (
-          <span className="-my-1 shrink-0">
-            <Tag tone={tone}>{label}</Tag>
-          </span>
-        )}
-        {page && !i.push && <span>T{i.task}</span>}
-        <span className="tabular-nums">{age(i.created_at)}</span>
+        <div className={cn('contents', stackStatus && 'max-sm:order-last max-sm:flex max-sm:basis-full max-sm:items-center max-sm:gap-3.5')}>
+          {special && (
+            <span className="-my-1 shrink-0">
+              <Tag tone={tone}>{label}</Tag>
+            </span>
+          )}
+          {page && !i.push && <span>T{i.task}</span>}
+          <span className="tabular-nums">{age(i.created_at)}</span>
+        </div>
         {menu}
       </div>
       {page ? (

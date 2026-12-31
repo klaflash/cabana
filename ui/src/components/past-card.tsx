@@ -120,9 +120,11 @@ export function PastCard({ card: i, open = false }: { card: Answered; open?: boo
         {pr ? (
           <div className="mt-3 flex items-center gap-3">
             <Tag tone="ok">{approved}</Tag>
-            <External href={pr} className={buttonVariants({ variant: 'outline' })}>
-              View PR
-            </External>
+            {pr !== ui.server?.detail?.pr_url && (
+              <External href={pr} className={buttonVariants({ variant: 'outline' })}>
+                View PR
+              </External>
+            )}
           </div>
         ) : merged ? (
           <div className="mt-3 flex items-center gap-3">

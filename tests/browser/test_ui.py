@@ -92,6 +92,13 @@ def button(page, name):
     return page.get_by_role("button", name=name, exact=True)
 
 
+def task_menu(page):
+    button(page, "More task actions").click()
+    menu = page.get_by_role("menu")
+    expect(menu).to_be_visible()
+    return menu
+
+
 def side(page):
     return page.get_by_role("complementary")
 
@@ -273,6 +280,10 @@ def test_arrows_move_through_the_sidebar(w, ui):
     expect(heading(page, "Later")).to_be_visible()
     press(page, "ArrowDown")
     focused(page, button(page, "Start"))
+    press(page, "ArrowUp")
+    focused(page, button(page, "More task actions"))
+    press(page, "ArrowDown")
+    focused(page, button(page, "Start"))
     press(page, "ArrowLeft")
     focused(page, bar.get_by_role("link", name="Later, not started"))
 
@@ -359,7 +370,7 @@ def test_arrows_move_through_tabs_and_rows(w, ui):
 def test_arrows_and_enter_work_in_dialogs(w, ui):
     task = w.task()
     page = ui(f"#task/{task}")
-    button(page, "Close chat").click()
+    task_menu(page).get_by_role("menuitem", name="Close chat").click()
     dialog = page.get_by_role("dialog")
     focused(page, dialog.get_by_role("radio", name="Keep task as is"))
     press(page, "ArrowDown", "Enter")
@@ -485,6 +496,37 @@ def test_answered_cards_can_be_read_again(w, ui):
     for gone in ("Approve and merge", "Go with Postgres", "Ask"):
         expect(button(main, gone)).to_have_count(0)
     expect(main.get_by_role("radio")).to_have_count(0)
+
+
+def test_one_task_menu_above_multiple_cards_on_a_phone(w, ui, page):
+    t = w.task(name="Deploy the login page")
+    w.stopped(t)
+    w.store.add_item(t, "reminder", "Try again", "Ready?")
+    page.set_viewport_size({"width": 320, "height": 700})
+    ui(f"#task/{t}")
+    main = page.get_by_role("main")
+    expect(main.get_by_role("heading", level=1)).to_have_count(2)
+    trigger = button(main, "More task actions")
+    expect(trigger).to_have_count(1)
+    name = main.get_by_text("app / Deploy the login page").first
+    expect(name).to_be_visible()
+    box, dots = name.bounding_box(), trigger.bounding_box()
+    assert box["height"] == 20
+    assert box["x"] + box["width"] < dots["x"]
+    assert dots["y"] <= box["y"] < dots["y"] + dots["height"]
+
+
+def test_task_menu_keys_leave_the_decision_alone(w, ui):
+    t = w.task()
+    w.ask(t)
+    page = ui(f"#task/{t}")
+    trigger = button(page, "More task actions")
+    trigger.focus()
+    press(page, "Enter")
+    focused(page, page.get_by_role("menuitem", name="Open in Orchestrator"))
+    press(page, "b", "Escape")
+    focused(page, trigger)
+    expect(option(page, "SQLite")).to_be_checked()
 
 
 def test_option_keys_pick_and_enter_sends_only_a_pick(w, ui):
@@ -965,7 +1007,8 @@ def test_what_a_running_agent_does(w, ui, page):
     status = main.get_by_role("button", name="Build: Running tests 4m", exact=True)
     expect(status).to_be_visible()
     expect(main.get_by_text(test)).to_have_count(0)
-    expect(main.get_by_role("button", name="Copy chat path")).to_have_count(0)  # ao has it
+    expect(task_menu(page).get_by_role("menuitem", name="Copy chat path")).to_have_count(0)
+    press(page, "Escape")
     status.click()
     expect(main.get_by_text(test)).to_be_visible()
     expect(main.get_by_text("The form is done. Now its tests.")).to_be_visible()
@@ -992,10 +1035,21 @@ def test_copy_the_path_of_a_chat(w, ui, page):
     w.store.set("session", w.store.session(t)["id"], runner_id="acp-1")
     page.context.grant_permissions(["clipboard-read", "clipboard-write"])
     ui(f"#task/{t}")
-    page.get_by_role("button", name="Copy chat path").click()
-    expect(page.get_by_role("button", name="Copied")).to_be_visible()
+    menu = task_menu(page)
+    menu.get_by_role("menuitem", name="Copy chat path").click()
+    expect(menu.get_by_role("menuitem", name="Copied")).to_be_visible()
     path = page.evaluate("navigator.clipboard.readText()")
     assert path == str(w.ops.cfg.home / "chats" / "acp-1")
+
+
+def test_task_conflict_keeps_the_pr_beside_the_fix(w, ui):
+    w.forge.conflict = True
+    t = w.task()
+    w.ready(t)
+    page = ui(f"#task/{t}")
+    expect(button(page, "Ask agent to fix")).to_be_visible()
+    expect(page.get_by_role("link", name="View PR")).to_have_attribute("href", PR)
+    expect(task_menu(page).get_by_role("menuitem", name="View PR")).to_have_count(0)
 
 
 def test_a_conflict_goes_to_the_agent(w, ui):
@@ -1198,7 +1252,7 @@ def test_close_with_a_reason_and_reminder(w, ui):
     t = w.task()
     w.working(t)
     page = ui(f"#task/{t}")
-    button(page, "Close chat").click()
+    task_menu(page).get_by_role("menuitem", name="Close chat").click()
     dialog = page.get_by_role("dialog")
     expect(dialog.get_by_text("The agent is working. Closing interrupts it.")).to_be_visible()
     expect(dialog.get_by_label("Remind me")).to_be_hidden()
@@ -1217,7 +1271,7 @@ def test_close_with_a_reason_and_reminder(w, ui):
 def test_close_and_keep_the_task_as_it_is(w, ui):
     t = w.task()
     page = ui(f"#task/{t}")
-    button(page, "Close chat").click()
+    task_menu(page).get_by_role("menuitem", name="Close chat").click()
     dialog = page.get_by_role("dialog")
     expect(dialog.get_by_role("radio", name="Keep task as is")).to_be_checked()
     button(dialog, "Close chat").click()
@@ -1229,20 +1283,23 @@ def test_cancel_a_started_task(w, ui):
     t = w.task()
     w.working(t)
     page = ui(f"#task/{t}")
-    expect(button(page, "Close chat")).to_be_visible()
+    expect(button(page, "Stop")).to_be_visible()
+    expect(button(page, "Close chat")).to_have_count(0)
     expect(button(page, "Mark done")).to_have_count(0)
-    button(page, "Cancel task").click()
+    menu = task_menu(page)
+    expect(menu.get_by_role("menuitem", name="Close chat")).to_be_visible()
+    menu.get_by_role("menuitem", name="Cancel task").click()
     dialog = page.get_by_role("dialog")
     expect(dialog.get_by_text("The agent is working. This interrupts it.")).to_be_visible()
     expect(dialog.get_by_text("Its pull request stays open.")).to_have_count(0)
     button(dialog, "Keep task").click()
     expect(dialog).to_have_count(0)
     assert w.store.task(t)["state"] == "active"
-    button(page, "Cancel task").click()
+    task_menu(page).get_by_role("menuitem", name="Cancel task").click()
     button(dialog, "Cancel task").click()
     main = page.get_by_role("main")
     expect(main.get_by_text("Cancelled", exact=True)).to_be_visible()
-    expect(button(page, "Cancel task")).to_have_count(0)
+    expect(button(page, "More task actions")).to_have_count(0)
     expect(page.get_by_label("Message the agent")).to_have_count(0)
     expect(side(page).get_by_text("Login")).to_have_count(0)
     expect(side(page).get_by_text("1 done")).to_have_count(0)
@@ -1273,7 +1330,8 @@ def test_a_merged_task_is_marked_done_not_cancelled(w, ui):
     w.working(busy)
     page = ui(f"#task/{idle}")
     expect(button(page, "Mark done")).to_be_visible()
-    expect(button(page, "Cancel task")).to_have_count(0)
+    expect(task_menu(page).get_by_role("menuitem", name="Cancel task")).to_have_count(0)
+    press(page, "Escape")
     button(page, "Mark done").click()
     expect(page.get_by_role("main").get_by_text("Done", exact=True).first).to_be_visible()
     page.goto(f"{w.url}/#task/{busy}")
@@ -1291,15 +1349,16 @@ def test_a_merged_task_is_marked_done_not_cancelled(w, ui):
 def test_delete_a_task_that_has_not_started(w, ui):
     started, saved = w.task(), w.task("Other", "Other", start=False)
     page = ui(f"#task/{started}")
-    expect(button(page, "Close chat")).to_be_visible()
-    expect(button(page, "Delete")).to_have_count(0)
+    menu = task_menu(page)
+    expect(menu.get_by_role("menuitem", name="Close chat")).to_be_visible()
+    expect(menu.get_by_role("menuitem", name="Delete")).to_have_count(0)
     page.goto(f"{w.url}/#task/{saved}")
-    button(page, "Delete").click()
+    task_menu(page).get_by_role("menuitem", name="Delete").click()
     dialog = page.get_by_role("dialog")
     button(dialog, "Cancel").click()
     expect(dialog).to_have_count(0)
     assert w.store.task(saved)
-    button(page, "Delete").click()
+    task_menu(page).get_by_role("menuitem", name="Delete").click()
     button(dialog, "Delete").click()
     expect(dialog).to_have_count(0)
     expect(heading(page, "Nothing needs you!")).to_be_visible()
@@ -1506,6 +1565,7 @@ def test_a_finished_task_puts_its_decisions_first(w, ui):
     expect(main.get_by_text("Kept the form")).to_be_visible()
     card = main.get_by_role("button", name="feat: x")
     expect(card).to_have_attribute("aria-expanded", "true")
+    expect(main.get_by_role("link", name="View PR")).to_have_attribute("href", "https://x/pr/1")
     expect(main.get_by_role("button", name="Which store?")).to_have_attribute(
         "aria-expanded", "false"
     )
@@ -1553,12 +1613,17 @@ def test_undelivered_answer_can_be_retried(w, ui):
     assert w.store.pending()[0]["tried_at"].startswith("1970")  # due now, and still tried
 
 
-def test_merge_from_the_task_page(w, ui):
+@pytest.mark.parametrize("dismissed", [False, True])
+def test_merge_from_the_task_page(w, ui, dismissed):
     t = w.task()
     w.ready(t)
-    w.ops.dismiss(w.store.ready_item(t)["id"])
+    if dismissed:
+        w.ops.dismiss(w.store.ready_item(t)["id"])
     page = ui(f"#task/{t}")
-    expect(page.get_by_role("link", name="View PR")).to_have_attribute("href", PR)
+    expect(button(page, "Merge")).to_be_visible()
+    expect(page.get_by_role("link", name="View PR")).to_have_count(0)
+    expect(task_menu(page).get_by_role("menuitem", name="View PR")).to_have_attribute("href", PR)
+    press(page, "Escape")
     button(page, "Merge").click()
     expect(page.get_by_text("Merged, watching the pipeline")).to_be_visible()
 
@@ -1725,6 +1790,8 @@ def test_a_completed_row_shows_its_push_request(w, ui):
     expect(main.get_by_text("A handoff note")).to_have_count(0)
     main.get_by_role("link", name="View task").click()
     expect(page).to_have_url(re.compile(f"#task/{plain}$"))
+    expect(heading(page, "Research")).to_be_visible()
+    expect(button(page, "More task actions")).to_have_count(0)
 
 
 def test_a_completed_row_shows_its_cost(w, ui):
@@ -5034,10 +5101,12 @@ def test_a_task_in_the_cloud(w, ui):
     expect(heading(page, "Fix the footer")).to_be_visible()
     main = page.get_by_role("main")
     expect(main.get_by_text("Working in the cloud")).to_be_visible()
-    expect(main.get_by_role("link", name="Open in Cursor")).to_have_attribute(
+    menu = task_menu(page)
+    expect(menu.get_by_role("menuitem", name="Open in Cursor")).to_have_attribute(
         "href", "https://cursor.com/agents/bc-1"
     )
-    expect(main.get_by_text("Open in Orchestrator")).to_have_count(0)
+    expect(menu.get_by_text("Open in Orchestrator")).to_have_count(0)
+    press(page, "Escape")
     expect(main.get_by_title("Runs on Cursor’s servers")).to_have_text("Cloud")
     [t] = w.store.tasks()
     assert t["cloud"] and not w.runner.started

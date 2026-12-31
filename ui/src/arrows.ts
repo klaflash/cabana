@@ -125,7 +125,7 @@ function vertical(from: HTMLElement | null, way: Way): void {
     const mine = optionOf(from);
     const passes = (x: HTMLElement) => mine && optionOf(x) && optionOf(x) !== mine && level(optionOf(x)!, mine);
     const rest = way > 0 ? stops.slice(stops.indexOf(from) + 1) : stops.slice(0, stops.indexOf(from)).reverse();
-    // The link above a card's title is only on the way up.
+    // The task link and menu above the title are only on the way up.
     to = rest.find((x) => !row?.contains(x) && !(way > 0 && x.matches('[data-up]')) && !passes(x));
     to &&= column(from, entry(to, stops), stops);
   } else {
@@ -145,7 +145,7 @@ function home(stops = pageStops()): HTMLElement | undefined {
   const title = titles.find((x) => Number(x.dataset.title) === open) ?? titles[0];
   if (title) return title;
   const box = byId('main')!;
-  const to = stops.find((x) => x.getBoundingClientRect().top >= viewOf(box).top) ?? stops[0];
+  const to = stops.find((x) => !x.matches('[data-up]') && x.getBoundingClientRect().top >= viewOf(box).top) ?? stops[0];
   return to && entry(to, stops);
 }
 
