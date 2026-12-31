@@ -257,7 +257,12 @@ export interface Settings {
   all: Setup;
   quick: Record<string, string>; // by agent, only those with a fast model
   cloud: Record<Role | 'quick', string>; // of tasks on Cursor's servers
-  automerge: { all: boolean; projects: Record<string, boolean | null> }; // null: as `all`
+  automerge: {
+    all: boolean;
+    projects: Record<string, boolean | null>; // null: as `all`
+    asks: string[]; // what still asks you, by ~/.cabana/automerge.toml
+    problem: string | null; // of that file
+  };
   others: Record<string, Setup['models'] | null>; // agents that are not the one in `all`
   projects: Record<string, Setup & { own: boolean }>; // not own: the same as `all`
 }

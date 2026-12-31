@@ -9,6 +9,7 @@ import tomllib
 from pathlib import Path
 
 from cabana import (
+    automerge,
     cloud,
     config,
     forge,
@@ -393,8 +394,9 @@ def doctor(cfg: config.Config) -> bool:
         for root in (".agents", ".claude"):
             found = (Path.home() / root / "skills" / name).exists()
             check(found, f"skill {name} in ~/{root} (cabana sync)")
-    for problem in workflows.Catalog(cfg.home).problems:
-        check(False, problem)
+    for problem in [*workflows.Catalog(cfg.home).problems, automerge.checked(cfg.home)[1]]:
+        if problem:
+            check(False, problem)
     for p in cfg.projects.values():
         check(p.path.is_dir(), f"project {p.name} at {p.path}")
         try:

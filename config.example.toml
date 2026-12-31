@@ -27,9 +27,8 @@ strong = "grok-4.7@high"
 review = "grok-4.7@high"
 quick  = "grok-4.7@low"
 
-# With true, routine pushes merge without asking you. You are still asked about a major risk, a picture or mockup, steps
-# to do first, and projects without GitHub or GitLab. A project can have its own `automerge`, and /automerge or /ask
-# sets it for one task.
+# With true, routine pushes merge without asking you. What still asks is in ~/.cabana/automerge.toml. A project can have
+# its own `automerge`, and /automerge or /ask sets it for one task.
 [push]
 automerge = false
 

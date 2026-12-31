@@ -41,14 +41,17 @@ By default, nothing is pushed until you approve. Under Settings > Pushes you can
 You are still asked if:
 
 - the agent names a major risk, shows a picture or mockup, or lists steps to do before merging,
-- you wrote to the agent and it has not read that yet,
-- the push fails, or the project is not on GitHub or GitLab.
+- it takes back what a finished task merged,
+- the project is not on GitHub or GitLab,
+- you wrote to the agent and it has not read that yet, or the push fails.
+
+You can change all but the last in `~/.cabana/automerge.toml`: set a line to `"merge"` instead of `"ask"`. It counts from the next push request. With `before_merge = "merge"`, work merges before you have done its steps. If the file has a mistake, everything in it asks, and Settings > Pushes says what is wrong.
 
 The agent judges what a major risk is, so a mistake can go live without you seeing it.
 
 ## Take something back
 
-Answered wrong? Undo opens the card again until the agent's next one, and after that Change decision picks another option on an older question. Revert on a finished task has the agent take back what it merged, and asks you before it pushes.
+Answered wrong? Undo opens the card again until the agent's next one, and after that Change decision picks another option on an older question. Revert on a finished task has the agent take back what it merged, and asks you before it pushes, unless `automerge.toml` says otherwise.
 
 ## Your own workflows
 

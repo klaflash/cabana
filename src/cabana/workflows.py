@@ -11,6 +11,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
+from cabana import automerge
 from cabana.config import REPO, ROLES, CabanaError
 
 KINDS = ("workflows", "agents")
@@ -274,7 +275,9 @@ def digest(path: Path) -> str:
 
 
 def shipped() -> dict[str, Path]:
-    return {f"{k}/{p.name}": p for k in KINDS for p in sorted((REPO / k).glob("*.md"))}
+    files = {f"{k}/{p.name}": p for k in KINDS for p in sorted((REPO / k).glob("*.md"))}
+    rules = REPO / automerge.FILE
+    return files | ({automerge.FILE: rules} if rules.exists() else {})
 
 
 def record(home: Path) -> dict[str, str]:
