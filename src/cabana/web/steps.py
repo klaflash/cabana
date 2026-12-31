@@ -18,6 +18,10 @@ from cabana.workflows import Catalog, Step
 UNSIZED = (Step("Build", "builder"),)  # until the workflow is known, or if its file is gone
 YOURS = "Your approval"
 BY_ITSELF = "Automatic approval"  # of a routine push
+CHANGES = ("Make changes", "Next part")  # after a push request
+# Seconds. A shorter return to a step gets no row: the lead only passed on a result, like starting
+# the tests after a sub-agent. The time counts at the step's row before.
+BRIEF = 20
 # What follows the workflow's own steps, counted from its last one.
 FIX, TESTS, APPROVAL, OVER = range(4)
 
@@ -85,22 +89,82 @@ def stage_of(steps: list[dict], line: str) -> str:
     return now if now == YOURS or line == "Working" else ""
 
 
-def times(store: Store, task_id: int) -> dict[str, dict]:
-    """For each step the lead or you were at: the seconds so far, and since when it runs again."""
-    out: dict[str, dict] = {}
+def stints(store: Store, task_id: int) -> list[tuple[str, str, dict]]:
+    """Each time the lead or you were at a step, oldest first: the step, when that began, and its
+    time: the seconds, and since when it runs if it still does."""
+    out = []
     log = store.events(task_id, "stage")
     for e, after in zip_longest(log, log[1:]):
         if not e["body"]:
             continue
-        spent = out.setdefault(e["body"], {"spent": 0, "since": None})
+        time = {"spent": 0, "since": None if after else e["created_at"]}
         if after:
             ran = datetime.fromisoformat(after["created_at"]) - datetime.fromisoformat(
                 e["created_at"]
             )
-            spent["spent"] += ran.total_seconds()
-        else:
-            spent["since"] = e["created_at"]
+            time["spent"] = ran.total_seconds()
+        out.append((e["body"], e["created_at"], time))
     return out
+
+
+def added(a: dict | None, b: dict | None) -> dict | None:
+    """Two times of one step as one. The second is the later one."""
+    if not a or not b:
+        return a or b
+    return {"spent": a["spent"] + b["spent"], "since": b["since"]}
+
+
+def in_order(rows: list[dict], log: list[tuple[str, str, dict]], past) -> list[dict]:
+    """The rows by when they happened, and what is still to come after them. What the lead or you
+    came back to gets a row each time. `rows` has each step once, in the workflow's order, and
+    `past(name, time)` makes a row of the lead or you. The rows of a split step stay together."""
+    split = {r["name"] for r in rows if r["part"]}
+    begun = {r["name"] for r in rows if r["name"] in split and r["state"] != "next"}
+    first: dict[str, str] = {}  # when each step's first sub-agent started
+    for r in rows:
+        if r["agent"] and (at := r["agent"]["started_at"]):
+            first[r["name"]] = min(at, first.get(r["name"], at))
+    own = {r["name"] for r in rows if not r["agent"]} | {YOURS, *CHANGES}
+    # What the lead did before a step's sub-agent started was to prepare it.
+    log = [x for x in log if x[0] in own and x[0] not in split and x[1] >= first.get(x[0], "")]
+    logged = {name for name, _, _ in log}
+
+    found = [(at, past(name, time)) for name, at, time in log]
+    now, to_come = [], []
+    at = ""  # a row whose time is not known follows the one before it
+    for r in rows:
+        name = r["name"]
+        if name in begun:
+            at = first.get(name) or at
+        elif r["state"] == "next":
+            to_come.append(r)
+            continue
+        elif r["agent"]:
+            at = r["agent"]["started_at"] or at
+        elif r["state"] == "now":
+            now.append(r | {"time": None})  # its time is in the log
+            continue
+        elif name in logged:
+            at = max(x[1] for x in log if x[0] == name)
+            continue
+        found.append((at, r))
+    found.sort(key=lambda x: x[0])
+
+    out: list[dict] = []
+    for r in [r for _, r in found] + now:
+        if r["agent"] or r["name"] in split:
+            out.append(r)
+            continue
+        same = [x for x in out if x["name"] == r["name"] and not x["agent"]]
+        time = r["time"]
+        brief = r["model"] and time and not time["since"] and time["spent"] < BRIEF
+        if same and (same[-1] is out[-1] or (brief and r["state"] == "done")):
+            same[-1]["time"] = added(same[-1]["time"], time)
+            if same[-1] is out[-1]:
+                same[-1]["state"] = r["state"]
+        else:
+            out.append(r)
+    return out + to_come
 
 
 def note_of(store: Store, task_id: int, step: Step, at: bool) -> str | None:
@@ -123,7 +187,7 @@ def part_of(agent: dict) -> int:
 
 
 def steps_of(ops: Ops, t, agents: list[dict], line: str) -> list[dict]:
-    """Each step's name, state (done, now, next, failed or cancelled) and the sub-agent that does it, and
+    """What happened, in that order, and what is still to come. Each step's name, state (done, now, next, failed or cancelled) and the sub-agent that does it, and
     the part of the plan it is, if the lead split the step. No sub-agent: nobody has begun that part.
     The note is about its check. It is not in the name, by which the times are saved.
     A step without one has its own time, or None if cabana did not record it."""
@@ -132,7 +196,10 @@ def steps_of(ops: Ops, t, agents: list[dict], line: str) -> list[dict]:
     if not session:
         return []
     files: Catalog = ops.files(t["id"])
-    timed = times(store, t["id"])
+    log = stints(store, t["id"])
+    timed: dict[str, dict | None] = {}
+    for name, _, time in log:
+        timed[name] = added(timed.get(name), time)
     tests = ops.checks_step(t)
 
     def step(name: str, state: str, agent: dict | None = None) -> dict:
@@ -231,15 +298,16 @@ def steps_of(ops: Ops, t, agents: list[dict], line: str) -> list[dict]:
         elif not skipped and not (to_come and lead["state"] == "next"):
             out.append(lead)
         out += to_come
-    for name, note in notes.items():
-        rows = [x for x in out if x["name"] == name and x["state"] != "next"]
-        if rows:
-            rows[-1]["note"] = note
     if changing:
         landed = json.loads(pushes[-1]["payload"] or "{}").get("over")
-        out.append(by_lead(end + FIX, "Next part" if landed else "Make changes"))
+        out.append(by_lead(end + FIX, CHANGES[bool(landed)]))
     if tests:
         out.append(by_lead(end + TESTS, tests))
     alone = any(automatic(i) for i in items) or (over and pushes and automatic(pushes[-1]))
     out.append(by_lead(end + APPROVAL, BY_ITSELF if alone else YOURS))
+    out = in_order(out, log, lambda name, time: step(name, "done") | {"time": time})
+    for name, note in notes.items():
+        rows = [x for x in out if x["name"] == name and x["state"] != "next"]
+        if rows:
+            rows[-1]["note"] = note
     return out

@@ -1479,18 +1479,18 @@ def test_sections_and_steps(w, ui):
     for text in ("reading the docs", "writing it, needs input", "m-cheap", "Half done."):
         expect(main.get_by_text(text)).to_be_visible()
     expect(main.get_by_text("claude-opus-5-6@medium")).to_be_visible()
-    expect(main.get_by_title("Time worked")).to_have_text(["<1m", "1h 12m", "4m"])
+    expect(main.get_by_title("Time worked")).to_have_text(["1h 12m", "4m", "<1m"])
     expect(main.get_by_text("Kept the form")).to_have_count(0)
     main.get_by_role("button", name="Decisions 1").click()
     expect(main.get_by_text("Kept the form")).to_be_visible()
     main.get_by_role("button", name="Summary").click()
     expect(main.get_by_text("Half done.")).to_have_count(0)
-    rows = ["Research (Now)", "Plan (Done)", "Build (Now)", "Review (Not started)"]
+    rows = ["Plan (Done)", "Build (Now)", "Research (Now)", "Review (Not started)"]
     rows += ["Fix review findings (Not started)", "Run tests (Not started)"]
     steps = main.get_by_role("listitem").filter(has_text=re.compile(r"\((Now|Done|Not started)\)"))
     expect(steps).to_contain_text([*rows, "Your approval (Not started)"])
     bar = dock(page)
-    expect(bar.get_by_role("link", name="Login")).to_have_text("Login<1mWriting it")
+    expect(bar.get_by_role("link", name="Login")).to_have_text("Login<1mReading the docs")
 
 
 def test_only_the_page_scrolls_not_the_window(w, ui):

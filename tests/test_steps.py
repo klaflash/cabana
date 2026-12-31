@@ -292,7 +292,11 @@ def clock(ops, sup, task, monkeypatch):
 def minutes(ops, sup, task):
     def read():
         steps = view(ops, sup, task)["detail"]["steps"]
-        return {s["name"]: s["time"]["spent"] / 60 for s in steps if s["time"]}
+        out = {}
+        for s in steps:
+            if s["time"]:
+                out[s["name"]] = out.get(s["name"], 0) + s["time"]["spent"] / 60
+        return out
 
     return read
 
@@ -366,6 +370,83 @@ def test_a_verified_task_with_a_recheck(ops, task, seen):
     again = f"+Build, +Verify, >Verify, -Fix what failed, {end}"
     assert seen(first, ("Verifier", "working")) == again
     assert seen(first, first) == f"+Build, +Verify, +Verify, >Fix what failed, {end}"
+
+
+@pytest.fixture
+def timeline(ops, sup, task):
+    """The rows for these stages and sub-agents, given by the minute at which they began."""
+
+    def read(stages, helpers=()):
+        for minute, name in stages:
+            ops.store.stage(task, name)
+            last = ops.store.events(task, "stage")[-1]["id"]
+            ops.store.db.execute(
+                "UPDATE event SET created_at = ? WHERE id = ?", (at_time(minute), last)
+            )
+        sup.subagents = [
+            Subagent(f"x{n}", "s1", f"{role}: x", "m", state, at_time(minute), "t")
+            for n, (minute, role, state) in enumerate(helpers)
+        ]
+        steps = view(ops, sup, task)["detail"]["steps"]
+        return [
+            (s["name"], s["state"], s["time"] and round(s["time"]["spent"] / 60, 1)) for s in steps
+        ]
+
+    return read
+
+
+def at_time(minute):
+    return (datetime(2026, 1, 1, tzinfo=UTC) + timedelta(minutes=minute)).isoformat()
+
+
+def test_steps_show_in_the_order_they_ran(ops, task, timeline):
+    begin(ops, task, "verified")
+    answer_push(ops, task, "Make it blue")
+    ops.store.open_turn(1)
+    ops.store.set("session", 1, checks_pid=os.getpid())
+    stages = [(0, "Build"), (8, ""), (12, "Fix what failed"), (12.2, "Run tests")]
+    stages += [(15, "Your approval"), (17, "Make changes"), (19, "")]
+    stages += [(22, "Make changes"), (22.1, "Run tests")]  # brief: it only began the tests
+    helpers = [(8, "Verifier", "done"), (19, "Verifier", "done")]
+    assert timeline(stages, helpers) == [
+        ("Build", "done", 8),
+        ("Verify", "done", None),
+        ("Fix what failed", "done", 0.2),
+        ("Run tests", "done", 2.8),
+        ("Your approval", "done", 2),
+        ("Make changes", "done", 2.1),
+        ("Verify", "done", None),
+        ("Run tests", "now", 0),
+        ("Your approval", "next", None),
+    ]
+
+
+def test_a_fix_between_two_checks_of_the_result(ops, task, timeline):
+    begin(ops, task, "verified")
+    stages = [(0, "Build"), (8, ""), (12, "Fix what failed"), (22, "")]
+    helpers = [(8, "Verifier", "done"), (22, "Verifier", "working")]
+    assert timeline(stages, helpers) == [
+        ("Build", "done", 8),
+        ("Verify", "done", None),
+        ("Fix what failed", "done", 10),
+        ("Verify", "now", None),
+        ("Fix what failed", "next", None),
+        ("Run tests", "next", None),
+        ("Your approval", "next", None),
+    ]
+
+
+def test_a_pause_does_not_split_a_step(ops, task, timeline):
+    begin(ops, task, "simple")
+    rows = timeline([(0, "Build"), (5, ""), (50, "Build"), (52, "")])
+    assert rows[0] == ("Build", "now", 7) and rows[1][0] == "Run tests"
+
+
+def test_what_the_lead_did_before_a_failed_sub_agent_has_no_row(ops, task, timeline):
+    begin(ops, task, "complex")
+    stages = [(0, "Build"), (1, ""), (9, "Build")]
+    rows = timeline(stages, [(1, "Builder", "failed")])
+    assert rows[:3] == [("Build", "failed", None), ("Build", "now", 0), ("Review", "next", None)]
 
 
 # Steps with a check
