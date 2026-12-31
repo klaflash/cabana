@@ -116,7 +116,8 @@ def clickable(item_id: int, port: int, title: str, subtitle: str, message: str) 
     return [
         *(robot.sender(), "-title", title, "-subtitle", subtitle, "-message", message),
         *on_click,
-        *("-group", f"cabana-Q{item_id}", "-sound", "default"),
+        # No -group: macOS stacks per group, and all of ours belong in one stack.
+        *("-sound", "default"),
     ]
 
 
