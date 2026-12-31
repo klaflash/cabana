@@ -48,6 +48,8 @@ FINISHED = {"done", "stopped", "failed"}
 class RunnerError(CabanaError):
     """The runner failed. The session may be fine, so try again later."""
 
+    code: str | None = None  # the runner's own name for what went wrong
+
 
 class SessionLost(RunnerError):
     """This chat cannot be resumed. Continue in a new one."""
@@ -69,6 +71,8 @@ class Runner(Protocol):
     def start_subagent(
         self, project: Project, name: str, brief: str, model: str, worktree: bool = False
     ) -> None: ...
+    # End its turn and its sub-agents. False: the agent is not loaded.
+    def interrupt(self, runner_id: str) -> bool: ...
     def stop(self, runner_id: str) -> None: ...
     def resume(self, runner_id: str) -> None: ...
 

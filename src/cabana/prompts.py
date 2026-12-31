@@ -20,6 +20,23 @@ def name_it(task_id: int) -> str:
     )
 
 
+# Why cabana refuses a command of an agent whose turn you stopped.
+STOPPED = (
+    "The user stopped you. End your turn now. If they wrote to you here since, ask them to press "
+    "Resume chat in cabana, or to answer the card that waits there."
+)
+AFTER_STOP = (
+    "The user stopped your last turn. Sub-agents that still ran were stopped too and will not report "
+    "back. Their uncommitted changes may still be in the folder. Read this first, then carry on with "
+    "the task."
+)
+
+
+def together(texts: list[str], stopped: bool) -> str:
+    """Several messages as one. `stopped` says that the user stopped the agent's last turn."""
+    return "\n\n---\n\n".join([AFTER_STOP, *texts] if stopped else texts)
+
+
 def context(store: Store, task_id: int) -> str:
     """Everything a new chat needs to pick up the task."""
     t = store.task(task_id)
@@ -43,6 +60,8 @@ def context(store: Store, task_id: int) -> str:
             lines = [f"- {p['code']} {p['text']}" for p in points]
             out.append(f"## {heading}\n" + "\n".join(lines))
     if answered := store.answered(task_id):
+        changed = {json.loads(i["payload"] or "{}").get("reverses") for i in answered}
+        answered = [i for i in answered if i["id"] not in changed]  # no longer counts
         lines = [f"- Q{i['id']} {i['title']}: {i['answer']}" for i in answered]
         out.append("## Answered\n" + "\n".join(lines))
     if notes := store.notes(task_id)[-5:]:
@@ -280,27 +299,94 @@ def project_brief(why: str, path: str, p: dict) -> str:
     return f"{why}\n\n" + "\n".join(f"- {label}: {text}" for label, text in facts)
 
 
+KEEP_WORK = "Keep the work you already did, and remove only what depended on the old answer."
+
+
+def _changed_from(was: str, now: str) -> str:
+    return f"Before, it was:\n{was}\n\nThat no longer counts. It is now:\n{now}\n\n{KEEP_WORK}"
+
+
 def answer(item, text: str, added: str | None = None) -> str:
-    """`added` is the project that this answer added."""
+    """`added` is the project that this answer added. `was` in the item's payload is the answer that
+    the agent had before you used Undo."""
+    p = json.loads(item["payload"] or "{}")
+    was = p.get("was")
+    same = was == text
     if added:
         text += (
             f"\n\nThe repository is now the project {added}. Open it for this task with "
             f"`cabana repo T{item['task_id']} {added}`, which prints its folder. Then carry on."
         )
     if item["kind"] == "push":
-        p = json.loads(item["payload"] or "{}")
         state = "was not merged" if p.get("local") else "was not pushed"
-        if p.get("pushed"):
+        keep = ""
+        if p.get("undone"):
+            state = "was pushed and its pull request is open, but the user stopped the merge"
+            keep = "Add new commits. Do not rewrite the pushed ones. "
+        elif p.get("pushed"):
             state = "was pushed, but has no pull request yet"
+        before = ""
+        if was and same:
+            before = (
+                f"The user reopened Q{item['id']} and chose the same again. "
+                "Carry on where you stopped.\n\n"
+            )
+        elif was:
+            before = (
+                f"The user changed the answer to Q{item['id']}. Before, it was:\n{was}\n\n"
+                f"That no longer counts. {KEEP_WORK}\n\n"
+            )
         return (
-            f"Q{item['id']} ({item['title']}) {state}. The user wants changes first:\n{text}\n\n"
+            f"Q{item['id']} ({item['title']}) {state}. "
+            f"{before}The user wants changes first:\n{text}\n\n"
             "Do this, commit, then run `cabana request-push` again. "
-            f"If you already did, ignore this. {RULES}"
+            f"If you already did, ignore this. {keep}{RULES}"
         )
+    if was and same:
+        return (
+            f"The user reopened Q{item['id']} ({item['title']}) and chose the same again:\n{text}\n\n"
+            f"Carry on where you stopped. {RULES}"
+        )
+    if was:
+        changed_answer = f"The user changed the answer to Q{item['id']} ({item['title']})."
+        return f"{changed_answer} {_changed_from(was, text)} {RULES}"
     return (
         f"Answer to Q{item['id']} ({item['title']}):\n{text}\n\n"
-        f"If you already acted on Q{item['id']}, ignore this. {RULES}"
+        f"If you already acted on this same answer, ignore this. {RULES}"
     )
+
+
+def changed(
+    old, new: int, text: str, withdrawn: list[int], open_: dict[int, str | None], url: str | None
+) -> str:
+    """You used Change decision on `old`, and the card `new` holds the choice. `withdrawn` are the
+    cards that rested on the old one. `open_` has the questions that stay, each with the answer the
+    agent had before you used Undo. `url` is an approved pull request that is not merged."""
+    first = f"The user changed the answer to Q{old['id']} ({old['title']}),"
+    first += f" which is now decided by Q{new}."
+    out = [f"{first} {_changed_from(old['answer'], text)}"]
+    out += [
+        f"Q{i} was withdrawn. Request again when the work fits the new choice." for i in withdrawn
+    ]
+    if url:
+        out.append(
+            f"The pull request {url} is open and its automatic merge is off. If the new choice "
+            "changes it, commit and run `cabana request-push` again. Add new commits. Do not rewrite the "
+            "pushed ones."
+        )
+    out += [
+        f"Q{i} is still open. If this changes it, say how with `cabana reply Q{i}` when you are done."
+        for i, was in open_.items()
+        if not was
+    ]
+    out += [
+        f"The user also reopened Q{i} and has not decided it yet. Your earlier answer no longer "
+        f"counts:\n{was}\n\nDo nothing that depends on it, and do not request a push, until Q{i} is "
+        "answered. If nothing else is left, end your turn."
+        for i, was in open_.items()
+        if was
+    ]
+    return "\n\n".join([*out, RULES])
 
 
 def landed(item, project: Project, sha: str, place: str = "") -> str:
@@ -345,3 +431,52 @@ def option_text(item, choice: str) -> str:
         if o["key"].lower() == choice.strip().lower():
             return f"{o['key']}. {o['label']}: {o['detail']}"
     return choice
+
+
+def revert(task_id: int, own: str, branch: str, pushes: list[dict], cloud: bool) -> str:
+    """The user takes back what a finished task merged. `pushes` has the newest first, and `own`
+    names the task's own project."""
+    listed = []
+    for p in pushes:
+        span = f", on {p['base']} {p['range']}" if p["range"] else ""
+        listed.append(
+            f"- {p['project']}: {p['title']}. {p['merged']}. "
+            f"Approved commit {p['commit'][:7]}{span}."
+            + (" Check whether it merged. If not, leave it out." if p["unsure"] else "")
+        )
+    starts = []
+    for name, base, local_only in dict.fromkeys(
+        (p["project"], p["base"], p["local"]) for p in pushes
+    ):
+        if cloud:  # its branch is the only one it may use
+            how = f"`git fetch origin` and `git merge origin/{base}`"
+        elif local_only:
+            how = f"`git switch -C {branch} {base}`"
+        else:
+            how = f"`git fetch origin` and `git switch -C {branch} origin/{base}`"
+        starts.append(f"- {name}: {how}")
+    others = dict.fromkeys(p["project"] for p in pushes if p["project"] != own)
+    opening = ""
+    if others:
+        commands = ", ".join(f"`cabana repo T{task_id} {name}`" for name in others)
+        opening = (
+            f"Open the other repositories first, with {commands}, so that T{task_id} stays open "
+            "until each is reverted.\n\n"
+        )
+    leftover = ""
+    if not cloud and not all(p["local"] for p in pushes):
+        leftover = (
+            f"If the server still has `{branch}`, run `git merge -s ours origin/{branch}` last. It "
+            "changes no file, and without it the push can be rejected.\n\n"
+        )
+    return (
+        f"T{task_id} is open again: the user wants everything it merged taken back.\n\n"
+        "Merged, newest first:\n" + "\n".join(listed) + f"\n\n{opening}"
+        "Start clean. `git status` must be empty in each repository, then:\n"
+        + "\n".join(starts)
+        + "\n\nFind each merge commit in the pull request or `git log`, and `git revert` them newest "
+        "first (`-m 1` for a merge commit). Keep later changes by others, and resolve conflicts that "
+        "way. Check that the result removes exactly this task's changes.\n\n"
+        f"{leftover}Do nothing else. Then run `cabana request-push` with a title that starts with "
+        f'"Revert". {RULES}'
+    )

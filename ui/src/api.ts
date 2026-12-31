@@ -33,6 +33,7 @@ export interface Push {
   automatic: boolean; // cabana approved it by itself
   error: string | null;
   before_merge: string | null; // HTML
+  undone?: boolean; // you took your approval back before it merged
 }
 
 /** A risk or decision, numbered within its task so you can refer to it. */
@@ -42,7 +43,18 @@ export interface Point {
   major?: true; // a risk that stands out
 }
 
-export type Message = { by: 'agent'; html: string } | { by: 'you'; text: string };
+/** Where a message of yours is while the agent does not have it. */
+export type MessageState = 'held' | 'failed' | 'sending' | 'queued';
+
+export interface Unsent {
+  id: number;
+  text: string;
+  state: MessageState;
+}
+
+export type Message =
+  | { by: 'agent'; html: string }
+  | { by: 'you'; text: string; id: number; state: MessageState | null }; // null: the agent has it
 
 export interface Item {
   id: number;
@@ -82,6 +94,10 @@ export interface Answered extends Item {
   answer: string;
   answered_at: string;
   picked: string | null; // the option's key, unless you wrote your own answer
+  can_undo: boolean; // the agent has not made a card since
+  can_change: boolean; // it has, but you can still pick another option
+  changed_in: number | null; // the later card that replaces this answer
+  changes: number | null; // the older card whose answer this one replaces
 }
 
 export interface Subagent {
@@ -134,6 +150,7 @@ export interface Past {
   try_it: string | null; // HTML
   visual: string | null;
   pr_url: string | null;
+  can_revert: boolean;
 }
 
 /** The lead's model, like `claude-opus-5-6@low`, and the agent whose list it is from. */
@@ -169,17 +186,19 @@ export interface Detail {
   workflow_by: 'user' | 'lead' | null;
   summary: string; // HTML
   links: { url: string; note: string }[];
-  unsent: string[];
+  unsent: Unsent[]; // what you sent from the task page
   decisions: { point: Point | null; card: Answered | null }[]; // a point: the agent decided alone
   branch: string | null;
   pr_url: string | null;
   merged: boolean; // its pull request
+  can_revert: boolean; // it is done, and what it merged can be taken back
   kept: string | null; // why folders and branches of a task that is over are still there, and where
   wake_at: string | null;
   waiting: string | null;
   chat: 'open' | 'closed' | null;
   chat_url: string | null;
   working: boolean;
+  busy: boolean; // there is something to stop
   model: string | null;
   agent: string | null; // like an item's
   lead: Lead | null; // what it will start on. null once it has a chat or is done

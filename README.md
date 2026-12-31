@@ -46,6 +46,10 @@ You are still asked if:
 
 The agent judges what a major risk is, so a mistake can go live without you seeing it.
 
+## Take something back
+
+Answered wrong? Undo opens the card again until the agent's next one, and after that Change decision picks another option on an older question. Revert on a finished task has the agent take back what it merged, and asks you before it pushes.
+
 ## Your own workflows
 
 A workflow says how the lead works on a task. Each is a Markdown file in `~/.cabana/workflows/`, and its file name is its command: `lock-audit.md` becomes `/lock-audit`. Changes count from the next task you start. A started task keeps the version it began with.

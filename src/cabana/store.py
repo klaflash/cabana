@@ -62,7 +62,10 @@ CREATE TABLE session (
   agent TEXT,
   run_id TEXT,
   rejected INTEGER NOT NULL DEFAULT 0,
-  cost REAL
+  cost REAL,
+  stopped INTEGER NOT NULL DEFAULT 0,
+  held_at TEXT,
+  stops INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE item (
   id INTEGER PRIMARY KEY,
@@ -90,7 +93,8 @@ CREATE TABLE message (
   created_at TEXT NOT NULL,
   tried_at TEXT,
   delivered_at TEXT,
-  error TEXT
+  error TEXT,
+  unsent INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE event (
   id INTEGER PRIMARY KEY,
@@ -112,7 +116,7 @@ CREATE TABLE repo (
   created_at TEXT NOT NULL,
   UNIQUE (task_id, project)
 );
-PRAGMA user_version = 17;
+PRAGMA user_version = 18;
 """
 # One entry per version: MIGRATIONS[1] turns version 1 into 2.
 MIGRATIONS = {
@@ -190,8 +194,16 @@ MIGRATIONS = {
     ],
     # 1: routine pushes merge without asking you. 0: they ask. NULL: as the settings say.
     16: ["ALTER TABLE task ADD COLUMN automerge INTEGER"],
+    17: [  # stopping a turn, and taking a message back
+        # You stopped its turn and nothing was sent since.
+        "ALTER TABLE session ADD COLUMN stopped INTEGER NOT NULL DEFAULT 0",
+        # When you stopped it, while what was sent before still waits.
+        "ALTER TABLE session ADD COLUMN held_at TEXT",
+        "ALTER TABLE session ADD COLUMN stops INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE message ADD COLUMN unsent INTEGER NOT NULL DEFAULT 0",
+    ],
 }
-VERSION = 17
+VERSION = 18
 BACKUPS = 3  # copies of the database to keep
 NAME_LIMIT = 28
 POINTS = {"risk": "R", "decided": "D"}  # event kinds that get a code on the cards
@@ -222,7 +234,8 @@ def check_name(name: str) -> str:
 # A push request that you approved, not one you answered with changes.
 SHIPPED = (
     "kind = 'push' AND state = 'answered' "
-    "AND (answer GLOB 'Approved. http*' OR answer GLOB 'Merged into * as *')"
+    "AND (answer GLOB 'Approved. http*' OR answer GLOB 'Merged into * as *') "
+    "AND json_extract(payload, '$.dropped') IS NULL"  # its revert or pull request never merged
 )
 
 
@@ -434,15 +447,17 @@ class Store:
 
     def card_points(self, item) -> dict[str, list[dict] | None]:
         """The two lists on every question and push request. None if the card has no such list."""
-        if item["kind"] not in ("decision", "push"):
-            return {"risks": None, "decided": None}
         payload = json.loads(item["payload"] or "{}")
+        # A changed decision is your card, not the agent's, so it lists nothing.
+        if item["kind"] not in ("decision", "push") or "reverses" in payload:
+            return {"risks": None, "decided": None}
         codes, major = payload.get("risks"), payload.get("major", [])
         risks = {p["code"]: p for p in self.points(item["task_id"], "risk")}
         # A decision shows on one card only: the first you answer after it was made.
         last = self.one(
             "SELECT max(answered_at) AS at FROM item WHERE task_id = ? AND id < ? "
-            "AND state = 'answered' AND kind IN ('decision', 'push')",
+            "AND state = 'answered' AND kind IN ('decision', 'push') "
+            "AND json_extract(payload, '$.reverses') IS NULL",
             item["task_id"],
             item["id"],
         )
@@ -463,6 +478,9 @@ class Store:
 
     def repos(self, task_id: int) -> list[sqlite3.Row]:
         return self.all("SELECT * FROM repo WHERE task_id = ? ORDER BY id", task_id)
+
+    def drop_repo(self, repo_id: int) -> None:
+        self.db.execute("DELETE FROM repo WHERE id = ?", (repo_id,))
 
     # sub-agents
     def subagent_done(self, runner_id: str, at: str) -> None:
@@ -524,6 +542,10 @@ class Store:
         """The task's current chat. Older ones are replaced, never reused."""
         return self.one("SELECT * FROM session WHERE task_id = ? ORDER BY id DESC", task_id)
 
+    def chat(self, session_id: int) -> sqlite3.Row:
+        """One chat, also after another replaced it."""
+        return self.one("SELECT * FROM session WHERE id = ?", session_id)
+
     def agent_of(self, item) -> str | None:
         """The agent whose model wrote this item. None if cabana did not record it."""
         s = self.one(
@@ -549,7 +571,7 @@ class Store:
         """The agent is working, or something you sent is on its way to it."""
         s = self.session(task_id)
         working = s and not s["closed_at"] and (s["turn_open"] or s["status"] == "working")
-        return bool(working or self.pending(task_id))
+        return bool(working or self.due(task_id))
 
     def open_turn(self, session_id: int, nudged: bool = False) -> None:
         self.set(
@@ -561,7 +583,30 @@ class Store:
             idle_polls=0,
             turn_nudged=int(nudged),
             checks_pid=None,
+            stopped=0,
         )
+
+    def halt(self, task_id: int, hold: bool = True) -> None:
+        """You stopped the agent's turn, so record that before it is cut off (`Ops.cut_off`). With
+        `hold`, what waits for the agent stays until you write or answer again. Call it in a
+        transaction, for a task with a chat."""
+        t = now()
+        self.db.execute(
+            "UPDATE session SET turn_open = 0, checks_pid = NULL, status = 'idle', status_at = ?, "
+            "stopped = 1, stops = stops + 1, held_at = ? WHERE id = ?",
+            (t, t if hold else None, self.session(task_id)["id"]),
+        )
+        self.db.execute(  # a nudge would tell it to carry on
+            "UPDATE message SET unsent = 1 "
+            "WHERE task_id = ? AND kind = 'nudge' AND delivered_at IS NULL",
+            (task_id,),
+        )
+
+    def release(self, task_id: int) -> None:
+        """You wrote or answered, so what was held goes out, all as one message. Call it in a
+        transaction."""
+        if (s := self.session(task_id)) and s["held_at"]:
+            self.set("session", s["id"], held_at=None, stopped=1)
 
     def end_turn(self, task_id: int) -> None:
         self.db.execute("UPDATE session SET turn_open = 0 WHERE task_id = ?", (task_id,))
@@ -602,6 +647,14 @@ class Store:
             task_id,
         )
 
+    def later(self, item) -> list[sqlite3.Row]:
+        """The task's items after this one, whatever their state."""
+        return self.all(
+            "SELECT * FROM item WHERE task_id = ? AND id > ? ORDER BY id",
+            item["task_id"],
+            item["id"],
+        )
+
     def answered(self, task_id: int) -> list[sqlite3.Row]:
         return self.all(
             "SELECT * FROM item WHERE task_id = ? AND state = 'answered' ORDER BY id", task_id
@@ -627,9 +680,12 @@ class Store:
 
     def pr_open(self, task_id: int) -> bool:
         """The last thing that happened is that you approved a push, so its PR is what is left. Not
-        if the task went on after it, which `over` says."""
+        if the task went on after it, which `over` says. A changed decision is not the agent going
+        on."""
         last = self.one(
-            "SELECT * FROM item WHERE task_id = ? AND kind != 'reminder' ORDER BY id DESC", task_id
+            "SELECT * FROM item WHERE task_id = ? AND kind != 'reminder' "
+            "AND json_extract(payload, '$.reverses') IS NULL ORDER BY id DESC",
+            task_id,
         )
         return bool(
             last
@@ -660,7 +716,8 @@ class Store:
     def notes(self, task_id: int) -> list[sqlite3.Row]:
         """What you sent to the agent from the task page."""
         return self.all(
-            "SELECT * FROM message WHERE task_id = ? AND kind = 'note' ORDER BY id", task_id
+            "SELECT * FROM message WHERE task_id = ? AND kind = 'note' AND NOT unsent ORDER BY id",
+            task_id,
         )
 
     def withdraw_ready(self, task_id: int) -> None:
@@ -686,9 +743,47 @@ class Store:
 
     def pending(self, task_id: int | None = None) -> list[sqlite3.Row]:
         return self.all(
-            "SELECT * FROM message WHERE delivered_at IS NULL AND kind != 'reply' "
+            "SELECT * FROM message WHERE delivered_at IS NULL AND kind != 'reply' AND NOT unsent "
             "AND (?1 IS NULL OR task_id = ?1) ORDER BY id",
             task_id,
+        )
+
+    def due(self, task_id: int, upto: int | None = None) -> list[sqlite3.Row]:
+        """The messages that go out next, together. `upto` is one that you send now: it goes with
+        all before it, but a follow-up only with those on its own card."""
+        waiting = self.pending(task_id)
+        if upto is not None:
+            last = next((m for m in waiting if m["id"] == upto), None)
+            if last is None:
+                return []
+            waiting = [m for m in waiting if m["id"] <= upto]
+            if last["kind"] == "followup":
+                same = ("followup", last["item_id"])
+                return [m for m in waiting if (m["kind"], m["item_id"]) == same]
+        else:
+            s = self.session(task_id)
+            if s and s["held_at"]:  # only what you asked since goes out, or what came of that
+                new = [m for m in waiting if m["created_at"] > s["held_at"]]
+                return [m for m in new if m["kind"] in ("followup", "nudge")][:1]
+            if not (s and s["stopped"]):
+                return waiting[:1]
+        return sorted(waiting, key=lambda m: (m["kind"] != "answer", m["id"]))
+
+    def answer_messages(self, item) -> list[sqlite3.Row]:
+        """What carries the item's current answer to the agent. None if you answered in the chat."""
+        return self.all(
+            "SELECT * FROM message WHERE item_id = ? AND kind = 'answer' AND created_at >= ? "
+            "ORDER BY id",
+            item["id"],
+            item["answered_at"],
+        )
+
+    def drop_answers(self, item_id: int) -> None:
+        """Take back what was answered to this item and has not arrived."""
+        self.db.execute(
+            "UPDATE message SET unsent = 1 "
+            "WHERE item_id = ? AND kind = 'answer' AND delivered_at IS NULL",
+            (item_id,),
         )
 
     def drop_pending(self, task_id: int, why: str) -> None:
@@ -700,12 +795,14 @@ class Store:
 
     def retry_now(self, task_id: int) -> None:
         self.db.execute(
-            "UPDATE message SET tried_at = NULL WHERE task_id = ? AND delivered_at IS NULL",
+            "UPDATE message SET tried_at = '1970-01-01T00:00:00+00:00' "  # it may have arrived
+            "WHERE task_id = ? AND delivered_at IS NULL AND tried_at IS NOT NULL",
             (task_id,),
         )
 
     def thread(self, item_id: int) -> list[sqlite3.Row]:
         return self.all(
-            "SELECT * FROM message WHERE item_id = ? AND kind IN ('followup','reply') ORDER BY id",
+            "SELECT * FROM message WHERE item_id = ? AND kind IN ('followup','reply') "
+            "AND NOT unsent ORDER BY id",
             item_id,
         )

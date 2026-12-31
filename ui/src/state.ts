@@ -16,6 +16,7 @@ export type OpenDialog =
   | { kind: 'settings'; agent?: string; at?: 'Guide'; closed?: () => void } // agent: opens at its models. "cloud" is one here
   | { kind: 'project'; added?: (name: string) => void } // add one
   | { kind: 'link' | 'delete'; task: number }
+  | { kind: 'revert'; task: number }
   | { kind: 'close' | 'done'; task: number; working: boolean }
   | { kind: 'cancel'; task: number; working: boolean; pr: boolean };
 
@@ -156,8 +157,15 @@ export const toTop = () => byId('main')?.scrollTo(0, 0);
 
 // ---------- news from the server ----------
 
-export function say(text: string): void {
-  toast(text, { id: 'one', duration: 1800 + text.length * 30 });
+/** What a message can offer to do, like a button beside it. */
+export interface Offer {
+  label: string;
+  run: () => void;
+}
+
+export function say(text: string, offer?: Offer): void {
+  const action = offer && { label: offer.label, onClick: offer.run };
+  toast(text, { id: 'one', duration: offer ? 8000 : 1800 + text.length * 30, action });
 }
 
 function receive(next: ServerState): void {
@@ -226,8 +234,9 @@ export function begin(): void {
 
 // ---------- actions ----------
 
-/** `key` is what to disable meanwhile. Returns null if the server refused. */
-async function post(key: Key, path: string, data: object, done?: string): Promise<ServerState | null> {
+/** `key` is what to disable meanwhile. Returns null if the server refused, and then `offer` comes
+    with the reason. */
+async function post(key: Key, path: string, data: object, done?: string, offer?: Offer): Promise<ServerState | null> {
   if (ui.busy.has(key)) return null;
   set({ busy: toggled(ui.busy, key) });
   try {
@@ -240,7 +249,7 @@ async function post(key: Key, path: string, data: object, done?: string): Promis
     return out;
   } catch (e) {
     set({ busy: toggled(ui.busy, key) });
-    say((e as Error).message);
+    say((e as Error).message, offer);
     return null;
   }
 }
@@ -255,6 +264,8 @@ export const choice = (i: Item) =>
 const quoted = (passage: string) => passage.replace(/\n{2,}/g, '\n').replace(/^/gm, '> ');
 
 const PIPELINE = 'Merged, watching the pipeline';
+
+const undoOf = (id: number): Offer => ({ label: 'Undo', run: () => void act.undo(id) });
 
 export const act = {
   toggle: (i: Item) => set({ open: ui.open === i.id ? null : i.id }),
@@ -279,21 +290,27 @@ export const act = {
   },
   async answer(i: Item) {
     const data = { option: choice(i) ?? null, text: draftOf(i.id) };
-    if (await post(i.id, `/api/items/${i.id}/answer`, data, 'Answer saved') && document.activeElement === document.body) toTop(); // with the keys, you are on the next card
+    if (!(await post(i.id, `/api/items/${i.id}/answer`, data))) return;
+    say('Answer saved', undoOf(i.id));
+    if (document.activeElement === document.body) toTop(); // with the keys, you are on the next card
   },
-  changes: (i: Item) =>
-    post(i.id, `/api/items/${i.id}/answer`, { text: draftOf(i.id) }, 'Changes requested'),
-  approve: (i: Item) =>
-    post(
-      i.id,
-      `/api/items/${i.id}/approve`,
-      {},
-      i.push?.local
-        ? `Merged into ${i.push.local}, ${i.push.more ? 'the agent goes on' : 'task done'}`
-        : i.push?.before_merge
-          ? 'Pushed, PR open'
-          : 'Pushed, merges when checks pass',
-    ),
+  async changes(i: Item) {
+    if (await post(i.id, `/api/items/${i.id}/answer`, { text: draftOf(i.id) })) say('Changes requested', undoOf(i.id));
+  },
+  async approve(i: Item) {
+    const { local, more, before_merge } = i.push!;
+    if (!(await post(i.id, `/api/items/${i.id}/approve`, {}))) return;
+    // A local merge is done at once, so there is nothing to undo.
+    if (local) say(`Merged into ${local}, ${more ? 'the agent goes on' : 'task done'}`);
+    else say(before_merge ? 'Pushed, PR open' : 'Pushed, merges when checks pass', undoOf(i.id));
+  },
+  /** Opens an answered card again. */
+  async undo(id: number) {
+    if (!(await post(id, `/api/items/${id}/undo`, {}, 'The card is open again'))) return;
+    flushSync(() => set({ open: id }));
+    showItem(id);
+  },
+  change: (id: number, option: string) => post(id, `/api/items/${id}/change`, { option }, 'Decision changed'),
   merge: (i: Item) => post(i.id, `/api/tasks/${i.task}/merge`, {}, PIPELINE),
   finish: (i: Item) => post(i.id, `/api/items/${i.id}/finish`, {}, 'Done'),
   async send(i: Item) {
@@ -361,6 +378,14 @@ export const task = {
   close: (id: number, data: object) => onTask(id, 'close', data, 'Chat closed'),
   finish: (id: number, force: boolean) => onTask(id, 'done', { force }, 'Done'),
   cancel: (id: number) => onTask(id, 'cancel', {}, 'Cancelled'),
+  async revert(id: number) {
+    if (!(await onTask(id, 'revert', {}, 'The agent prepares the revert'))) return false;
+    // What it shipped changes with the revert, so load that again once it is done.
+    const { [id]: _, ...completed } = ui.completed;
+    set({ completed });
+    goTo(`task/${id}`);
+    return true;
+  },
   link: (id: number, data: object) => onTask(id, 'links', data),
   done(t: Task, d: Detail) {
     if (d.working) set({ dialog: { kind: 'done', task: t.id, working: true } });
@@ -372,9 +397,11 @@ export const task = {
     if (taskId() === id) goTo('queue');
     return true;
   },
-  async message(id: number) {
+  stop: (id: number) => onTask(id, 'stop', {}, 'Stopped'),
+  /** With `now`, stops the agent first. */
+  async message(id: number, now = false) {
     const text = draftOf(`T${id}`);
-    if (text && (await onTask(id, 'message', { text }, 'Saved'))) setDraft(`T${id}`, '');
+    if (text && (await onTask(id, 'message', { text, now }, 'Saved'))) setDraft(`T${id}`, '');
   },
   async create(data: object, start: boolean) {
     const out = await post('new', '/api/tasks', data, start ? undefined : 'Saved for later');
@@ -388,3 +415,13 @@ export const task = {
     return true;
   },
 };
+
+/** Takes back a message of task `of`, into the box `key`, after what is in it. */
+export async function unsend(key: Key, m: { id: number; text: string }, of: number): Promise<void> {
+  const stop = { label: 'Stop', run: () => void task.stop(of) };
+  if (!(await post(key, `/api/messages/${m.id}/unsend`, {}, undefined, stop))) return;
+  const before = (ui.drafts[key] ?? '').trimEnd();
+  flushSync(() => setDraft(key, before ? `${before}\n\n${m.text}` : m.text));
+  byId(`text${key}`)?.focus();
+}
+export const sendNow = (key: Key, m: { id: number }) => post(key, `/api/messages/${m.id}/now`, {});

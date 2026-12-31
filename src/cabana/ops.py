@@ -6,15 +6,16 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from cabana import cloud, config, forge, local, projects, prompts, repos
+from cabana import cloud, config, forge, local, projects, prompts, repos, revert
 from cabana.config import FAST_MODE, CabanaError, Config, Project, agents_known, locked
-from cabana.runner.base import FINISHED, Runner, SessionLost, SessionStatus
+from cabana.runner.base import FINISHED, Runner, RunnerError, SessionLost, SessionStatus
 from cabana.runner.cursor_cloud import CursorCloud
 from cabana.store import Store, automatic, now, older_than
 from cabana.visuals import chat_page
@@ -27,6 +28,8 @@ SETTLE_SECONDS = 45  # for checks to appear. They did within 20 on GitHub and 1 
 SECOND_SECONDS = 15  # a new pull request can get more checks than its commit had
 LATE_SECONDS = 120  # after a merge, keep looking for a check this long, also once the task is done
 IN_USE = timedelta(hours=1)  # how long a merged branch waits for its folder to go
+INTERRUPT_SECONDS = 10  # for an interrupted agent to stop working
+SEND_BYTES = 4000  # of messages that go out as one. `ao send` refuses much more
 CLOUD_LOG = (
     20_000  # characters of a failed log for an agent in the cloud, which cannot read files here
 )
@@ -370,6 +373,7 @@ class Ops:
         quiet = waiting or self.store.pending(task_id) or self.store.pr_open(task_id)
         text = None if quiet else prompts.resume(task_id)
         away = self.store.task(task_id)["cloud"]
+        before = self.store.session(task_id)
         if broken := self.store.pipeline_item(task_id):
             t = self.store.task(task_id)
             project = self._last_pushed(t)
@@ -380,8 +384,14 @@ class Ops:
                 logs = self._failed_logs(project, broken, whole=away)
                 text = prompts.fix_pipeline(broken, project.base, logs, not away, place)
         if not away:
-            self._reopen(task_id, text)
+            if text and before and before["stopped"]:  # `deliver` says it for one in the cloud
+                text = prompts.together([text], stopped=True)
+            with locked(self.cfg.home, f"task-{task_id}"):
+                self._reopen(task_id, text)
         with self.store.tx():
+            stopped = before and self._stop_since(before)  # while the chat loaded, so it stands
+            if not stopped:
+                self.store.release(task_id)
             self._activate(task_id)
             self._stop_auto_merge(task_id)  # you may ask for changes in the chat, unseen by cabana
             ready = self.store.ready_item(task_id)  # opening the chat does not change the PR
@@ -392,8 +402,71 @@ class Ops:
                 self._in_use(task_id)
                 if text:
                     self.store.add_message(task_id, "answer", text)
-            elif text:
+            elif text and not stopped:
                 self.store.open_turn(self.store.session(task_id)["id"])
+            s = self.store.session(task_id)
+            if s and not (stopped or text or self.store.pending(task_id)):
+                self.store.set("session", s["id"], stopped=0)  # you go on in the chat itself
+
+    # stopping
+    def stop(self, task_id: int) -> None:
+        """End the agent's turn, and hold what waits for it until you write or answer again."""
+        with self.store.tx():
+            if self.store.task(task_id)["state"] == "done":
+                raise CabanaError(f"T{task_id} is done.")
+            if not self.store.session(task_id):
+                raise CabanaError(f"T{task_id} has no chat yet.")
+            self.store.halt(task_id)
+        self.cut_off(task_id)
+
+    def cut_off(self, task_id: int) -> None:
+        """The runner's part of a stop. Call it after your own transaction called `Store.halt`."""
+        with locked(self.cfg.home, f"task-{task_id}"):  # after a delivery that is under way
+            self._cut(task_id)
+
+    def _cut(self, task_id: int) -> None:
+        s = self.store.session(task_id)
+        if not s or s["closed_at"]:
+            return
+        if self.store.task(task_id)["cloud"]:
+            try:
+                cloud.cancel(self, s)
+            except CabanaError:  # it still works, so you can press Stop again
+                self.store.set("session", s["id"], status=SessionStatus.WORKING, status_at=now())
+                raise
+            return
+        rid = s["runner_id"]
+        try:
+            try:
+                loaded = self.runner.interrupt(rid)
+                stuck = loaded and not self._settles(rid)
+            except SessionLost:
+                raise
+            except RunnerError:
+                loaded = stuck = True
+            if stuck:  # so end its process
+                self.runner.stop(rid)
+            if stuck or not loaded:  # only an interrupt ends its sub-agents
+                self._stop_subagents(rid)
+        except SessionLost:
+            pass  # there is nothing left to stop
+
+    def _settles(self, runner_id: str) -> bool:
+        """Whether an interrupted chat stops working in time."""
+        for second in range(INTERRUPT_SECONDS + 1):
+            if second:
+                time.sleep(1)
+            if self.runner.status().get(runner_id) is not SessionStatus.WORKING:
+                return True
+        return False
+
+    def _stop_since(self, before):
+        """The chat that you stopped since `before` was read, if you did. Another chat may have
+        replaced that one meanwhile."""
+        old, new = self.store.chat(before["id"]), self.store.session(before["task_id"])
+        if old["stops"] > before["stops"]:
+            return old
+        return new if new["id"] != old["id"] and new["stops"] else None
 
     def _stop_auto_merge(self, task_id: int) -> None:
         """You are not done with this pull request after all, so leave the merge to you."""
@@ -407,7 +480,14 @@ class Ops:
 
     def _approved(self, task_id: int):
         """The last push you approved."""
-        return [i for i in self.store.answered(task_id) if i["kind"] == "push"][-1]
+        if pushes := [i for i in self.store.answered(task_id) if i["kind"] == "push"]:
+            return pushes[-1]
+        raise CabanaError(f"T{task_id} has no approved push.")  # you used Undo meanwhile
+
+    def _merge_lock(self, task_id: int):
+        """Held around each merge of the task's pull request, so that Undo and Change decision can
+        stop one. Take it before the task's lock, never after."""
+        return locked(self.cfg.home, f"merge-{task_id}")
 
     # several repositories
     def _pushed_to(self, t, payload: dict) -> tuple[Project, str]:
@@ -497,17 +577,8 @@ class Ops:
 
     def _merged_commits(self, t, name: str) -> set[str]:
         """The approved commits that are in this repository's base branch, also after a squash."""
-        out, last = set(), self.store.shipped(t["id"]) if self.merged(t) else None
-        for i in self.store.answered(t["id"]):
-            if i["kind"] != "push":
-                continue
-            p = json.loads(i["payload"] or "{}")
-            # `landed` is also set right before a local merge, which can still fail.
-            landed = i["answer"].startswith("Merged into ")
-            landed = landed or p.get("over") or (last and i["id"] == last["id"])
-            if landed and (p.get("repo") or t["project"]) == name:
-                out.add(p["commit"])
-        return out
+        pushes = [json.loads(i["payload"] or "{}") for i in revert.merged_pushes(self, t)]
+        return {p["commit"] for p in pushes if (p.get("repo") or t["project"]) == name}
 
     def _unfinished(self, t, besides: str) -> list[str]:
         """The task's other repositories that hold work which is not merged yet."""
@@ -695,16 +766,22 @@ class Ops:
                 except SessionLost:  # it ended by itself
                     pass
 
-    def done(self, task_id: int, force: bool = False) -> None:
+    def done(self, task_id: int, force: bool = False, answered: bool = False) -> None:
+        """`answered`: only if nothing you wrote still waits for the agent."""
+        if answered and self.store.pending(task_id):
+            return
         self.close(task_id, "done", force=force)
         with self.store.tx():
+            if answered and self.store.pending(task_id):
+                return  # its delivery opens the chat again
             self._finish(task_id)
         self._delete_branch(task_id)
         self._note_kept(task_id, self._clear_repos(task_id))
 
     def cancel(self, task_id: int) -> None:
         """Stop a started task and end it without counting it as completed. Its folder and branch
-        go too, unless they hold work that is saved nowhere else."""
+        go too, unless they hold work that is saved nowhere else. A cancelled revert only goes back
+        to the task as it was done."""
         t = self.store.task(task_id)
         if t["state"] == "done":
             raise CabanaError(f"T{task_id} is done.")
@@ -712,9 +789,13 @@ class Ops:
             raise CabanaError(f"T{task_id} has not started. Delete it instead.")
         if self.merged(t):
             raise CabanaError(f"T{task_id} is already merged. Mark it done instead.")
+        reverting = revert.running(self.store, t)
         self.close(task_id, force=True)
         with self.store.tx():
-            self.store.set("task", task_id, cancelled=1)
+            if reverting:
+                revert.restore(self, task_id)
+            else:
+                self.store.set("task", task_id, cancelled=1)
             self._finish(task_id)
         try:
             kept = self._clear(task_id)
@@ -749,7 +830,8 @@ class Ops:
                 return f"{stay} the branch is checked out in your own folder. {where}"
             if git(tree, "status", "--porcelain", "--untracked-files=all").strip():
                 return f"{stay} there are uncommitted changes. {where}"
-        if not self._saved(project, branch, tip):
+        merged = tip in self._merged_commits(t, project.name)  # also after a squash
+        if not (merged or self._saved(project, branch, tip)):
             return f"{stay} some commits are not merged or on the server. {where}"
         self.runner.discard(self.store.session(task_id)["runner_id"])  # can remove the folder too
         if worktree_for(repo, branch):
@@ -857,6 +939,7 @@ class Ops:
             self.store.set("item", item_id, state="answered", answer=full, answered_at=now())
             told = prompts.answer(item, full, added)
             self.store.add_message(item["task_id"], "answer", told, item_id)
+            self.store.release(item["task_id"])
             if landed:
                 self._tell_landed(item, landed)
             self._activate(item["task_id"])
@@ -921,7 +1004,10 @@ class Ops:
             if into:
                 return self._merge_local(item_id, project, branch)
         host = forge.forge_for(project)
-        if not p.get("pushed"):
+        # After Undo, you can still have merged its pull request on the website.
+        again = bool(p.get("undone") and t["pr_url"])
+        landed = again and host.status(t["pr_url"]).state == "merged"
+        if not p.get("pushed") and not landed:
             if t["cloud"]:
                 cloud.bring(project.path, branch)
             tip = git(project.path, "rev-parse", f"refs/heads/{branch}").strip()
@@ -930,22 +1016,27 @@ class Ops:
                 self.answer(item_id, f"{moved} Check the new commits.")
                 raise CabanaError(f"Not pushed. {moved} The agent will request it again.")
         try:
-            if not p.get("pushed"):
+            if not p.get("pushed") and not landed:
                 forge.push(project.path, p["commit"], branch)
                 p["pushed"] = True
-            url = host.find_pr(branch) or host.create_pr(
-                branch, project.base, item["title"], self._message(item)
-            )
+            url = t["pr_url"] if landed else host.find_pr(branch)
+            url = url or host.create_pr(branch, project.base, item["title"], self._message(item))
         except CabanaError as e:
             self.store.set("item", item_id, payload=json.dumps(p | {"error": str(e)}))
             raise
         with self.store.tx():
+            before, last = self.store.task(task_id), self.store.shipped(task_id)
+            if last and before["pr_url"] != url and self.merged(before):
+                # Its pull request merged and the task went on, such as after a failed pipeline.
+                over = json.loads(last["payload"] or "{}") | {"over": True}
+                self.store.set("item", last["id"], payload=json.dumps(over))
             self.store.set("task", task_id, pr_url=url, pr=None)
             self.store.withdraw_ready(task_id)
             self.store.add_link(task_id, url, "PR")
             if self.store.item(item_id)["state"] != "open":
                 return url  # you asked for changes meanwhile, so the task goes on
             p["auto"] = not p.get("before_merge")
+            p.pop("undone", None)
             self.store.set(
                 "item",
                 item_id,
@@ -954,6 +1045,7 @@ class Ops:
                 answered_at=now(),
                 payload=json.dumps(p),
             )
+            self.store.release(task_id)
             self.store.withdraw(task_id, "stopped")
             self.store.drop_pending(task_id, "push approved")  # it would reopen the chat
         try:
@@ -989,6 +1081,7 @@ class Ops:
         own = self.store.task(task_id)["automerge"]
         on = self.cfg.now.automerge_for(project) if own is None else bool(own)
         looks = payload["major"] or payload["before_merge"] or payload.get("local") or visual
+        looks = looks or payload.get("reverts")
         # What you wrote to the agent while it worked would be lost with its chat.
         return on and not looks and not self.store.pending(task_id)
 
@@ -1008,6 +1101,8 @@ class Ops:
                     )
                     self.answer(item_id, f"{moved} Check the new commits.")
                     raise CabanaError(f"Not merged. {moved} The agent will request it again.")
+                ref = f"refs/heads/{base}"
+                p["landed_on"] = git(repo, "for-each-ref", "--format=%(objectname)", ref).strip()
                 try:
                     p["landed"] = local.build(
                         project, p["commit"], f"{item['title']}\n\n{self._message(item)}"
@@ -1068,7 +1163,9 @@ class Ops:
         p.pop("error", None)
         values = {"answer": said, "answered_at": now(), "payload": json.dumps(p)}
         self.store.set("item", item_id, state="answered", **values)
-        self.store.end_turn(self.store.item(item_id)["task_id"])
+        task_id = self.store.item(item_id)["task_id"]
+        self.store.end_turn(task_id)
+        self.store.release(task_id)
 
     def _finish_merged(self, item_id: int, p: dict, said: str) -> None:
         self._answer_merged(item_id, p, said)
@@ -1090,19 +1187,23 @@ class Ops:
             if pr.checks in ("running", "failed"):
                 state = "are still running" if pr.checks == "running" else "failed"
                 raise CabanaError(f"Not merged. The pull request's checks {state}.")
-            try:
-                host.merge(t["pr_url"], json.loads(approved["payload"])["commit"])
-                self.store.withdraw_ready(task_id)
-            except forge.NeedsApproval as e:
-                with self.store.tx():  # you asked for the merge, so it needs no second click
-                    p = json.loads(approved["payload"]) | {"auto": True}
-                    self.store.set("item", approved["id"], payload=json.dumps(p))
-                    self._wait_for_approval(task_id, str(e))
-                raise CabanaError(f"Not merged yet. {e} cabana merges it after that.") from e
-            except CabanaError:
-                if not self._conflicts(host, t["pr_url"]):
-                    raise
-                conflict = True
+            with self._merge_lock(task_id):
+                if not self.store.pr_open(task_id):  # you used Undo meanwhile
+                    raise CabanaError(f"T{task_id} has no approved pull request to merge.")
+                approved = self._approved(task_id)
+                try:
+                    host.merge(t["pr_url"], json.loads(approved["payload"])["commit"])
+                    self._record_merge(task_id)
+                except forge.NeedsApproval as e:
+                    with self.store.tx():  # you asked for the merge, so it needs no second click
+                        p = json.loads(self.store.item(approved["id"])["payload"]) | {"auto": True}
+                        self.store.set("item", approved["id"], payload=json.dumps(p))
+                        self._wait_for_approval(task_id, str(e))
+                    raise CabanaError(f"Not merged yet. {e} cabana merges it after that.") from e
+                except CabanaError:
+                    if not self._conflicts(host, t["pr_url"]):
+                        raise
+                    conflict = True
         try:
             self.watch_pr(task_id)
         except CabanaError:  # the next check tries again
@@ -1215,13 +1316,15 @@ class Ops:
             if approval.get("more"):
                 self._hand_back(task_id, push, pr)
             else:
-                self.done(task_id)
+                self.done(task_id, answered=True)
             return
+        if self.store.pending(task_id):
+            return  # the agent has to hear it first
         # On GitLab, one status covers all jobs. Anything else can still get a check.
         sure = project.forge == "gitlab" and pr.complete
         if pr.no_ci or (age < timedelta(seconds=LATE_SECONDS) and not sure):
             self.store.set("task", task_id, pr=json.dumps(known | {"late": True}))
-        self.done(task_id)  # refuses while the agent is working, and is tried again
+        self.done(task_id, answered=True)  # refuses while the agent works, and is tried again
 
     def _ready(self, task_id: int, push, brief: str) -> None:
         payload = json.dumps(
@@ -1279,32 +1382,42 @@ class Ops:
             payload=json.dumps(payload),
         )
 
-    def _auto_merge(self, task_id: int, push, host, url: str) -> None:
-        p = json.loads(push["payload"])
-        try:
-            host.merge(url, p["commit"])
-        except forge.NeedsApproval as e:
-            with self.store.tx():
-                # You may have written to the agent meanwhile, which leaves the merge to you.
-                if json.loads(self.store.item(push["id"])["payload"]).get("auto"):
-                    self._wait_for_approval(task_id, str(e))
-            return
-        except forge.NotYet:  # the next check tries again
-            waiting = json.dumps({"state": "open", "checks": "running", "waiting": True})
-            self.store.set("task", task_id, pr=waiting)
-            return
-        except CabanaError as e:  # trying again by itself would not help
-            if self._conflicts(host, url):
-                self.watch_pr(task_id)
-                return
-            with self.store.tx():
-                self.store.set("item", push["id"], payload=json.dumps(p | {"auto": False}))
-                self.store.withdraw_ready(task_id)
-                self._ready(task_id, push, f"It could not be merged automatically:\n\n{e}")
-            return
+    def _record_merge(self, task_id: int) -> None:
+        """Call it under the merge lock, so that whoever waited for it sees the merge."""
         self.store.withdraw_ready(task_id)
         merged = json.dumps({"state": "merged", "checks": "running", "waiting": True})
         self.store.set("task", task_id, pr=merged)
+
+    def _auto_merge(self, task_id: int, push, host, url: str) -> None:
+        with self._merge_lock(task_id):
+            current = self.store.item(push["id"])
+            p = json.loads(current["payload"])
+            if current["state"] != "answered" or not p.get("auto"):
+                return  # you used Undo or wrote to the agent since the check
+            try:
+                host.merge(url, p["commit"])
+            except forge.NeedsApproval as e:
+                with self.store.tx():
+                    # You may have written to the agent meanwhile, which leaves the merge to you.
+                    if json.loads(self.store.item(push["id"])["payload"]).get("auto"):
+                        self._wait_for_approval(task_id, str(e))
+                return
+            except forge.NotYet:  # the next check tries again
+                waiting = json.dumps({"state": "open", "checks": "running", "waiting": True})
+                self.store.set("task", task_id, pr=waiting)
+                return
+            except CabanaError as e:  # trying again by itself would not help
+                if not self._conflicts(host, url):
+                    with self.store.tx():
+                        p = json.loads(self.store.item(push["id"])["payload"]) | {"auto": False}
+                        self.store.set("item", push["id"], payload=json.dumps(p))
+                        self.store.withdraw_ready(task_id)
+                        self._ready(task_id, push, f"It could not be merged automatically:\n\n{e}")
+                    return
+            else:
+                self._record_merge(task_id)
+                return
+        self.watch_pr(task_id)  # a conflict. It can come back here, so not under the lock
 
     def may_be_late(self, t) -> bool:
         """It finished without waiting for checks, so one may still appear."""
@@ -1348,8 +1461,9 @@ class Ops:
             item = self._open_item(item_id)
             self.store.add_message(item["task_id"], "followup", text, item_id)
 
-    def note(self, task_id: int, text: str) -> None:
-        """Send the agent something new. It arrives when the current turn ends."""
+    def note(self, task_id: int, text: str) -> int:
+        """Send the agent something new. It arrives when the current turn ends. Returns the
+        message's ID."""
         if not text.strip():
             raise CabanaError("The message is empty.")
         with self.store.tx():
@@ -1357,15 +1471,73 @@ class Ops:
                 raise CabanaError(f"T{task_id} is done.")
             if not self.store.session(task_id):
                 raise CabanaError(f"T{task_id} has no chat yet. Start it first.")
-            for i in self.store.open_items(task_id):
-                if i["kind"] in ("decision", "push", "finished"):
-                    raise CabanaError(f"Q{i['id']} is waiting for you. Write it there.")
+            self._refuse_past_a_card(task_id)
             self._stop_auto_merge(task_id)
-            self.store.add_message(task_id, "note", text.strip())
+            message = self.store.add_message(task_id, "note", text.strip())
+            self.store.release(task_id)
             if not self.store.pipeline_item(task_id):
                 self.store.withdraw(task_id, "stopped")
             self.store.withdraw_replies(task_id)
             self._activate(task_id)
+        return message
+
+    def _refuse_past_a_card(self, task_id: int) -> None:
+        for i in self.store.open_items(task_id):
+            if i["kind"] in ("decision", "push", "finished"):
+                raise CabanaError(f"Q{i['id']} is waiting for you. Write it there.")
+
+    @staticmethod
+    def held(s, message) -> bool:
+        """Whether a waiting message stays until you write or answer again, because you stopped
+        the chat `s`. A follow-up that you wrote since goes out."""
+        if not (s and s["held_at"]):
+            return False
+        return not (message["kind"] == "followup" and message["created_at"] > s["held_at"])
+
+    def _yours(self, message_id: int):
+        """A note or follow-up of yours, also if it went out or you took it back."""
+        m = self.store.one(
+            "SELECT * FROM message WHERE id = ? AND kind IN ('note', 'followup')", message_id
+        )
+        if m is None:
+            raise CabanaError("No such message.")
+        return m
+
+    def unsend(self, message_id: int) -> None:
+        """Take back a message of yours before it goes out."""
+        task_id = self._yours(message_id)["task_id"]
+        # A stop does not end a delivery that is under way, so wait for that.
+        with locked(self.cfg.home, f"task-{task_id}"), self.store.tx():
+            m = self._yours(message_id)
+            if m["delivered_at"] or m["unsent"]:
+                raise CabanaError("Already sent.")
+            if m["tried_at"] and not self.held(self.store.session(m["task_id"]), m):
+                raise CabanaError("It may already have reached the agent.")
+            self.store.set("message", message_id, unsent=1)
+
+    def send_now(self, message_id: int) -> None:
+        """Stop the agent, then give it this message of yours, with those that go with it
+        (`Store.due`)."""
+        task_id = self._yours(message_id)["task_id"]
+        with locked(self.cfg.home, f"task-{task_id}"):
+            with self.store.tx():
+                m = self._yours(message_id)
+                if m["delivered_at"] or m["unsent"]:
+                    return  # meanwhile, so the agent can carry on
+                if m["kind"] == "note":
+                    self._refuse_past_a_card(task_id)
+                s = self.store.session(task_id)
+                at_work = s["status"] in (SessionStatus.WORKING, SessionStatus.STARTING)
+                at_work = at_work or s["turn_open"]
+                if at_work:
+                    self.store.halt(task_id, hold=False)
+                    if m["kind"] == "followup":  # it goes alone, and what is held stays
+                        self.store.set("session", s["id"], held_at=s["held_at"])
+                elif m["kind"] == "note":
+                    self.store.release(task_id)
+            if at_work:
+                self._cut(task_id)
+            self._send(task_id, message_id)
 
     def tell(self, task_id: int, text: str) -> int:
         """The agent's answer to a message that asked for no work. It changes nothing else."""
@@ -1391,20 +1563,88 @@ class Ops:
             raise CabanaError(f"Q{item_id} is already {item['state']}.")
         return item
 
-    def deliver(self, message) -> None:
-        text = message["body"]
-        if message["kind"] == "followup":
-            text = prompts.followup(self.store.item(message["item_id"]), text)
-        elif message["kind"] == "note":
-            text = prompts.note(self.store, message["task_id"], text)
-        if self.store.task(message["task_id"])["cloud"]:
-            cloud.deliver(self, message, text)
-            return
-        self._reopen(message["task_id"], text)
+    # delivery
+    def turn(self, task_id: int) -> tuple | None:
+        """Which turn of which chat is the last one."""
+        s = self.store.session(task_id)
+        return (s["id"], s["turn_at"]) if s else None
+
+    def send(self, task_id: int, upto: int | None = None, seen: tuple | None = None) -> None:
+        """Deliver what is due (`Store.due`). Without `upto`, it leaves this to a delivery or a stop
+        that is under way. `seen` is the `turn` that the caller knows to be over."""
+        with locked(self.cfg.home, f"task-{task_id}", wait=upto is not None) as free:
+            if not free or (seen and self.turn(task_id) != seen):
+                return
+            s = self.store.session(task_id)
+            if upto is None and s and s["turn_open"] and self.store.task(task_id)["cloud"]:
+                return  # Cursor would refuse it
+            self._send(task_id, upto)
+
+    def _send(self, task_id: int, upto: int | None) -> None:
+        """`send`, for who holds the task's lock."""
         with self.store.tx():
-            self.store.set("message", message["id"], delivered_at=now(), error=None)
-            s = self.store.session(message["task_id"])
-            self.store.open_turn(s["id"], nudged=message["kind"] == "nudge")
+            messages = self.store.due(task_id, upto)
+            if not messages:
+                return
+            if self.store.task(task_id)["cloud"] and any(m["tried_at"] for m in messages):
+                # Cursor's newer turn would count for all of these, so only retry what it had.
+                messages = [m for m in messages if m["tried_at"]]
+            s, count = self.store.session(task_id), 1
+            while count < len(messages):
+                if len(self._joined(messages[: count + 1], s).encode()) > SEND_BYTES:
+                    break
+                count += 1
+            messages = messages[:count]
+            for m in messages:
+                self.store.set("message", m["id"], tried_at=now())
+        try:
+            self.deliver(messages)  # the rows from before, which say what was tried already
+        except CabanaError as e:
+            with self.store.tx():
+                for m in messages:
+                    self.store.set("message", m["id"], error=str(e))
+            raise
+
+    def deliver(self, messages: list) -> None:
+        """Give the agent these messages of one task as one text, which begins its next turn. Only
+        for `_send`, under the task's lock."""
+        task_id = messages[0]["task_id"]
+        before = self.store.session(task_id)
+        text = self._joined(messages, before)
+        if self.store.task(task_id)["cloud"]:
+            cloud.deliver(self, messages, text)
+            return
+        self._reopen(task_id, text)
+        with self.store.tx():
+            self.sent(messages, before)
+
+    def sent(self, messages: list, before) -> None:
+        """Record that these went out. `before` is the chat as it was when they left. Call it in a
+        transaction."""
+        task_id = messages[0]["task_id"]
+        for m in messages:
+            self.store.set("message", m["id"], delivered_at=now(), error=None)
+        s = self.store.session(task_id)
+        if stopped := self._stop_since(before):  # while they were on their way
+            held = stopped["held_at"]
+            self.store.halt(task_id, hold=bool(held))
+        else:
+            held = self.store.chat(before["id"])["held_at"]
+            self.store.open_turn(s["id"], nudged=messages[0]["kind"] == "nudge")
+        self.store.set("session", s["id"], held_at=held)  # since you stopped, also in a new chat
+
+    def _joined(self, messages: list, s) -> str:
+        # While the rest is held, a follow-up must not tell the agent to carry on. The delivery that
+        # releases the rest says that you stopped it. A closed chat had no turn to stop.
+        stopped = bool(s and s["stopped"] and not s["held_at"] and not s["closed_at"])
+        return prompts.together([self._text(m) for m in messages], stopped)
+
+    def _text(self, message) -> str:
+        if message["kind"] == "followup":
+            return prompts.followup(self.store.item(message["item_id"]), message["body"])
+        if message["kind"] == "note":
+            return prompts.note(self.store, message["task_id"], message["body"])
+        return message["body"]
 
     # the agent's side
     def ask(self, task_id: int, raw: str) -> int:
@@ -1620,6 +1860,7 @@ class Ops:
         source = visual_path(visual)
         with self.store.tx():
             item = self._open_item(item_id)
+            self._agent_task(item["task_id"])
             message = self.store.add_message(item["task_id"], "reply", text, item_id)
             if source:  # a new name each time, because the page keeps a picture it has loaded
                 name = self._keep(item["task_id"], f"Q{item_id}-{message}", source)
@@ -1641,6 +1882,7 @@ class Ops:
                     f"Q{item_id} adds a project. Tell the user to answer it in cabana, then end your turn."
                 )
             task_id = item["task_id"]
+            self._agent_task(task_id)
             full = prompts.option_text(item, text)
             self.store.set("item", item_id, state="answered", answer=full, answered_at=now())
             self.store.event(task_id, "chat", f"Q{item_id} was answered in the chat: {full}")
@@ -1695,6 +1937,7 @@ class Ops:
             raise CabanaError("Push request rejected: " + "; ".join(problems) + ".")
         visual = visual_path(q.get("visual"))
         t = self._named_task(task_id)
+        chat = self.store.session(task_id)
         several = self._which_repo(t, name, last)
         name, more = name or t["project"], last is False
         project, _ = self._pushed_to(t, {"repo": name})
@@ -1748,7 +1991,12 @@ class Ops:
             if more:
                 payload["more"] = True
         with self.store.tx():
-            self._agent_task(task_id)  # you may have marked it done during the tests
+            current = self._agent_task(task_id)  # you may have marked it done during the tests
+            if revert.running(self.store, current):
+                payload["reverts"] = True
+            s = self.store.session(task_id)
+            if chat and (s["id"], s["stops"]) != (chat["id"], chat["stops"]):
+                raise CabanaError(prompts.STOPPED)  # also if you wrote to it again since
             self.store.withdraw(task_id, "finished", "decision", "push", "stopped")
             self.store.withdraw_ready(task_id)
             self._in_use(task_id)
@@ -1812,6 +2060,8 @@ class Ops:
         t = self.store.task(task_id)
         if t["state"] == "done":
             raise CabanaError(f"T{task_id} is done. End your turn.")
+        if (s := self.store.session(task_id)) and s["stopped"]:
+            raise CabanaError(prompts.STOPPED)
         return t
 
     def _named_task(self, task_id: int):

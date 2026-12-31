@@ -316,25 +316,24 @@ def _unpushed(ops: "Ops", task_id: int, project: Project) -> None:
         )
 
 
-def deliver(ops: "Ops", message, text: str) -> None:
-    """Send the agent a message, which begins its next turn. A message that was tried before may
-    have arrived."""
-    task_id, store = message["task_id"], ops.store
-    s = store.session(task_id)
+def deliver(ops: "Ops", messages: list, text: str) -> None:
+    """Send the agent these messages as one text, which begins its next turn. One that was tried
+    before may have arrived."""
+    task_id, store = messages[0]["task_id"], ops.store
+    s = before = store.session(task_id)
     if s is None:
         raise CabanaError(f"T{task_id} has no chat. Use `cabana start T{task_id}`.")
     text = f"{text}\n\nEnd your turn with one JSON report, as your first message describes."
     try:
-        run = ops.cloud.send(s["runner_id"], text, s["run_id"], again=bool(message["tried_at"]))
+        again = any(m["tried_at"] for m in messages)
+        run = ops.cloud.send(s["runner_id"], text, s["run_id"], again=again)
     except SessionLost:
         start(ops, task_id, text)
         store.event(task_id, "chat", f"{s['runner_id']} is gone. Started a new cloud agent.")
         s = store.session(task_id)
         run = s["run_id"]
     with store.tx():
-        store.set("message", message["id"], delivered_at=now(), error=None)
-        store.open_turn(s["id"], nudged=message["kind"] == "nudge")
-        values = {} if message["kind"] == "nudge" else {"rejected": 0}
+        values = {"rejected": 0} if any(m["kind"] != "nudge" for m in messages) else {}
         store.set(
             *("session", s["id"]),
             run_id=run,
@@ -343,12 +342,23 @@ def deliver(ops: "Ops", message, text: str) -> None:
             status_at=now(),
             **values,
         )
+        ops.sent(messages, before)  # opens the turn, unless you stopped it meanwhile
 
 
 def stop(ops: "Ops", s) -> None:
     """End its turn and free its place in your Cursor plan. A later message wakes it."""
     try:
         ops.cloud.stop(s["runner_id"])
+        save_cost(ops, s)
+    except SessionLost:
+        pass
+
+
+def cancel(ops: "Ops", s) -> None:
+    """End its turn. Unlike `stop`, this does not put the agent away, so its unpushed work stays."""
+    try:
+        # A message that was tried before must not count this turn as its own.
+        ops.store.set("session", s["id"], run_id=ops.cloud.cancel(s["runner_id"]))
         save_cost(ops, s)
     except SessionLost:
         pass
@@ -544,7 +554,7 @@ class Watch:
     def round(self) -> str | None:
         """One look at every cloud task. Returns why Cursor cannot be asked, if it cannot."""
         problem = None
-        sends = [(m["task_id"], lambda m=m: self._send(m)) for m in self._due()]
+        sends = [(t, lambda t=t: self._send(t)) for t in self._due()]
         reads = [
             (s["task_id"], lambda s=s: self._read(s))
             for s in self.store.open_sessions(cloud=True)
@@ -567,27 +577,21 @@ class Watch:
             self._key_works()
         return problem
 
-    def _due(self) -> list:
-        """The next message of each task whose agent is free."""
-        first = {}
-        for m in self.store.pending():
-            first.setdefault(m["task_id"], m)  # keep each task's messages in order
-        return [
-            m
-            for task_id, m in first.items()
-            if self.store.task(task_id)["cloud"]
-            and not ((s := self.store.session(task_id)) and s["turn_open"])
-            and (not m["tried_at"] or older_than(m["tried_at"], RETRY))
-        ]
+    def _due(self) -> list[int]:
+        """The tasks whose agent is free and has a message to get."""
+        out = []
+        for task_id in dict.fromkeys(m["task_id"] for m in self.store.pending()):
+            s = self.store.session(task_id)
+            if not self.store.task(task_id)["cloud"] or s and s["turn_open"]:
+                continue
+            due = self.store.due(task_id)
+            if due and (not due[0]["tried_at"] or older_than(due[0]["tried_at"], RETRY)):
+                out.append(task_id)
+        return out
 
-    def _send(self, m) -> None:
+    def _send(self, task_id: int) -> None:
         with locked(self.ops.cfg.home, "work", shared=True):  # an update waits for a delivery
-            self.store.set("message", m["id"], tried_at=now())
-            try:
-                self.ops.deliver(m)
-            except CabanaError as e:
-                self.store.set("message", m["id"], error=str(e))
-                raise
+            self.ops.send(task_id)
 
     def _read(self, s) -> None:
         with self.store.tx():

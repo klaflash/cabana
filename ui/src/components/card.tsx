@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import type { Item } from '@/api';
 import { Chevron, Icon } from '@/components/icons';
-import { DraftBox, Yours } from '@/components/message-box';
+import { DraftBox, Queued, Yours } from '@/components/message-box';
 import { Options } from '@/components/options';
 import { CardPoints } from '@/components/points';
 import { PushFacts } from '@/components/push-facts';
@@ -160,6 +160,9 @@ function Body({ item: i, page }: { item: Item; page: boolean }) {
       text
     );
   };
+  const last = i.thread.at(-1);
+  // Then the line under your message says where it is.
+  const queued = last?.by === 'you' && !!last.state;
   return (
     <div className={cn(!page && PAD, !page && 'pb-3.5')}>
       {/* On a question or push request this is a subtitle. Otherwise it is what there is to read. */}
@@ -173,12 +176,14 @@ function Body({ item: i, page }: { item: Item; page: boolean }) {
       )}
       <Options item={i} />
       <CardPoints item={i} />
-      {i.thread.map((m, n) =>
-        m.by === 'you' ? <Yours key={n}>{m.text}</Yours> : wrote(m.html, 'my-4', n),
-      )}
-      {i.waiting && (
+      {i.thread.map((m, n) => {
+        if (m.by === 'agent') return wrote(m.html, 'my-4', n);
+        if (!m.state) return <Yours key={n}>{m.text}</Yours>;
+        return <Queued key={n} m={{ id: m.id, text: m.text, state: m.state }} task={i.task} box={i.id} atOnce />;
+      })}
+      {i.waiting && (!queued || i.error) && (
         <div className="my-2.5 max-w-reading wrap-anywhere">
-          <Tag tone={WAITING[i.waiting][0]}>{WAITING[i.waiting][1]}</Tag>
+          {!queued && <Tag tone={WAITING[i.waiting][0]}>{WAITING[i.waiting][1]}</Tag>}
           {i.error && <Sub>{i.error}</Sub>}
         </div>
       )}
@@ -187,7 +192,7 @@ function Body({ item: i, page }: { item: Item; page: boolean }) {
           small
           id={i.id}
           label="Your message"
-          placeholder={i.reply ? 'Reply to the agent' : ask}
+          placeholder={i.reply ? 'Reply to the agent' : i.push?.undone ? 'What should change?' : ask}
           className="mt-8"
           onEnter={(meta) => {
             if (i.reply) void act.send(i);
@@ -209,9 +214,9 @@ function Body({ item: i, page }: { item: Item; page: boolean }) {
 /** One thing that needs you. In the queue its title opens and closes it. */
 export function Card({ item: i, page = false }: { item: Item; page?: boolean }) {
   const on = useUi().open === i.id || page;
-  const [tone, label] = kindOf(i);
+  const [tone, label]: [Tone, string] = i.push?.undone ? ['need', 'Merge stopped'] : kindOf(i);
   // A plain question or push request shows what it is by its title and buttons.
-  const special = !['decision', 'push'].includes(i.kind) || i.failed || i.ready || i.push?.local;
+  const special = !['decision', 'push'].includes(i.kind) || i.failed || i.ready || i.push?.local || i.push?.undone;
   const title = i.title.replace(/^(Finished|Reminder): /, '');
   return (
     <section id={`item${i.id}`} className={cn('scroll-mt-18', !page && 'mb-4 rounded-4xl border border-card-border bg-card')}>

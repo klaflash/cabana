@@ -196,6 +196,26 @@ def test_stopping_ends_the_turn_and_puts_the_agent_away(server, cloud, race):
     assert server.calls()[-1] == ("POST", "/v1/agents/bc-1/archive")
 
 
+@pytest.mark.parametrize(("running", "waits"), [(0, 1), (3, 4), (99, 10)])
+def test_cancelling_waits_for_the_turn_to_be_over(server, cloud, monkeypatch, running, waits):
+    slept = []
+    monkeypatch.setattr("cabana.runner.cursor_cloud.time", SimpleNamespace(sleep=slept.append))
+    run = "/v1/agents/bc-1/runs/run-1"
+    server.on("GET", "/v1/agents/bc-1", 200, {"latestRunId": "run-1"})
+    for status in ["RUNNING"] * (1 + running) + ["CANCELLED"]:
+        server.on("GET", run, 200, {"id": "run-1", "status": status})
+    server.on("POST", f"{run}/cancel", 200, {"id": "run-1"})
+    assert cloud.cancel("bc-1") == "run-1"
+    assert len(slept) == waits and ("POST", "/v1/agents/bc-1/archive") not in server.calls()
+
+
+def test_cancelling_an_ended_turn_does_nothing(server, cloud):
+    server.on("GET", "/v1/agents/bc-1", 200, {"latestRunId": "run-1"})
+    server.on("GET", "/v1/agents/bc-1/runs/run-1", 200, {"id": "run-1", "status": "FINISHED"})
+    assert cloud.cancel("bc-1") == "run-1"
+    assert [m for m, _ in server.calls()] == ["GET", "GET"]
+
+
 def test_the_cost_is_at_list_price(server, cloud):
     cost = {"rawCostCents": 131.07, "chargedCents": 0}
     server.on("GET", "/v1/agents/bc-1/usage", 200, {"cost": cost})

@@ -7,7 +7,7 @@ import re
 import socket
 import threading
 from collections.abc import Iterator
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 from datetime import timedelta
 from functools import lru_cache
 from pathlib import Path
@@ -20,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from markdown_it import MarkdownIt
 from pydantic import BaseModel
 
-from cabana import cloud, config, onboard, projects, prompts, update, workflows
+from cabana import cloud, config, onboard, projects, prompts, revert, undo, update, workflows
 from cabana.config import (
     QUICK_AGENT,
     ROLES,
@@ -99,6 +99,17 @@ def failure(i) -> str | None:
     return "Merge failed" if p.get("local") else "Push failed"
 
 
+def message_state(store: Store, m) -> str | None:
+    """Where a message of yours is. None once the agent has it."""
+    if m["delivered_at"]:
+        return None
+    if Ops.held(store.session(m["task_id"]), m):
+        return "held"
+    if m["error"]:
+        return "failed"
+    return "sending" if m["tried_at"] else "queued"
+
+
 def needs_you(store: Store, task_id: int | None = None) -> list:
     """The open items that need you."""
     return [i for i in store.open_items(task_id) if not automatic(i)]
@@ -116,6 +127,7 @@ def view_push(store: Store, i) -> dict | None:
         "more": p.get("more", False),
         "automatic": p.get("automatic", False),
         "error": p.get("error"),
+        "undone": p.get("undone", False),
         "before_merge": render(p["before_merge"]) if p.get("before_merge") else None,
     }
 
@@ -171,7 +183,7 @@ def view_item(ops: Ops, i) -> dict:
         "thread": [
             {"by": "agent", "html": render(m["body"])}
             if m["kind"] == "reply"
-            else {"by": "you", "text": m["body"]}
+            else {"by": "you", "text": m["body"], "id": m["id"], "state": message_state(store, m)}
             for m in thread
         ],
         "waiting": waiting,
@@ -185,10 +197,16 @@ def view_item(ops: Ops, i) -> dict:
 def view_answered(ops: Ops, i) -> dict:
     """A card you answered, to read again."""
     keys = [o["key"] for o in json.loads(i["options"])]
+    said = i["answer"].partition("\n\n")[0]  # anything you typed is below the option's text
+    offered = undo.offers(ops.store, i)
     return view_item(ops, i) | {
         "answer": i["answer"],
         "answered_at": i["answered_at"],
-        "picked": next((k for k in keys if prompts.option_text(i, k) == i["answer"]), None),
+        "picked": next((k for k in keys if prompts.option_text(i, k) == said), None),
+        "can_undo": offered == "undo",
+        "can_change": offered == "change",
+        "changed_in": undo.changed_in(ops.store, i),
+        "changes": json.loads(i["payload"] or "{}").get("reverses"),
     }
 
 
@@ -271,10 +289,10 @@ def pr_status(t) -> tuple[str, str]:
 
 def agent_status(store: Store, t, items: list) -> tuple[str, str] | None:
     """What the agent does while the task's own line is about an open card."""
-    pending = store.pending(t["id"])
-    if any(m["error"] for m in pending):
+    due = store.due(t["id"])
+    if any(m["error"] for m in due):
         return "undelivered", "Not delivered, retrying"
-    if pending:
+    if due:
         return "working", "Sending"
     if not store.busy(t["id"]):
         return None
@@ -307,8 +325,8 @@ def task_status(store: Store, t, items: list, starting: bool) -> tuple[str, str]
         if items[0]["kind"] == "reminder" and items[0]["payload"]:
             return "need", json.loads(items[0]["payload"])["label"]
         return ITEM_STATUS[items[0]["kind"]]
-    pending = store.pending(t["id"])
-    if any(m["error"] for m in pending):
+    due = store.due(t["id"])
+    if any(m["error"] for m in due):
         return "undelivered", "Not delivered, retrying"
     if t["state"] in ("waiting", "blocked"):
         reason = f": {t['waiting_on']}" if t["waiting_on"] else ""
@@ -320,11 +338,13 @@ def task_status(store: Store, t, items: list, starting: bool) -> tuple[str, str]
     s = store.session(t["id"])
     if s is None:
         return "idle", "Not started"
-    if pending:
-        return "working", "Sending"
     working = s["turn_open"] or s["status"] == SessionStatus.WORKING
+    if due and not working:
+        return "working", "Sending"
     if store.pr_open(t["id"]) and (s["closed_at"] or not working):
         return pr_status(t)
+    if s["held_at"] and not s["turn_open"]:
+        return "idle", "Stopped"
     if s["closed_at"]:
         return "idle", "Chat closed"
     if working:
@@ -377,11 +397,16 @@ def view_task(ops: Ops, supervisor: Supervisor, t, line: str) -> dict:
         "automerge": None if t["automerge"] is None else bool(t["automerge"]),
         "summary": render(t["summary"]) if t["summary"] else "",
         "links": [{"url": x["url"], "note": x["note"]} for x in store.links(t["id"])],
-        "unsent": [m["body"] for m in store.notes(t["id"]) if not m["delivered_at"]],
+        "unsent": [
+            {"id": m["id"], "text": m["body"], "state": message_state(store, m)}
+            for m in store.notes(t["id"])
+            if not m["delivered_at"]
+        ],
         "decisions": [d for _, d in reversed(decisions)],  # newest first
         "branch": t["branch"],
         "pr_url": t["pr_url"],
         "merged": ops.merged(t),
+        "can_revert": revert.offered(ops, t),
         "kept": kept[-1]["body"] if kept else None,
         "wake_at": t["wake_at"],
         "waiting": f"{t['state'].capitalize()}: {t['waiting_on'] or 'no reason given'}"
@@ -390,6 +415,12 @@ def view_task(ops: Ops, supervisor: Supervisor, t, line: str) -> dict:
         "chat": None if s is None else "open" if loaded else "closed",
         "chat_url": ops.chat_url(t, s) if s and not gone else None,
         "working": loaded and s["status"] in (SessionStatus.WORKING, SessionStatus.STARTING),
+        # There is something to stop: its turn is open, or it works on its own.
+        "busy": s is not None
+        and not s["closed_at"]
+        and (
+            bool(s["turn_open"]) or s["status"] in (SessionStatus.WORKING, SessionStatus.STARTING)
+        ),
         "model": s and s["model"],
         "agent": s and s["agent"],
         "lead": None if s or t["state"] == "done" else ops.lead(t),
@@ -408,7 +439,7 @@ def all_links(store: Store) -> dict:
     }
 
 
-def view_completed(t) -> dict:
+def view_completed(ops: Ops, t) -> dict:
     """What a done task shipped. The task's own summary is a note for agents, so it is not here."""
     payload = json.loads(t["payload"] or "{}")
     return {
@@ -421,6 +452,7 @@ def view_completed(t) -> dict:
         "pr_url": url
         if (url := (t["answer"] or "").removeprefix("Approved. ")).startswith("http")
         else None,
+        "can_revert": revert.offered(ops, ops.store.task(t["id"])),
     }
 
 
@@ -462,7 +494,8 @@ def view(
     items = sorted(needs_you(store), key=lambda i: (RANK[i["kind"]], i["id"]))
     undelivered = []
     for m in store.pending():
-        if m["error"] and m["kind"] != "followup":  # a follow-up shows its error in its own card
+        # A follow-up shows its error in its own card, and a held message waits for you.
+        if m["error"] and m["kind"] != "followup" and not Ops.held(store.session(m["task_id"]), m):
             t = store.task(m["task_id"])
             undelivered.append(
                 {"task": t["id"], "name": t["name"] or t["title"], "error": m["error"]}
@@ -555,6 +588,11 @@ class Text(BaseModel):
     text: str
 
 
+class Note(BaseModel):
+    text: str
+    now: bool = False  # stop the agent first
+
+
 class Lead(BaseModel):
     agent: str
     model: str
@@ -585,6 +623,10 @@ class Close(BaseModel):
 
 class Done(BaseModel):
     force: bool = False
+
+
+class Option(BaseModel):
+    option: str
 
 
 class Link(BaseModel):
@@ -765,7 +807,7 @@ def create_app(supervisor: Supervisor) -> FastAPI:
     @app.get("/api/completed")
     def completed():
         with opened() as ops:
-            return [view_completed(t) for t in ops.store.completed()]
+            return [view_completed(ops, t) for t in ops.store.completed()]
 
     # Every action returns the new state, so the page does not wait for the stream.
     @app.post("/api/items/{item_id}/answer")
@@ -790,6 +832,18 @@ def create_app(supervisor: Supervisor) -> FastAPI:
     def dismiss(item_id: int, task: int | None = None):
         with opened() as ops:
             ops.dismiss(item_id)
+            return shown(ops, task)
+
+    @app.post("/api/items/{item_id}/undo")
+    def undo_answer(item_id: int, task: int | None = None):
+        with opened() as ops:
+            undo.undo(ops, item_id)
+            return shown(ops, task)
+
+    @app.post("/api/items/{item_id}/change")
+    def change_answer(item_id: int, body: Option, task: int | None = None):
+        with opened() as ops:
+            undo.change(ops, item_id, body.option)
             return shown(ops, task)
 
     @app.post("/api/tasks/{task_id}/resume")
@@ -906,15 +960,42 @@ def create_app(supervisor: Supervisor) -> FastAPI:
             return shown(ops, task)
 
     @app.post("/api/tasks/{task_id}/message")
-    def message(task_id: int, body: Text, task: int | None = None):
+    def message(task_id: int, body: Note, task: int | None = None):
         with opened() as ops:
-            ops.note(task_id, body.text)
+            sent = ops.note(task_id, body.text)
+            if body.now:
+                with suppress(CabanaError):  # it is saved, and the page shows what became of it
+                    ops.send_now(sent)
+            return shown(ops, task)
+
+    @app.post("/api/tasks/{task_id}/stop")
+    def stop(task_id: int, task: int | None = None):
+        with opened() as ops:
+            ops.stop(task_id)
+            return shown(ops, task)
+
+    @app.post("/api/messages/{message_id}/unsend")
+    def unsend(message_id: int, task: int | None = None):
+        with opened() as ops:
+            ops.unsend(message_id)
+            return shown(ops, task)
+
+    @app.post("/api/messages/{message_id}/now")
+    def send_now(message_id: int, task: int | None = None):
+        with opened() as ops:
+            ops.send_now(message_id)
             return shown(ops, task)
 
     @app.post("/api/tasks/{task_id}/merge")
     def merge(task_id: int, task: int | None = None):
         with opened() as ops:
             ops.merge(task_id)
+            return shown(ops, task)
+
+    @app.post("/api/tasks/{task_id}/revert")
+    def take_back(task_id: int, task: int | None = None):
+        with opened() as ops:
+            revert.revert(ops, task_id)
             return shown(ops, task)
 
     @app.post("/api/tasks/{task_id}/retry")

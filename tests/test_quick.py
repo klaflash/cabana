@@ -226,11 +226,14 @@ def test_the_upgrade_turns_levels_into_workflows(tmp_path):
         )
         .replace("  cloud INTEGER NOT NULL DEFAULT 0,\n  automerge INTEGER,\n", "")
         .replace(
-            "  agent TEXT,\n  run_id TEXT,\n  rejected INTEGER NOT NULL DEFAULT 0,\n  cost REAL\n",
+            "  agent TEXT,\n  run_id TEXT,\n  rejected INTEGER NOT NULL DEFAULT 0,\n  cost REAL,\n"
+            "  stopped INTEGER NOT NULL DEFAULT 0,\n  held_at TEXT,\n"
+            "  stops INTEGER NOT NULL DEFAULT 0\n",
             "  agent TEXT\n",
         )
+        .replace(",\n  unsent INTEGER NOT NULL DEFAULT 0", "")
         .replace(MIGRATIONS[15][0] + ";\n", "")
-        .replace("user_version = 17", "user_version = 12")
+        .replace("user_version = 18", "user_version = 12")
     )
     for level in ("simple", "complex", None):
         db.execute(

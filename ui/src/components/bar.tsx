@@ -5,6 +5,7 @@ import { Icon, type IconName, Mark } from '@/components/icons';
 import { hostOf, isPr, nameOf, SiteIcon, useCopy } from '@/components/links-page';
 import { AgentLogo } from '@/components/model-name';
 import { useModels } from '@/components/model-picker';
+import { PRIMARY, SplitButton, Tool } from '@/components/split-button';
 import { External, Kbd } from '@/components/text';
 import { age, byNeed, isOver, labelOf, matches, projectOf, settingOf, standardsOf, TONE } from '@/format';
 import { cn } from '@/lib/utils';
@@ -201,18 +202,6 @@ function Hint({ of, from = 0 }: { of: string[]; from?: number }) {
   );
 }
 
-/** A button in the row under the text. */
-const Tool = ({ className, ...props }: ComponentProps<'button'>) => (
-  <button
-    type="button"
-    className={cn(
-      'flex h-8 items-center justify-center gap-1.25 rounded-lg px-1.5 text-xs font-label whitespace-nowrap transition-colors ease-out hover:bg-field aria-expanded:bg-field',
-      className,
-    )}
-    {...props}
-  />
-);
-
 const TAG = {
   work: 'border-work/28 bg-work/11 [&_svg]:text-work',
   need: 'border-need/28 bg-need/11 [&_svg]:text-need',
@@ -252,9 +241,6 @@ function Tag({
     </span>
   );
 }
-
-const PRIMARY =
-  'flex h-8.5 items-center justify-center gap-1.75 bg-foreground text-xs font-semibold whitespace-nowrap text-background transition-colors ease-out hover:bg-white';
 
 const option = (label: ReactNode, detail?: ReactNode) => (
   <>
@@ -1248,64 +1234,26 @@ export function Bar({ state }: { state: ServerState }) {
             </div>
           )}
           {open && naming === undefined && (
-            <div data-actions className="relative flex shrink-0">
-              <button
-                type="button"
-                disabled={!!idle}
-                onClick={act}
-                className={cn(
-                  PRIMARY,
-                  'peer min-w-26.25 rounded-lg px-3 disabled:bg-field disabled:text-muted-foreground max-sm:min-w-0 max-sm:px-2.25',
-                  splits && 'rounded-r-none',
-                )}
-              >
-                {label}
-                <Icon name="enter" className="size-4" />
-              </button>
-              {splits && (
-                <button
-                  type="button"
-                  aria-label="Task actions"
-                  aria-expanded={!!acting}
-                  aria-controls="task-actions"
-                  onClick={(e) => {
-                    // Above the button, unless the window ends there.
-                    const room = e.currentTarget.getBoundingClientRect().top;
-                    setActing(acting ? undefined : room < 52 ? 'below' : 'above');
-                  }}
-                  className={cn(
-                    PRIMARY,
-                    'w-8 rounded-r-lg border-l border-black/20 peer-disabled:bg-input peer-disabled:text-foreground hover:inset-shadow-[0_0_0_20px_#0002] aria-expanded:inset-shadow-[0_0_0_20px_#0002]',
-                  )}
-                >
-                  <Icon name="down" className="size-4" />
-                </button>
-              )}
-              {splits && acting && (
-                <div
-                  id="task-actions"
-                  className={cn(
-                    'absolute right-0 z-2 min-w-full rounded-xl border border-input bg-popover p-1 shadow-popover',
-                    acting === 'above' ? 'bottom-[calc(100%+6px)]' : 'top-[calc(100%+6px)]',
-                  )}
-                >
-                  <Tool
-                    autoFocus
-                    onClick={saveInstead}
-                    onBlur={() => setActing(undefined)}
-                    onKeyDown={(e) => {
-                      if (e.key !== 'Escape') return;
-                      e.stopPropagation(); // only this closes
-                      openMenu();
-                    }}
-                    className="w-full justify-start gap-1.75 px-2.25 focus-visible:bg-field focus-visible:outline-none"
-                  >
-                    <Icon name={fresh.save ? 'upward' : 'save'} className="size-4" />
-                    {fresh.save ? 'Start task' : 'Save for later'}
-                  </Tool>
-                </div>
-              )}
-            </div>
+            <SplitButton
+              label={label}
+              icon="enter"
+              disabled={!!idle}
+              onClick={act}
+              menu={
+                splits
+                  ? {
+                      id: 'task-actions',
+                      label: 'Task actions',
+                      icon: fresh.save ? 'upward' : 'save',
+                      text: fresh.save ? 'Start task' : 'Save for later',
+                      onClick: saveInstead,
+                    }
+                  : undefined
+              }
+              at={acting}
+              onAt={setActing}
+              onEscape={() => openMenu()}
+            />
           )}
         </div>
       </div>

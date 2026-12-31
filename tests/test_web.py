@@ -172,11 +172,14 @@ def test_old_database_is_upgraded(tmp_path):
         )
         .replace(
             "  closed_at TEXT,\n  checks_pid INTEGER,\n  agent TEXT,\n  run_id TEXT,\n"
-            "  rejected INTEGER NOT NULL DEFAULT 0,\n  cost REAL\n",
+            "  rejected INTEGER NOT NULL DEFAULT 0,\n  cost REAL,\n"
+            "  stopped INTEGER NOT NULL DEFAULT 0,\n  held_at TEXT,\n"
+            "  stops INTEGER NOT NULL DEFAULT 0\n",
             "  closed_at TEXT\n",
         )
+        .replace(",\n  unsent INTEGER NOT NULL DEFAULT 0", "")
         .replace(MIGRATIONS[15][0] + ";\n", "")
-        .replace("user_version = 17", "user_version = 1")
+        .replace("user_version = 18", "user_version = 1")
     )
     db.execute(
         "INSERT INTO task (title, project, workflow, created_at, updated_at) "
@@ -204,6 +207,8 @@ def test_old_database_is_upgraded(tmp_path):
         assert Store(path).item(1)["model"] == "opus"
         assert [Store(path).task(i)["done_at"] for i in (1, 2)] == [None, "y"]
         assert Store(path).subagents_done() == {}
+        assert [Store(path).session(1)[c] for c in ("stopped", "held_at", "stops")] == [0, None, 0]
+        assert Store(path).pending() == []  # with the new column
 
 
 def test_finish_time_is_kept(ops, task, sup):
@@ -645,6 +650,7 @@ def test_completed_tasks_show_their_last_approved_push(ops, task, web):
             "try_it": "Open <code>/a</code>",
             "visual": f"/files/T{task}/Q2.png",
             "pr_url": "https://example.com/pull/2",
+            "can_revert": False,
         },
         {
             "id": merged,
@@ -654,6 +660,7 @@ def test_completed_tasks_show_their_last_approved_push(ops, task, web):
             "try_it": None,
             "visual": None,
             "pr_url": None,
+            "can_revert": True,
         },
         {
             "id": plain,
@@ -663,6 +670,7 @@ def test_completed_tasks_show_their_last_approved_push(ops, task, web):
             "try_it": None,
             "visual": None,
             "pr_url": None,
+            "can_revert": False,
         },
     ]
 

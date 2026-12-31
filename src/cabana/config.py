@@ -290,12 +290,20 @@ def parse(home: Path, text: str) -> Config:
 
 
 @contextmanager
-def locked(home: Path, name: str = "config", shared: bool = False) -> Iterator[None]:
+def locked(
+    home: Path, name: str = "config", shared: bool = False, wait: bool = True
+) -> Iterator[bool]:
     """One writer of config.toml, or one merge, at a time, across threads and processes. Any number
-    can share a lock, and `work` is shared by all that a restart must not cut off (update.py)."""
+    can share a lock, and `work` is shared by all that a restart must not cut off (update.py).
+    Yields False without the lock if another holds it and `wait` is off."""
     with (home / f"{name}.lock").open("w") as f:
-        fcntl.flock(f, fcntl.LOCK_SH if shared else fcntl.LOCK_EX)
-        yield
+        how = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+        try:
+            fcntl.flock(f, how if wait else how | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        yield True
 
 
 def lock(home: Path, name: str = "serve", how: int = fcntl.LOCK_EX):

@@ -1,10 +1,10 @@
-import type { ReactNode } from 'react';
-import type { Detail, Item, Task } from '@/api';
-import { Sub } from '@/components/text';
+import { type ReactNode, useEffect, useState } from 'react';
+import type { Detail, Item, MessageState, Task, Unsent } from '@/api';
+import { SplitButton } from '@/components/split-button';
 import { Button } from '@/components/ui/button';
 import { isOver } from '@/format';
 import { cn } from '@/lib/utils';
-import { draftOf, setDraft, task, useUi } from '@/state';
+import { byId, draftOf, sendNow, setDraft, task, unsend, useUi } from '@/state';
 
 /** A text box whose draft is kept. Enter sends, Shift+Enter starts a new line, Esc leaves the box. */
 export function DraftBox({
@@ -56,26 +56,100 @@ export function DraftBox({
   );
 }
 
-export const Yours = ({ children }: { children: ReactNode }) => (
-  <div className="my-2.5 ml-auto w-fit max-w-reading rounded-2xl bg-accent px-3.25 py-2 wrap-anywhere whitespace-pre-wrap">
+export const Yours = ({ children, className }: { children: ReactNode; className?: string }) => (
+  <div className={cn('my-2.5 ml-auto w-fit max-w-reading rounded-2xl bg-accent px-3.25 py-2 wrap-anywhere whitespace-pre-wrap', className)}>
     {children}
   </div>
 );
+
+const STATES: Record<MessageState, string> = {
+  queued: 'Sends when the agent is free',
+  held: 'Waits for your next message',
+  sending: 'Sending',
+  failed: 'Not delivered, retrying',
+};
+
+/** A message of yours that the agent does not have yet. Unsend puts it in the box `box`. */
+export function Queued({ m, task: of, box, atOnce }: { m: Unsent; task: number; box: number | string; atOnce: boolean }) {
+  const off = useUi().busy.has(box);
+  const does = (label: string, run: () => void) => (
+    <Button variant="quiet" className="overflow-visible text-foreground underline" disabled={off} onClick={run}>
+      {label}
+    </Button>
+  );
+  return (
+    <div className="my-2.5">
+      <Yours className="mb-1">{m.text}</Yours>
+      <div className="flex flex-wrap items-center justify-end gap-x-3.5 gap-y-0.5 text-sm/5 text-muted-foreground">
+        <span>{STATES[m.state]}</span>
+        {m.state !== 'sending' && (
+          <>
+            {does('Unsend', () => void unsend(box, m, of))}
+            {atOnce && does('Send immediately', () => void sendNow(box, m))}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** While the agent works: queue the message, or stop the agent and send it at once. */
+function Queue({ id, off }: { id: number; off: boolean }) {
+  const [at, setAt] = useState<'below'>();
+  const box = () => byId(`textT${id}`);
+  // At the end of the page, the menu below the button is out of sight.
+  useEffect(() => {
+    if (at) byId('message-actions')?.scrollIntoView({ block: 'nearest' });
+  }, [at]);
+  return (
+    // Buttons leave the cursor in the text.
+    <div onMouseDown={(e) => e.preventDefault()}>
+      <SplitButton
+        label="Queue"
+        icon="enter"
+        disabled={off}
+        onClick={() => task.message(id)}
+        menu={{
+          id: 'message-actions',
+          label: 'Message actions',
+          text: 'Send immediately',
+          off,
+          onClick: () => {
+            setAt(undefined);
+            box()?.focus();
+            void task.message(id, true);
+          },
+        }}
+        at={at}
+        onAt={(to) => setAt(to && 'below')} // never above, where it would cover the text
+        onEscape={() => {
+          setAt(undefined);
+          box()?.focus();
+        }}
+      />
+    </div>
+  );
+}
+
+/** The card that waits for you and has its own box, which takes the place of the message box. */
+export const boxCard = (items: Item[]) => items.find((i) => ['decision', 'push', 'finished'].includes(i.kind) || i.reply);
 
 /** Send the agent something new. Cards that wait for you have their own box, so then this hides. */
 export function MessageBox({ t, d, items }: { t: Task; d: Detail; items: Item[] }) {
   const { busy } = useUi();
   const key = `T${t.id}`;
-  const answering = items.some((i) => ['decision', 'push', 'finished'].includes(i.kind) || i.reply);
+  const card = boxCard(items);
+  const off = !draftOf(key) || busy.has(key);
   return (
     <>
-      {d.unsent.map((x, n) => (
-        <Yours key={n}>{x}</Yours>
-      ))}
-      {d.unsent.length > 0 && t.status !== 'undelivered' && (
-        <Sub className="-mt-1 mb-3 text-right">Sends when the agent is free</Sub>
+      {d.unsent.length > 0 && (
+        <div className="mb-3.5">
+          {d.unsent.map((m) => (
+            <Queued key={m.id} m={m} task={t.id} box={card?.id ?? key} atOnce={!card} />
+          ))}
+        </div>
       )}
-      {d.chat && !isOver(t) && !answering && (
+      {d.chat && !isOver(t) && !card && (
         <DraftBox
           id={key}
           label="Message the agent"
@@ -84,9 +158,13 @@ export function MessageBox({ t, d, items }: { t: Task; d: Detail; items: Item[] 
           className="mb-5.5"
         >
           <div className="mt-1.5 flex justify-end">
-            <Button disabled={!draftOf(key) || busy.has(key)} onClick={() => task.message(t.id)}>
-              Send
-            </Button>
+            {d.busy ? (
+              <Queue id={t.id} off={off} />
+            ) : (
+              <Button disabled={off} onClick={() => task.message(t.id)}>
+                Send
+              </Button>
+            )}
           </div>
         </DraftBox>
       )}
