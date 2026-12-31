@@ -1393,7 +1393,7 @@ def test_undelivered_answer_can_be_retried(w, ui):
     expect(page.get_by_text("Not delivered to Login, retrying.")).to_be_visible()
     button(page, "Retry now").click()
     expect(page.get_by_text("Retrying", exact=True)).to_be_visible()
-    assert w.store.pending()[0]["tried_at"] is None
+    assert w.store.pending()[0]["tried_at"].startswith("1970")  # due now, and still tried
 
 
 def test_merge_from_the_task_page(w, ui):

@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
@@ -14,7 +15,7 @@ from pathlib import Path
 
 from cabana import cloud, config, forge, local, projects, prompts, repos
 from cabana.config import FAST_MODE, CabanaError, Config, Project, agents_known, locked
-from cabana.runner.base import FINISHED, Runner, SessionLost, SessionStatus
+from cabana.runner.base import FINISHED, Runner, RunnerError, SessionLost, SessionStatus
 from cabana.runner.cursor_cloud import CursorCloud
 from cabana.store import Store, automatic, now, older_than
 from cabana.visuals import chat_page
@@ -27,6 +28,8 @@ SETTLE_SECONDS = 45  # for checks to appear. They did within 20 on GitHub and 1 
 SECOND_SECONDS = 15  # a new pull request can get more checks than its commit had
 LATE_SECONDS = 120  # after a merge, keep looking for a check this long, also once the task is done
 IN_USE = timedelta(hours=1)  # how long a merged branch waits for its folder to go
+INTERRUPT_SECONDS = 10  # for an interrupted agent to stop working
+SEND_BYTES = 4000  # of messages that go out as one. `ao send` refuses much more
 CLOUD_LOG = (
     20_000  # characters of a failed log for an agent in the cloud, which cannot read files here
 )
@@ -352,6 +355,7 @@ class Ops:
         quiet = waiting or self.store.pending(task_id) or self.store.pr_open(task_id)
         text = None if quiet else prompts.resume(task_id)
         away = self.store.task(task_id)["cloud"]
+        before = self.store.session(task_id)
         if broken := self.store.pipeline_item(task_id):
             t = self.store.task(task_id)
             project = self._last_pushed(t)
@@ -362,8 +366,12 @@ class Ops:
                 logs = self._failed_logs(project, broken, whole=away)
                 text = prompts.fix_pipeline(broken, project.base, logs, not away, place)
         if not away:
-            self._reopen(task_id, text)
+            with locked(self.cfg.home, f"task-{task_id}"):
+                self._reopen(task_id, text)
         with self.store.tx():
+            stopped = before and self._stop_since(before)  # while the chat loaded, so it stands
+            if not stopped:
+                self.store.release(task_id)
             self._activate(task_id)
             self._stop_auto_merge(task_id)  # you may ask for changes in the chat, unseen by cabana
             ready = self.store.ready_item(task_id)  # opening the chat does not change the PR
@@ -374,8 +382,67 @@ class Ops:
                 self._in_use(task_id)
                 if text:
                     self.store.add_message(task_id, "answer", text)
-            elif text:
+            elif text and not stopped:
                 self.store.open_turn(self.store.session(task_id)["id"])
+            s = self.store.session(task_id)
+            if s and not (stopped or text or self.store.pending(task_id)):
+                self.store.set("session", s["id"], stopped=0)  # you go on in the chat itself
+
+    # stopping
+    def stop(self, task_id: int) -> None:
+        """End the agent's turn, and hold what waits for it until you write or answer again."""
+        with self.store.tx():
+            if self.store.task(task_id)["state"] == "done":
+                raise CabanaError(f"T{task_id} is done.")
+            if not self.store.session(task_id):
+                raise CabanaError(f"T{task_id} has no chat yet.")
+            self.store.halt(task_id)
+        self.cut_off(task_id)
+
+    def cut_off(self, task_id: int) -> None:
+        """The runner's part of a stop. Call it after your own transaction called `Store.halt`."""
+        with locked(self.cfg.home, f"task-{task_id}"):  # after a delivery that is under way
+            self._cut(task_id)
+
+    def _cut(self, task_id: int) -> None:
+        s = self.store.session(task_id)
+        if not s or s["closed_at"]:
+            return
+        if self.store.task(task_id)["cloud"]:
+            cloud.cancel(self, s)
+            return
+        rid = s["runner_id"]
+        try:
+            try:
+                loaded = self.runner.interrupt(rid)
+                stuck = loaded and not self._settles(rid)
+            except SessionLost:
+                raise
+            except RunnerError:
+                loaded = stuck = True
+            if stuck:  # so end its process
+                self.runner.stop(rid)
+            if stuck or not loaded:  # only an interrupt ends its sub-agents
+                self._stop_subagents(rid)
+        except SessionLost:
+            pass  # there is nothing left to stop
+
+    def _settles(self, runner_id: str) -> bool:
+        """Whether an interrupted chat stops working in time."""
+        for second in range(INTERRUPT_SECONDS + 1):
+            if second:
+                time.sleep(1)
+            if self.runner.status().get(runner_id) is not SessionStatus.WORKING:
+                return True
+        return False
+
+    def _stop_since(self, before):
+        """The chat that you stopped since `before` was read, if you did. Another chat may have
+        replaced that one meanwhile."""
+        old, new = self.store.chat(before["id"]), self.store.session(before["task_id"])
+        if old["stops"] > before["stops"]:
+            return old
+        return new if new["id"] != old["id"] and new["stops"] else None
 
     def _stop_auto_merge(self, task_id: int) -> None:
         """You are not done with this pull request after all, so leave the merge to you."""
@@ -839,6 +906,7 @@ class Ops:
             self.store.set("item", item_id, state="answered", answer=full, answered_at=now())
             told = prompts.answer(item, full, added)
             self.store.add_message(item["task_id"], "answer", told, item_id)
+            self.store.release(item["task_id"])
             if landed:
                 self._tell_landed(item, landed)
             self._activate(item["task_id"])
@@ -936,6 +1004,7 @@ class Ops:
                 answered_at=now(),
                 payload=json.dumps(p),
             )
+            self.store.release(task_id)
             self.store.withdraw(task_id, "stopped")
             self.store.drop_pending(task_id, "push approved")  # it would reopen the chat
         try:
@@ -1050,7 +1119,9 @@ class Ops:
         p.pop("error", None)
         values = {"answer": said, "answered_at": now(), "payload": json.dumps(p)}
         self.store.set("item", item_id, state="answered", **values)
-        self.store.end_turn(self.store.item(item_id)["task_id"])
+        task_id = self.store.item(item_id)["task_id"]
+        self.store.end_turn(task_id)
+        self.store.release(task_id)
 
     def _finish_merged(self, item_id: int, p: dict, said: str) -> None:
         self._answer_merged(item_id, p, said)
@@ -1344,6 +1415,7 @@ class Ops:
                     raise CabanaError(f"Q{i['id']} is waiting for you. Write it there.")
             self._stop_auto_merge(task_id)
             self.store.add_message(task_id, "note", text.strip())
+            self.store.release(task_id)
             if not self.store.pipeline_item(task_id):
                 self.store.withdraw(task_id, "stopped")
             self.store.withdraw_replies(task_id)
@@ -1373,20 +1445,76 @@ class Ops:
             raise CabanaError(f"Q{item_id} is already {item['state']}.")
         return item
 
-    def deliver(self, message) -> None:
-        text = message["body"]
-        if message["kind"] == "followup":
-            text = prompts.followup(self.store.item(message["item_id"]), text)
-        elif message["kind"] == "note":
-            text = prompts.note(self.store, message["task_id"], text)
-        if self.store.task(message["task_id"])["cloud"]:
-            cloud.deliver(self, message, text)
+    # delivery
+    def send(self, task_id: int, upto: int | None = None) -> None:
+        """Deliver what is due (`Store.due`). Without `upto`, it leaves this to a delivery or a stop
+        that is under way."""
+        with locked(self.cfg.home, f"task-{task_id}", wait=upto is not None) as free:
+            if not free:
+                return
+            with self.store.tx():
+                messages = self.store.due(task_id, upto)
+                if not messages:
+                    return
+                if self.store.task(task_id)["cloud"] and any(m["tried_at"] for m in messages):
+                    # Cursor's newer turn would count for all of these, so only retry what it had.
+                    messages = [m for m in messages if m["tried_at"]]
+                s, count = self.store.session(task_id), 1
+                while count < len(messages):
+                    if len(self._joined(messages[: count + 1], s).encode()) > SEND_BYTES:
+                        break
+                    count += 1
+                messages = messages[:count]
+                for m in messages:
+                    self.store.set("message", m["id"], tried_at=now())
+            try:
+                self.deliver(messages)  # the rows from before, which say what was tried already
+            except CabanaError as e:
+                with self.store.tx():
+                    for m in messages:
+                        self.store.set("message", m["id"], error=str(e))
+                raise
+
+    def deliver(self, messages: list) -> None:
+        """Give the agent these messages of one task as one text, which begins its next turn. Only
+        for `send`, which holds the task's lock."""
+        task_id = messages[0]["task_id"]
+        before = self.store.session(task_id)
+        text = self._joined(messages, before)
+        if self.store.task(task_id)["cloud"]:
+            cloud.deliver(self, messages, text)
             return
-        self._reopen(message["task_id"], text)
+        self._reopen(task_id, text)
         with self.store.tx():
-            self.store.set("message", message["id"], delivered_at=now(), error=None)
-            s = self.store.session(message["task_id"])
-            self.store.open_turn(s["id"], nudged=message["kind"] == "nudge")
+            self.sent(messages, before)
+
+    def sent(self, messages: list, before) -> None:
+        """Record that these went out. `before` is the chat as it was when they left. Call it in a
+        transaction."""
+        task_id = messages[0]["task_id"]
+        for m in messages:
+            self.store.set("message", m["id"], delivered_at=now(), error=None)
+        s = self.store.session(task_id)
+        if stopped := self._stop_since(before):  # while they were on their way
+            held = stopped["held_at"]
+            self.store.halt(task_id, hold=bool(held))
+        else:
+            held = self.store.chat(before["id"])["held_at"]
+            self.store.open_turn(s["id"], nudged=messages[0]["kind"] == "nudge")
+        self.store.set("session", s["id"], held_at=held)  # since you stopped, also in a new chat
+
+    def _joined(self, messages: list, s) -> str:
+        # While the rest is held, a follow-up must not tell the agent to carry on. The delivery that
+        # releases the rest says that you stopped it.
+        stopped = bool(s and s["stopped"] and not s["held_at"])
+        return prompts.together([self._text(m) for m in messages], stopped)
+
+    def _text(self, message) -> str:
+        if message["kind"] == "followup":
+            return prompts.followup(self.store.item(message["item_id"]), message["body"])
+        if message["kind"] == "note":
+            return prompts.note(self.store, message["task_id"], message["body"])
+        return message["body"]
 
     # the agent's side
     def ask(self, task_id: int, raw: str) -> int:
@@ -1594,6 +1722,7 @@ class Ops:
         source = visual_path(visual)
         with self.store.tx():
             item = self._open_item(item_id)
+            self._agent_task(item["task_id"])
             message = self.store.add_message(item["task_id"], "reply", text, item_id)
             if source:  # a new name each time, because the page keeps a picture it has loaded
                 name = self._keep(item["task_id"], f"Q{item_id}-{message}", source)
@@ -1615,6 +1744,7 @@ class Ops:
                     f"Q{item_id} adds a project. Tell the user to answer it in cabana, then end your turn."
                 )
             task_id = item["task_id"]
+            self._agent_task(task_id)
             full = prompts.option_text(item, text)
             self.store.set("item", item_id, state="answered", answer=full, answered_at=now())
             self.store.event(task_id, "chat", f"Q{item_id} was answered in the chat: {full}")
@@ -1669,6 +1799,7 @@ class Ops:
             raise CabanaError("Push request rejected: " + "; ".join(problems) + ".")
         visual = visual_path(q.get("visual"))
         t = self._named_task(task_id)
+        chat = self.store.session(task_id)
         several = self._which_repo(t, name, last)
         name, more = name or t["project"], last is False
         project, _ = self._pushed_to(t, {"repo": name})
@@ -1723,6 +1854,9 @@ class Ops:
                 payload["more"] = True
         with self.store.tx():
             self._agent_task(task_id)  # you may have marked it done during the tests
+            s = self.store.session(task_id)
+            if chat and (s["id"], s["stops"]) != (chat["id"], chat["stops"]):
+                raise CabanaError(prompts.STOPPED)  # also if you wrote to it again since
             self.store.withdraw(task_id, "finished", "decision", "push", "stopped")
             self.store.withdraw_ready(task_id)
             self._in_use(task_id)
@@ -1786,6 +1920,8 @@ class Ops:
         t = self.store.task(task_id)
         if t["state"] == "done":
             raise CabanaError(f"T{task_id} is done. End your turn.")
+        if (s := self.store.session(task_id)) and s["stopped"]:
+            raise CabanaError(prompts.STOPPED)
         return t
 
     def _named_task(self, task_id: int):

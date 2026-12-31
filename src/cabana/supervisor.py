@@ -89,7 +89,7 @@ class Supervisor:
         for s in self.store.open_sessions():
             status = statuses.get(s["runner_id"], SessionStatus.GONE)
             self.store.set("session", s["id"], status=status, status_at=now())
-            if s["turn_open"] and not self.store.pending(s["task_id"]):
+            if s["turn_open"] and not self.store.due(s["task_id"]):
                 self._check_turn(s, status)
         self._deliver(statuses)
 
@@ -118,7 +118,10 @@ class Supervisor:
                 return  # keep the one retry until it can work
             with self.store.tx():
                 # The agent may have reported since this row was read.
-                if self.store.session(s["task_id"])["turn_open"]:
+                current = self.store.session(s["task_id"])
+                if current["turn_open"] and current["held_at"]:
+                    self.store.end_turn(s["task_id"])  # a nudge would be held, and added again
+                elif current["turn_open"]:
                     self.store.add_message(s["task_id"], "nudge", prompts.nudge(s["task_id"]))
 
     def _tail(self, s) -> str:
@@ -135,24 +138,22 @@ class Supervisor:
                 self.store.end_turn(s["task_id"])
 
     def _deliver(self, statuses: dict[str, SessionStatus]) -> None:
-        tried = set()
-        for m in self.store.pending():
-            if m["task_id"] in tried or self.store.task(m["task_id"])["cloud"]:
-                continue  # keep each task's messages in order. `cloud_loop` sends the others
-            tried.add(m["task_id"])
-            s = self.store.session(m["task_id"])
+        for task_id in dict.fromkeys(m["task_id"] for m in self.store.pending()):
+            if self.store.task(task_id)["cloud"]:
+                continue  # `cloud_loop` sends these
+            s = self.store.session(task_id)
             busy = s and statuses.get(s["runner_id"]) in (
                 SessionStatus.WORKING,
                 SessionStatus.STARTING,
             )
-            if busy or (m["tried_at"] and not older_than(m["tried_at"], RETRY)):
+            due = self.store.due(task_id)
+            tried = due and due[0]["tried_at"]
+            if busy or not due or (tried and not older_than(tried, RETRY)):
                 continue
-            self.store.set("message", m["id"], tried_at=now())
             try:
-                self.ops.deliver(m)
+                self.ops.send(task_id)
             except CabanaError as e:
-                self.store.set("message", m["id"], error=str(e))
-                print(f"T{m['task_id']}: not delivered: {e}", file=sys.stderr, flush=True)
+                print(f"T{task_id}: not delivered: {e}", file=sys.stderr, flush=True)
 
     def _notify(self) -> None:
         for i in self.store.open_items() if self.notify else []:

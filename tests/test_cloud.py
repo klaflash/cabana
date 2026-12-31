@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 from conftest import sh
 
-from cabana import cloud, forge
+from cabana import cloud, forge, prompts
 from cabana.config import CabanaError
 from cabana.ops import Ops
 from cabana.runner.base import RunnerError, SessionLost
@@ -752,3 +752,46 @@ def test_what_the_agent_would_lack_is_a_warning(world, checks, repo):
     world.cursor.known = world.cursor.saved = "another"
     checks.round()
     assert len(asked) == 2
+
+
+# stopping
+
+
+def test_a_stop_cancels_the_turn_and_keeps_the_agent(world):
+    world.start()
+    world.ops.stop(world.task)
+    assert world.agent.runs[-1]["status"] == "CANCELLED" and not world.agent.archived
+    assert not world.session["turn_open"] and world.session["cost"] == 0.5
+    world.watch.round()
+    assert not world.cards()  # not "Stopped at Cursor"
+    world.ops.note(world.task, "Use SQLite")
+    world.watch.round()
+    text = world.agent.runs[-1]["text"]
+    assert text.startswith(prompts.AFTER_STOP) and "Use SQLite" in text
+    assert world.session["turn_open"] and not world.session["stopped"]
+
+
+def test_a_report_during_a_stop_gives_no_card(world):
+    world.start()
+    s = world.session
+    world.ops.stop(world.task)
+    world.watch._take(s, json.dumps(ASK))
+    assert not world.cards() and not world.store.pending(world.task)
+
+
+def test_after_a_stop_only_what_was_tried_counts_as_tried(world):
+    world.start()
+    world.commit()
+    world.end(ASK)
+    world.ops.answer(world.store.open_items(world.task)[0]["id"], "a")
+    world.cursor.lost = 1
+    world.watch.round()  # it arrived, but the reply to that got lost
+    world.ops.stop(world.task)
+    world.ops.note(world.task, "Also log out")
+    world.store.retry_now(world.task)
+    world.watch.round()
+    text = world.agent.runs[-1]["text"]
+    assert len(world.agent.runs) == 3 and "a. SQLite" in text and "Also log out" not in text
+    world.end({"kind": "tell", "text": "Done."})
+    world.watch.round()
+    assert "Also log out" in world.agent.runs[-1]["text"] and not world.store.pending(world.task)

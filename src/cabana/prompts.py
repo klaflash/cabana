@@ -20,6 +20,23 @@ def name_it(task_id: int) -> str:
     )
 
 
+# Why cabana refuses a command of an agent whose turn you stopped.
+STOPPED = (
+    "The user stopped you. End your turn now. If they wrote to you here since, ask them to press "
+    "Resume chat in cabana."
+)
+AFTER_STOP = (
+    "The user stopped your last turn. Sub-agents that still ran were stopped too and will not report "
+    "back. Their uncommitted changes may still be in the folder. Read this first, then carry on with "
+    "the task."
+)
+
+
+def together(texts: list[str], stopped: bool) -> str:
+    """Several messages as one. `stopped` says that the user stopped the agent's last turn."""
+    return "\n\n---\n\n".join([AFTER_STOP, *texts] if stopped else texts)
+
+
 def context(store: Store, task_id: int) -> str:
     """Everything a new chat needs to pick up the task."""
     t = store.task(task_id)
