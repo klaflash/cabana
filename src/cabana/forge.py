@@ -348,6 +348,7 @@ class Forge(Protocol):
     def check(self) -> None: ...  # installed and logged in
     def find_pr(self, branch: str) -> str | None: ...  # an open one, so a retry never opens two
     def create_pr(self, branch: str, base: str, title: str, body: str) -> str: ...
+    def update_pr(self, url: str, title: str, body: str) -> None: ...
     def status(self, url: str) -> PrStatus: ...
     def merge(self, url: str, commit: str) -> None: ...  # refuses if the PR has another head
     def failed_logs(self, name: str, url: str) -> list[JobLog]: ...  # of one PrStatus.failed
@@ -369,6 +370,9 @@ class GitHub:
     def create_pr(self, branch: str, base: str, title: str, body: str) -> str:
         args = (f"--head={branch}", f"--base={base}", f"--title={title}", f"--body={body}")
         return url_in(run(self.path, "gh", "pr", "create", *args))
+
+    def update_pr(self, url: str, title: str, body: str) -> None:
+        run(self.path, "gh", "pr", "edit", url, f"--title={title}", f"--body={body}")
 
     def status(self, url: str) -> PrStatus:
         args = (f"--hostname={self.host}", "-f", f"url={url}", "-f", f"query={GITHUB_STATUS}")
@@ -408,6 +412,10 @@ class GitLab:
         args = (f"--source-branch={branch}", f"--target-branch={base}")
         text = (f"--title={title}", f"--description={body}", "--yes")
         return url_in(run(self.path, "glab", "mr", "create", *args, *text))
+
+    def update_pr(self, url: str, title: str, body: str) -> None:
+        text = (f"--title={title}", f"--description={body}", "--yes")
+        run(self.path, "glab", "mr", "update", url.rstrip("/").rsplit("/", 1)[-1], *text)
 
     def _api(self, *args: str):
         return json.loads(run(self.path, "glab", "api", *args, timeout=30))

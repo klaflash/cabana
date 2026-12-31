@@ -155,6 +155,9 @@ class FakeForge:
         self._up()
         return PR
 
+    def update_pr(self, url, title, body):
+        self._up()
+
     def status(self, url):
         at = ago() if self.merged else None
         return forge.PrStatus(self.state, "", self.checks, at, conflict=self.conflict)

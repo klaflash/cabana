@@ -66,7 +66,8 @@ def host(tmp_path, monkeypatch):
         exe = folder / name
         exe.write_text(
             f'#!/bin/sh\necho "{name} $*" >> "{folder}/calls"\n'
-            f'case "$2" in list) cat "{folder}/found";; create) . "{folder}/create";; esac\n'
+            f'case "$2" in list) cat "{folder}/found";; create) . "{folder}/create";;'
+            f' edit|update) . "{folder}/edit";; esac\n'
         )
         exe.chmod(0o755)
     monkeypatch.setenv("PATH", f"{folder}:/usr/bin:/bin")
@@ -76,6 +77,9 @@ def host(tmp_path, monkeypatch):
 
     create(f"echo Creating; echo {PR}")
     (folder / "found").write_text("[]")
+    # It notes the branches on the server, to show whether the push came first.
+    (folder / "edit").write_text(f'git ls-remote --heads origin >> "{folder}/calls"')
+    create.edit = lambda script: (folder / "edit").write_text(script)
     create.found = lambda found: (folder / "found").write_text(json.dumps(found))
     create.calls = lambda: (folder / "calls").read_text().splitlines()
     return create
@@ -224,12 +228,37 @@ def test_failed_push_can_be_retried(ops, task, tree, remote, host, sup):
     assert ops.approve(q) == PR
 
 
-@pytest.mark.parametrize(("forge", "key"), [("github", "url"), ("gitlab", "web_url")])
-def test_open_pr_is_reused(ops, task, tree, remote, host, forge, key):
+@pytest.mark.parametrize(
+    ("forge", "key", "expected"),
+    [
+        ("github", "url", f"gh pr edit {PR} --title=feat: add login --body=Adds a login page."),
+        (
+            "gitlab",
+            "web_url",
+            "glab mr update 7 --title=feat: add login --description=Adds a login page. --yes",
+        ),
+    ],
+)
+def test_open_pr_is_reused_with_the_new_text(ops, task, tree, remote, host, forge, key, expected):
     configure(ops, forge=forge)
     host("exit 1")
     host.found([{key: PR}])
     assert ops.approve(ops.request_push(task, request())) == PR
+    calls = host.calls()
+    assert expected in calls and pushed(remote, ops, task)
+    # Checks can read the text as it was at the push, so it changes first.
+    assert not any(ops.store.task(task)["branch"] in c for c in calls[calls.index(expected) + 1 :])
+
+
+def test_nothing_is_pushed_if_the_open_pr_keeps_its_old_text(ops, task, tree, remote, host):
+    host.found([{"url": PR}])
+    host.edit("echo HTTP 502 >&2; exit 1")
+    q = ops.request_push(task, request())
+    with pytest.raises(CabanaError, match="502"):
+        ops.approve(q)
+    assert not pushed(remote, ops, task)
+    host.edit("")
+    assert ops.approve(q) == PR and pushed(remote, ops, task)
 
 
 def test_runner_outage_does_not_undo_an_approval(ops, task, tree, remote, host):

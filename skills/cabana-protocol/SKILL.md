@@ -236,6 +236,8 @@ the commit into the local base branch, title, brief and risks become the commit 
 The pull request gets this title, and its description is built only from the brief and the risks. Your commit
 messages never reach it. If the project's instructions or CI require something in the description, such as a
 ticket line, put it in the brief, on its own line with `\n` if it needs one. It counts towards the 40 words.
+If the pull request is still open, a new push request replaces its title and description. If a check failed only
+because of that text, add an empty commit first, so that the checks run again.
 
 `try_it` is required: how the user can test the change once it is done, in one line of at most 20 words. Say
 where to go, what to do and what they should see. Send `""` if there is nothing to try, such as for a change

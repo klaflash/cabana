@@ -40,6 +40,9 @@ class Host:
         self.server.prs[url] = {"key": (self.project.name, branch), "state": "open"}
         return url
 
+    def update_pr(self, url, title, body):
+        assert self.server.prs[url]["state"] == "open"
+
     def status(self, url):
         pr = self.server.prs[url]
         assert pr["key"][0] == self.project.name  # asked in the right repository

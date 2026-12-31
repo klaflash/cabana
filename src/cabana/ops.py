@@ -1075,11 +1075,14 @@ class Ops:
                 self.answer(item_id, f"{moved} Check the new commits.")
                 raise CabanaError(f"Not pushed. {moved} The agent will request it again.")
         try:
+            text = (item["title"], self._message(item))
+            url = t["pr_url"] if landed else host.find_pr(branch)
             if not p.get("pushed") and not landed:
+                if url:  # before the push, because the checks it starts can read the text
+                    host.update_pr(url, *text)
                 forge.push(project.path, p["commit"], branch)
                 p["pushed"] = True
-            url = t["pr_url"] if landed else host.find_pr(branch)
-            url = url or host.create_pr(branch, project.base, item["title"], self._message(item))
+            url = url or host.create_pr(branch, project.base, *text)
         except CabanaError as e:
             self.store.set("item", item_id, payload=json.dumps(p | {"error": str(e)}))
             raise

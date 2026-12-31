@@ -4,6 +4,7 @@ import io
 import json
 import threading
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 from conftest import sh
@@ -483,7 +484,8 @@ def test_runner_outage_does_not_undo_a_merge(ops, task, tree):
 # with a remote, or unsure
 
 
-def test_a_remote_of_any_name_never_merges(ops, task, tree, repo):
+def test_a_remote_of_any_name_never_merges(ops, task, tree, repo, monkeypatch):
+    monkeypatch.setattr(cli.forge, "forge_for", lambda p: SimpleNamespace(find_pr=lambda b: None))
     sh("git", "remote", "add", "upstream", "/nowhere", cwd=repo)
     q, base = ops.request_push(task, request()), head(repo)
     assert "local" not in json.loads(ops.store.item(q)["payload"])
@@ -504,7 +506,8 @@ def test_unreadable_remotes_never_merge(ops, task, tree, repo, monkeypatch):
     assert head(repo) == base and ops.store.item(q)["state"] == "open"
 
 
-def test_a_remote_added_after_the_request_is_refused_once(ops, task, tree, repo):
+def test_a_remote_added_after_the_request_is_refused_once(ops, task, tree, repo, monkeypatch):
+    monkeypatch.setattr(cli.forge, "forge_for", lambda p: SimpleNamespace(find_pr=lambda b: None))
     q, base = ops.request_push(task, request()), head(repo)
     sh("git", "remote", "add", "origin", "/nowhere", cwd=repo)
     with pytest.raises(CabanaError, match="approve again"):
