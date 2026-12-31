@@ -9,12 +9,16 @@
 - Make every change in a worktree, never in the main checkout. The `cabana` command and its service run straight from there, so unfinished code breaks them.
 - Commit, push and merge finished work to `main` without asking, once the tests pass. Then delete its branch and worktree.
 
+## Tests
+
+- Run them with `uv run python -m pytest`, never `uv run pytest`: in a worktree with a copied `.venv`, that one tests the code of another folder.
+
 ## UI
 
 - The source is in `ui/`. `src/cabana/web/static/` is its build output: never edit it by hand.
 - After changing `ui/`, run `npm run build` there and commit the result with the source. The first time, run `npm ci` in `ui/`.
 - To work on it with fake data, run `uv run python tests/browser/server.py`, then `npm run dev` in `ui/`, and open http://localhost:5173/static/.
-- The browser tests in `tests/browser/` run with `uv run pytest`. The first time, run `uv run playwright install chromium`.
+- The browser tests in `tests/browser/` run with `uv run python -m pytest`. The first time, run `uv run playwright install chromium`.
 
 ## Frontend Design Rules
 
