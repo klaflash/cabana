@@ -1,6 +1,6 @@
 ---
 # What automerge does with a push that is not routine: "ask" shows you a card, "merge" merges it without asking.
-# This counts only where automerge is on, under Settings > Pushes or with /automerge. It applies from the next push
+# This counts only where automerge is on, under Settings > Workflows or with /automerge. It applies from the next push
 # request. If a push matches several lines, one "ask" is enough to ask you.
 #
 # A message the agent has not read yet always asks, because merging would lose it. So does a push that failed.

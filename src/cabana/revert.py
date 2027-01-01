@@ -51,6 +51,7 @@ def revert(ops: "Ops", task_id: int) -> list[dict[str, str]]:
             done = t["state"] == "done"
             raise CabanaError("Nothing to revert." if done else f"T{task_id} is not done.")
         pushes = merged_pushes(ops, t)
+        lost = earned.at_stake(ops, pushes)
         text = _message(ops, t, pushes, _unsure(ops, t, pushes))
         pr = json.loads(t["pr"] or "{}")
         pr.pop("late", None)
@@ -74,7 +75,7 @@ def revert(ops: "Ops", task_id: int) -> list[dict[str, str]]:
                 store.drop_repo(r["id"])  # or `cabana repo` would not make it again
         store.release(task_id)
         store.add_message(task_id, "answer", text)
-        return [lost for i in pushes if (lost := earned.lose(ops, i))]
+        return lost
 
 
 def restore(ops: "Ops", task_id: int) -> None:

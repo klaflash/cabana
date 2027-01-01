@@ -27,12 +27,12 @@ strong = "grok-4.7@high"
 review = "grok-4.7@high"
 quick  = "grok-4.7@low"
 
-# With true, routine pushes merge without asking you. What still asks is in ~/.cabana/automerge.md. A project can have
-# its own `automerge`, and /automerge or /ask sets it for one task. `automerge_workflows`
-# in a project lists the workflows that merge by themselves there. The cards offer that.
+# With true, routine pushes merge without asking you. With "earned", they do once you have approved enough of a
+# workflow's pushes in a row in a project. What still asks is in ~/.cabana/automerge.md. A project can have its own
+# `automerge`, and /automerge or /ask sets it for one task.
 [push]
 automerge = false
-# How many approvals in a row without changes it takes until a card offers to automerge a workflow.
+# How many approvals in a row without changes earn it.
 automerge_after = 10
 
 # Projects are added by "Add project" on the page or `cabana project add NAME PATH`.

@@ -104,9 +104,7 @@ class Project:
     models: dict[str, str] = field(default_factory=dict)  # replaces [models], role by role
     # How it finds other projects on this computer: by project, an environment variable or a hint.
     finds: dict[str, str] = field(default_factory=dict)
-    automerge: bool | None = None  # None: the one in [push]
-    # Workflows whose routine pushes merge by themselves, where the other settings would ask (earned.py).
-    automerge_workflows: list[str] = field(default_factory=list)
+    automerge: bool | str | None = None  # None: the one in [push]
     # What runs its agents: Orchestrator ("ao"), or cabana itself ("acp").
     runner: str = "ao"
     # Its name on the server, like owner/app, if it has no folder on this computer. All its tasks then
@@ -117,7 +115,8 @@ class Project:
 NOWHERE = Path("/this project is not on this computer")  # the path of such a project
 
 
-NEEDED = 10  # approvals in a row until a card offers automerge (earned.py)
+EARNED = "earned"  # the third value of automerge, besides true and false (earned.py)
+NEEDED = 10  # approvals in a row until a workflow has earned it
 
 
 @dataclass(frozen=True)
@@ -132,14 +131,12 @@ class Settings:
     agents: dict[str, dict[str, str]] = field(default_factory=dict)  # models of other agents
     quick: dict[str, str] = field(default_factory=lambda: dict(QUICK))  # by agent
     cloud: dict[str, str] = field(default_factory=lambda: dict(CLOUD))  # by role, and "quick"
-    automerge: bool = False  # routine pushes merge without asking you
+    automerge: bool | str = False  # routine pushes merge without asking you, or once earned
     automerge_after: int = NEEDED
 
-    def automerge_for(self, project: str, workflow: str | None = None) -> bool:
-        p = self.projects[project]
-        if p.automerge is not None:
-            return p.automerge
-        return self.automerge or workflow in p.automerge_workflows
+    def automerge_for(self, project: str) -> bool | str:
+        own = self.projects[project].automerge
+        return self.automerge if own is None else own
 
     def harness_for(self, project: str) -> str:
         p = self.projects.get(project)
@@ -293,13 +290,10 @@ def parse(home: Path, text: str) -> Config:
                 raise TypeError(f"{p.name}.models must be text")
             if not all(isinstance(how, str) and how.strip() for how in p.finds.values()):
                 raise TypeError(f"{p.name}.finds must be text")
-            earned = p.automerge_workflows
-            if not isinstance(earned, list) or not all(isinstance(w, str) for w in earned):
-                raise TypeError(f"{p.name}.automerge_workflows must be a list of names")
         automerge = raw.get("push", {}).get("automerge", False)
         for x in (automerge, *(p.automerge for p in projects.values() if p.automerge is not None)):
-            if not isinstance(x, bool):
-                raise TypeError(f"automerge must be true or false, not {x!r}")
+            if not isinstance(x, bool) and x != EARNED:
+                raise TypeError(f'automerge must be true, false or "{EARNED}", not {x!r}')
         after = raw.get("push", {}).get("automerge_after", NEEDED)
         if type(after) is not int or after < 1:
             raise TypeError(f"automerge_after must be a whole number from 1, not {after!r}")
@@ -390,7 +384,7 @@ def append_project(home: Path, p: Project) -> None:
     # A new project starts on the global agent and models.
     del values["harness"], values["models"]
     del values["finds"]  # you add this by hand
-    del values["automerge"], values["automerge_workflows"]  # it starts as the settings say
+    del values["automerge"]  # it starts as the settings say
     if p.runner == Project.runner:
         del values["runner"]
     if not p.runner_project:
@@ -452,7 +446,7 @@ def save_finds(home: Path, project: str, other: str, how: str) -> None:
         write_whole(home / "config.toml", text)
 
 
-def save_automerge(home: Path, project: str | None, value: bool | None) -> None:
+def save_automerge(home: Path, project: str | None, value: bool | str | None) -> None:
     """Whether routine pushes merge without asking you: in all projects, or in one. None is for a
     project that goes back to what all use."""
     with locked(home):
@@ -463,19 +457,6 @@ def save_automerge(home: Path, project: str | None, value: bool | None) -> None:
         elif value is None:
             raise CabanaError("Pick whether to ask.")
         text = edited_automerge(text, project, value)
-        parse(home, text)
-        write_whole(home / "config.toml", text)
-
-
-def save_earned(home: Path, project: str, workflow: str, on: bool) -> None:
-    """Whether routine pushes of one workflow merge by themselves in a project."""
-    with locked(home):
-        text = read(home)
-        old = parse(home, text).now.project(project).automerge_workflows
-        if on == (workflow in old):
-            return
-        new = [*old, workflow] if on else [w for w in old if w != workflow]
-        text = edited_earned(text, project, new)
         parse(home, text)
         write_whole(home / "config.toml", text)
 
@@ -738,7 +719,7 @@ def edited_runner(text: str, project: str, runner: str) -> str:
     return _joined(lines, end, want)
 
 
-def edited_automerge(text: str, project: str | None, value: bool | None) -> str:
+def edited_automerge(text: str, project: str | None, value: bool | str | None) -> str:
     """The same for whether routine pushes merge without asking you."""
     if "\r\n" in text and text.count("\r\n") == text.count("\n"):
         return edited_automerge(text.replace("\r\n", "\n"), project, value).replace("\n", "\r\n")
@@ -751,21 +732,6 @@ def edited_automerge(text: str, project: str | None, value: bool | None) -> str:
     end = lines.pop() if lines[-1] == "" else None
     table = ("push",) if project is None else ("projects", project)
     _put(lines, table, "automerge", value)
-    return _joined(lines, end, want)
-
-
-def edited_earned(text: str, project: str, workflows: list[str]) -> str:
-    """The same for the workflows whose routine pushes merge by themselves."""
-    if "\r\n" in text and text.count("\r\n") == text.count("\n"):
-        return edited_earned(text.replace("\r\n", "\n"), project, workflows).replace("\n", "\r\n")
-    want = copy.deepcopy(tomllib.loads(text))
-    own = want["projects"][project]
-    own.pop("automerge_workflows", None)
-    if workflows:
-        own["automerge_workflows"] = workflows
-    lines = text.split("\n")
-    end = lines.pop() if lines[-1] == "" else None
-    _put(lines, ("projects", project), "automerge_workflows", workflows or None)
     return _joined(lines, end, want)
 
 

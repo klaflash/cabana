@@ -292,6 +292,20 @@ def testing(item) -> bool:
     return item["kind"] == "push" and tests.get("state") in ("waiting", "running")
 
 
+def in_a_row(pushes: list, reverted: set[tuple[int, str]]) -> int:
+    """How many of these pushes you approved since one was sent back or reverted, oldest first."""
+    tasks = {p["task_id"] for p in pushes}
+    since = max((at for task, at in reverted if task in tasks), default="")
+    count = 0
+    for p in pushes:
+        if p["shipped"]:
+            count += p["at"] > since and not p["skip"]
+        # Older requests do not say that `cabana` itself sent them back, so those count too.
+        elif not p["by_cabana"] and not p["answer"].startswith("Approved. http"):
+            count = 0
+    return count
+
+
 def check_merged(path: Path) -> None:
     """Refuse to upgrade your own database with code that is not merged. `cabana` runs straight from
     its folder, so any command would do it, and the running service cannot read the result."""
@@ -789,47 +803,26 @@ class Store:
             f"SELECT * FROM item WHERE task_id = ? AND {SHIPPED} ORDER BY id DESC", task_id
         )
 
-    def approved_in_a_row(self, project: str, workflow: str) -> int:
-        """How many push requests of a workflow you approved in a project since you last sent one
-        back, reverted one, or answered an offer to automerge them."""
-        pair = (project, workflow)
-        pushes = (
-            "SELECT item.* FROM item JOIN task ON task.id = item.task_id WHERE kind = 'push' "
-            "AND item.state = 'answered' AND workflow = ?2 "
-            "AND coalesce(json_extract(payload, '$.repo'), project) = ?1"
+    def streaks(self) -> dict[tuple[str, str | None], int]:
+        """How many push requests you approved in a row, by project and workflow: since you last
+        sent one back or reverted one."""
+        pushes = self.all(
+            "SELECT task_id, answer, answered_at AS at, workflow, shipped, "
+            "coalesce(json_extract(payload, '$.repo'), project) AS project, "
+            "json_extract(payload, '$.by_cabana') AS by_cabana, "
+            # A fix for a conflict is approved a second time, but is the same work.
+            "coalesce(json_extract(payload, '$.automatic'), json_extract(payload, '$.approved_as'), "
+            "json_extract(payload, '$.reverts'), 0) AS skip "
+            f"FROM (SELECT *, {SHIPPED} AS shipped FROM item WHERE kind = 'push' "
+            "AND state = 'answered') AS push JOIN task ON task.id = push.task_id"
         )
-        since = self.one(
-            "SELECT max(at) AS at FROM ("
-            # Older requests do not say that `cabana` itself sent them back, so those count too.
-            f"SELECT max(answered_at) AS at FROM ({pushes}) WHERE answer NOT GLOB 'Approved. http*' "
-            "AND answer NOT GLOB 'Merged into * as *' "
-            "AND json_extract(payload, '$.by_cabana') IS NULL "
-            "UNION ALL SELECT max(created_at) FROM event WHERE kind = 'revert' "
-            f"AND task_id IN (SELECT task_id FROM ({pushes})) "
-            "UNION ALL SELECT max(created_at) FROM event WHERE kind = 'automerge_offer' "
-            "AND json_extract(body, '$.project') = ?1 AND json_extract(body, '$.workflow') = ?2)",
-            *pair,
-        )
-        # A fix for a conflict is approved a second time, but is the same work.
-        row = self.one(
-            f"SELECT count(*) AS n FROM ({pushes}) WHERE {SHIPPED} AND answered_at > ?3 "
-            "AND NOT coalesce(json_extract(payload, '$.automatic'), 0) "
-            "AND json_extract(payload, '$.approved_as') IS NULL "
-            "AND json_extract(payload, '$.reverts') IS NULL",
-            *pair,
-            since["at"] or "",
-        )
-        return row["n"]
-
-    def pushed_by(self, project: str) -> dict[str, int]:
-        """The workflows whose push requests in a project you answered, each with its last task."""
-        rows = self.all(
-            "SELECT workflow, max(task_id) AS task FROM item JOIN task ON task.id = item.task_id "
-            "WHERE kind = 'push' AND item.state = 'answered' AND workflow IS NOT NULL "
-            "AND coalesce(json_extract(payload, '$.repo'), project) = ? GROUP BY workflow",
-            project,
-        )
-        return {r["workflow"]: r["task"] for r in rows}
+        reverts = self.all("SELECT task_id, created_at AS at FROM event WHERE kind = 'revert'")
+        reverted = {(r["task_id"], r["at"]) for r in reverts}
+        out = {}
+        for p in sorted(pushes, key=lambda p: p["at"]):
+            pair = (p["project"], p["workflow"])
+            out.setdefault(pair, []).append(p)
+        return {pair: in_a_row(of, reverted) for pair, of in out.items()}
 
     def merges(self) -> int:
         """How many push requests are merged, by the rule of `revert.merged_pushes`."""

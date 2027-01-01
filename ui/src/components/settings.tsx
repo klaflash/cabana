@@ -6,13 +6,12 @@ import { Guide } from '@/components/guide';
 import { Icon, type IconName } from '@/components/icons';
 import { AgentLogo } from '@/components/model-name';
 import { ModelPicker, useModels } from '@/components/model-picker';
-import { Row } from '@/components/settings-dialog';
+import { Row, Segments, type Values } from '@/components/settings-dialog';
 import { CloudItem } from '@/components/setup-page';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Combobox, ComboboxContent, ComboboxItem, ComboboxTrigger } from '@/components/ui/combobox';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import {
   ItemNote,
@@ -24,10 +23,10 @@ import {
 } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { WorkflowProjects } from '@/components/workflow-projects';
-import { labelOf, matches } from '@/format';
+import { matches } from '@/format';
 import { effortName, split } from '@/models';
 import { commandOf } from '@/spoken';
-import { loadModels, saveAutomerge, saveEarned, saveModels, saveProject, set, useUi } from '@/state';
+import { loadModels, saveModels, saveProject, set, useUi } from '@/state';
 
 const ROLES: [Role, string, string][] = [
   ['lead', 'Lead', 'Runs the task'],
@@ -54,26 +53,6 @@ const Section = ({ title, hidden, footer, children }: { title: string; hidden?: 
   </section>
 );
 
-type Values = readonly (readonly [string, string])[];
-/** One of a few values, applied at once. */
-function Segments({ label, value, of, onPick }: { label: string; value: string; of: Values; onPick: (value: string) => void }) {
-  return (
-    <div role="group" data-row aria-label={label} className="flex gap-1 rounded-2xl border bg-background p-1">
-      {of.map(([v, name]) => (
-        <button
-          key={v}
-          type="button"
-          aria-pressed={v === value}
-          onClick={() => v !== value && onPick(v)}
-          className="flex-1 rounded-lg py-1.75 text-sm text-muted-foreground hover:text-foreground aria-pressed:bg-sidebar-accent aria-pressed:font-medium aria-pressed:text-foreground"
-        >
-          {name}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 function Choice({ look, label, of }: { look: 'theme' | 'counts'; label: string; of: Values }) {
   const [value, setValue] = useState(lookOf(look) ?? of[0][0]);
   const pick = (v: string) => {
@@ -84,97 +63,9 @@ function Choice({ look, label, of }: { look: 'theme' | 'counts'; label: string; 
 }
 
 const RUNNERS: Values = [['ao', 'Orchestrator'], ['acp', 'Cabana']];
-const ASKS: Values = [['false', 'Ask me'], ['true', 'Automerge']];
-const LIST = new Intl.ListFormat('en-US');
-/** Whether routine pushes merge without asking, in all projects and in each one. */
-function Pushes() {
-  const { server } = useUi();
-  const [saved, setSaved] = useState<Saved['automerge']>();
-  const [query, setQuery] = useState('');
-  const [error, setError] = useState('');
-  useEffect(() => {
-    get<Saved>('/api/settings').then((s) => setSaved(s.automerge), (e: Error) => setError(e.message));
-  }, []);
-  if (!saved) return error && <p role="alert" className="text-sm text-bad wrap-anywhere">{error}</p>;
-  const pick = async (project: string | null, value: string) => {
-    const out = await saveAutomerge(project, value === 'null' ? null : value === 'true');
-    if (out?.settings) setSaved(out.settings.automerge);
-  };
-  const turn = async (project: string, workflow: string, on: boolean) => {
-    const out = await saveEarned(project, workflow, on);
-    if (out?.settings) setSaved(out.settings.automerge);
-  };
-  // A setting for all workflows decides before these.
-  const earned = (name: string) => (saved.all || saved.projects[name] !== null ? [] : saved.workflows[name] ?? []);
-  const names = Object.keys(saved.projects);
-  const found = names.filter((name) => matches(query, name));
-  return (
-    <>
-      <Row label="Routine pushes" hint="In all projects">
-        <Segments label="Routine pushes" value={`${saved.all}`} of={ASKS} onPick={(v) => void pick(null, v)} />
-      </Row>
-      <p className="text-sm/5 text-muted-foreground">
-        With automerge, work is pushed and merges once its checks pass. You are still asked about{' '}
-        {LIST.format([...saved.asks, 'a message the agent has not read'])}. {saved.own && 'Your own rules can change that. '}
-        Edit this, or add rules in your own words, in{' '}
-        <code className="font-mono text-xs">~/.cabana/automerge.md</code>. For one task, type /automerge or /ask.
-      </p>
-      {saved.problem && (
-        <p role="status" className="text-sm/5 text-pretty wrap-anywhere text-bad">{saved.problem}</p>
-      )}
-      {names.length > 0 && (
-        <div className="grid gap-3.5 border-t pt-4">
-          {names.length > 1 && (
-            <Input
-              type="search"
-              aria-label="Search projects"
-              placeholder="Search projects"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              className="text-sm"
-            />
-          )}
-          {!found.length && <p role="status" className="text-sm text-muted-foreground">No matching projects</p>}
-          {found.map((name) => (
-            <Row key={name} label={name}>
-              <div className="grid gap-1.5">
-                <Segments
-                  label={`Routine pushes in ${name}`}
-                  value={`${saved.projects[name]}`}
-                  of={[['null', 'Same as all'], ...ASKS]}
-                  onPick={(v) => void pick(name, v)}
-                />
-                {earned(name).map((w) => (
-                  <div key={w} className="flex items-center justify-between gap-3 px-1">
-                    <span className="wrap-anywhere">{server ? labelOf(server, w) : w} merges by itself</span>
-                    <Button variant="quiet" aria-label={`Remove ${w} in ${name}`} onClick={() => void turn(name, w, false)}>
-                      Remove
-                    </Button>
-                  </div>
-                ))}
-                {Object.entries(saved.available[name] ?? {}).map(([w, count]) => (
-                  <div key={w} className="flex items-center justify-between gap-3 px-1">
-                    <span className="text-muted-foreground wrap-anywhere">
-                      {server ? labelOf(server, w) : w}: {count} approved in a row
-                    </span>
-                    <Button variant="quiet" aria-label={`Automerge ${w} in ${name}`} onClick={() => void turn(name, w, true)}>
-                      Automerge
-                    </Button>
-                  </div>
-                ))}
-              </div>
-            </Row>
-          ))}
-        </div>
-      )}
-    </>
-  );
-}
-
 const SECTIONS: [string, IconName][] = [
   ['Models', 'cube'],
   ['Workflows', 'models'],
-  ['Pushes', 'pr'],
   ['Appearance', 'palette'],
   ['Guide', 'guide'],
 ];
@@ -222,9 +113,6 @@ export function Settings({ agent, at: first = 'Models', workflow, closed }: { ag
           <Models hidden={at !== 'Models'} agent={agent} />
           <Section title="Workflows" hidden={at !== 'Workflows'}>
             <WorkflowProjects shown={workflow} />
-          </Section>
-          <Section title="Pushes" hidden={at !== 'Pushes'}>
-            <Pushes />
           </Section>
           <Section title="Appearance" hidden={at !== 'Appearance'}>
             <Row label="Theme">

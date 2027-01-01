@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from markdown_it import MarkdownIt
 from markdown_it.renderer import RendererHTML
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictBool
 
 from cabana import (
     after,
@@ -47,7 +47,6 @@ from cabana.config import (
     locked,
     save_all,
     save_automerge,
-    save_earned,
     save_models,
 )
 from cabana.ops import Ops
@@ -150,13 +149,14 @@ def needs_you(store: Store, task_id: int | None = None) -> list:
     return [i for i in store.open_items(task_id) if not automatic(i)]
 
 
-def view_push(now: Settings, t, p: dict) -> dict:
+def view_push(ops: Ops, t, p: dict) -> dict:
+    now = ops.cfg.now
     name = p.get("repo") or t["project"]
     project = now.projects.get(name)
     enabled = (
         bool(t["automerge"])
         if t["automerge"] is not None
-        else bool(project and now.automerge_for(name, t["workflow"]))
+        else bool(project and earned.merges(now, earned.streaks(ops), name, t["workflow"]))
     )
     reason = p.get("review_reason")
     # Older requests recorded only the agent's ruling.
@@ -279,8 +279,7 @@ def view_item(ops: Ops, i) -> dict:
         "visual": visual_url(t["id"], i["visual"]),
         "options": view_options(t["id"], json.loads(i["options"])),
         "questions": view_questions(store, i, s, thread),
-        "push": view_push(ops.cfg.now, t, payload) if i["kind"] == "push" else None,
-        "earned": earned.offered(ops, i),
+        "push": view_push(ops, t, payload) if i["kind"] == "push" else None,
         "adds": "project" in payload,
         "check": payload["check"]["step"] if "check" in payload else payload.get("needed"),
         "undo": markdown.renderInline(json.loads(i["payload"] or "{}").get("undo") or "") or None,
@@ -642,8 +641,8 @@ def view_settings(now: Settings, home: Path) -> dict:
         # Whether routine pushes merge without asking. A project without its own has null.
         "automerge": {
             "all": now.automerge,
+            "after": now.automerge_after,  # approvals in a row
             "projects": {name: p.automerge for name, p in sorted(now.projects.items())},
-            "workflows": {name: p.automerge_workflows for name, p in sorted(now.projects.items())},
             "asks": [says for rule, says in automerge.RULES.items() if rule in rules.asks],
             "own": bool(rules.text),
             "problem": rules.problem,
@@ -664,9 +663,12 @@ def view_settings(now: Settings, home: Path) -> dict:
 
 
 def settings_of(ops: Ops) -> dict:
-    """The settings, and which workflows could have automerge turned on."""
+    """The settings, and by workflow and project how many pushes you approved in a row."""
     out = view_settings(ops.cfg.now, ops.cfg.home)
-    out["automerge"]["available"] = earned.available(ops)
+    counts = out["automerge"]["counts"] = {}
+    for (project, workflow), n in ops.store.streaks().items():
+        if workflow and n:
+            counts.setdefault(workflow, {})[project] = n
     return out
 
 
@@ -680,6 +682,7 @@ def view(
     store, now = ops.store, ops.cfg.now
     files = workflows.Catalog(ops.cfg.home)
     asks_all = bool(automerge.load(ops.cfg.home).problem)
+    counts = earned.streaks(ops)
     items = sorted(needs_you(store), key=lambda i: (RANK[i["kind"]], i["id"]))
     undelivered = []
     for m in store.pending():
@@ -745,7 +748,7 @@ def view(
                 "auto": w.auto,
                 "model": w.model,
                 "projects": list(w.projects),
-                "steps": plan_of(w, files, now, asks_all),
+                "steps": plan_of(w, files, now, asks_all, counts),
             }
             for w in files.workflows.values()
         ],
@@ -876,17 +879,7 @@ class AllModels(BaseModel):
 
 class Automerge(BaseModel):
     project: str | None = None  # None: all projects
-    value: bool | None  # None: the project uses what all do
-
-
-class Earned(BaseModel):
-    project: str
-    workflow: str
-    on: bool
-
-
-class Offer(BaseModel):
-    accept: bool
+    value: StrictBool | Literal["earned"] | None  # None: the project uses what all do
 
 
 class WorkflowProjects(BaseModel):
@@ -1075,12 +1068,6 @@ def create_app(supervisor: Supervisor) -> FastAPI:
     def followup(item_id: int, body: Followup, task: int | None = None):
         with opened() as ops:
             ops.followup(item_id, body.text.strip(), body.question)
-            return shown(ops, task)
-
-    @app.post("/api/items/{item_id}/automerge")
-    def answer_offer(item_id: int, body: Offer, task: int | None = None):
-        with opened() as ops:
-            earned.answer(ops, item_id, body.accept)
             return shown(ops, task)
 
     @app.post("/api/items/{item_id}/dismiss")
@@ -1346,17 +1333,6 @@ def create_app(supervisor: Supervisor) -> FastAPI:
         save_automerge(cfg.home, body.project, body.value)
         cfg.reload()
         with opened() as ops:
-            return shown(ops, task) | {"settings": settings_of(ops)}
-
-    @app.post("/api/settings/automerge/workflow")
-    def set_earned(body: Earned, task: int | None = None):
-        cfg.reload()
-        with opened() as ops:
-            if body.on:
-                earned.accept(ops, body.project, body.workflow)
-            else:
-                save_earned(cfg.home, body.project, body.workflow, False)
-                cfg.reload()
             return shown(ops, task) | {"settings": settings_of(ops)}
 
     @app.post("/api/settings/workflow")

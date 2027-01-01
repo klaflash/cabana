@@ -4,7 +4,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { toast } from 'sonner';
-import { type Detail, get, type Model, type Item, type Lead, listen, type Past, type Runner, type ServerState, type Settings, type Setup, send, type Task } from '@/api';
+import { type Asking, type Detail, get, type Model, type Item, type Lead, listen, type Past, type Runner, type ServerState, type Settings, type Setup, send, type Task } from '@/api';
 import { REACTIONS, type Reaction } from '@/components/robot';
 import { isOver, labelOf } from '@/format';
 import type { Spoken } from '@/spoken';
@@ -398,7 +398,7 @@ export const act = {
     const out = await post(i.id, `/api/items/${i.id}/approve`, {});
     if (!out) return;
     const { reached } = out;
-    const tip = reached ? `. Settings > Pushes can now automerge ${labelOf(out, reached.workflow)} in ${reached.project}` : '';
+    const tip = reached ? `. ${labelOf(out, reached.workflow)} now automerges in ${reached.project}` : '';
     if (testing || !local) react('acknowledging'); // a local merge has its own
     // The page can be a moment behind, and the message is then only less exact.
     if (testing) return say('Approved, goes on once the tests pass');
@@ -406,9 +406,6 @@ export const act = {
     if (local) say(`Merged into ${local}, ${more ? 'the agent goes on' : 'task done'}${tip}`);
     else say(`${before_merge ? 'Pushed, PR open' : 'Pushed, merges when checks pass'}${tip}`, undoOf(i.id));
   },
-  /** Your answer to a card's offer to automerge its workflow. */
-  offer: (i: Item, accept: boolean) =>
-    post(i.id, `/api/items/${i.id}/automerge`, { accept }, accept ? 'Automerge is on. Remove it under Settings > Pushes' : 'Not now'),
   /** Opens an answered card again. */
   async undo(id: number) {
     if (!(await post(id, `/api/items/${id}/undo`, {}, 'The card is open again'))) return;
@@ -441,11 +438,8 @@ export const saveProject = (project: string, setup: Setup | null, runner: Runner
 /** Ends the warning that a plan has no usage left for this model, until it happens again. */
 export const dismissLimit = ({ agent, model }: Lead) => post('limit', '/api/limits/dismiss', { agent, model });
 /** Whether routine pushes merge without asking. Without a project, in all of them. */
-export const saveAutomerge = (project: string | null, value: boolean | null) =>
+export const saveAutomerge = (project: string | null, value: Asking | null) =>
   post('settings', '/api/settings/automerge', { project, value }, 'Saved');
-/** Whether routine pushes of a workflow that earned it merge without asking in a project. */
-export const saveEarned = (project: string, workflow: string, on: boolean) =>
-  post('settings', '/api/settings/automerge/workflow', { project, workflow, on }, on ? 'Automerge is on' : 'Removed');
 /** Which projects a workflow is for. None means all. */
 export const saveWorkflowProjects = (workflow: string, projects: string[]) =>
   post('settings', '/api/settings/workflow', { workflow, projects }, 'Saved');

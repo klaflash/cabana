@@ -413,7 +413,7 @@ def test_arrows_move_through_the_settings(w, ui):
     focused(page, dialog.get_by_role("combobox", name="Default agent"))
     press(page, "ArrowDown")
     focused(page, models_tab(dialog, "Cursor"))
-    press(page, "ArrowLeft", *["ArrowDown"] * 3, "Enter", "ArrowRight")
+    press(page, "ArrowLeft", *["ArrowDown"] * 2, "Enter", "ArrowRight")
     focused(page, dialog.get_by_role("group", name="Theme").locator("[aria-pressed=true]"))
 
 
@@ -5709,27 +5709,25 @@ def test_automerge_in_plain_words(w, ui, said, label):
 def test_automerge_in_the_settings(w, ui):
     page = ui()
     dialog = models_dialog(page)
-    button(dialog, "Pushes").click()
-    expect(dialog.get_by_text("a revert, and a message the agent has not read")).to_be_visible()
+    button(dialog, "Workflows").click()
     shared = dialog.get_by_role("group", name="Routine pushes", exact=True)
     own = dialog.get_by_role("group", name="Routine pushes in app", exact=True)
     expect(button(shared, "Ask me")).to_have_attribute("aria-pressed", "true")
-    expect(button(own, "Same as all")).to_have_attribute("aria-pressed", "true")
+    expect(own).to_have_count(0)  # it does as all do
     button(shared, "Automerge").click()
     expect(button(shared, "Automerge")).to_have_attribute("aria-pressed", "true")
-    button(own, "Ask me").click()
+    expect(dialog.get_by_text("a revert, and a message the agent has not read")).to_be_visible()
+    dialog.get_by_role("combobox", name="Different in one project").click()
+    search = page.get_by_label("Search projects").last
+    search.fill("WEB")
+    expect(page.get_by_role("option")).to_have_text(["website"])
+    search.fill("nothing")
+    expect(page.get_by_text("No matching projects")).to_be_visible()
+    search.fill("app")
+    page.get_by_role("option", name="app", exact=True).click()
     expect(button(own, "Ask me")).to_have_attribute("aria-pressed", "true")
     now = w.ops.cfg.now
     assert (now.automerge, now.automerge_for("app")) == (True, False)
-    search = dialog.get_by_label("Search projects")
-    other = dialog.get_by_role("group", name="Routine pushes in website", exact=True)
-    search.fill("WEB")
-    expect(other).to_be_visible()
-    expect(own).to_have_count(0)
-    search.fill("nothing")
-    expect(dialog.get_by_text("No matching projects")).to_be_visible()
-    search.fill("")
-    expect(own).to_be_visible()
 
 
 def test_your_own_automerge_rules_show(w, ui):
@@ -5742,7 +5740,8 @@ def test_your_own_automerge_rules_show(w, ui):
     expect(main.get_by_text("It mentions billing.")).to_be_visible()
     expect(button(main, "Merge into main")).to_be_visible()
     dialog = models_dialog(page)
-    button(dialog, "Pushes").click()
+    button(dialog, "Workflows").click()
+    button(dialog.get_by_role("group", name="Routine pushes"), "Automerge").click()
     expect(dialog.get_by_text("Your own rules can change that.")).to_be_visible()
     expect(dialog.get_by_text("a picture or mockup")).to_have_count(0)
 

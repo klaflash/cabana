@@ -4,7 +4,7 @@ import json
 from contextlib import ExitStack
 from typing import TYPE_CHECKING
 
-from cabana import earned, forge, prompts, questions, revert
+from cabana import forge, prompts, questions, revert
 from cabana.config import CabanaError, locked
 from cabana.store import Store, now
 
@@ -116,7 +116,7 @@ def undo(ops: "Ops", item_id: int) -> None:
         payload = _payload(item)
         payload.pop("answers", None)
         payload.pop("by_cabana", None)
-        lost = payload.pop("lost", None)
+        payload.pop("lost", None)
         payload.pop("automatic", None)  # or `cabana` would approve it again by itself
         if heard:
             payload["was"] = item["answer"]  # else it still goes by an older one
@@ -127,8 +127,6 @@ def undo(ops: "Ops", item_id: int) -> None:
         if s and (heard or s["stopped"]):
             _halt(store, task_id)
             halted = True
-        if lost:
-            earned.give_back(ops, lost)
     if halted:
         _cut_off(ops, item_id, task_id)
 

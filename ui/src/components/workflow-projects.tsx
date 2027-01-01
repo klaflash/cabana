@@ -1,11 +1,13 @@
-import type { Workflow } from '@/api';
+import { useEffect, useState } from 'react';
+import { type Asking, get, type Settings, type Workflow } from '@/api';
 import { Chevron } from '@/components/icons';
+import { Counts, Earned, RoutinePushes } from '@/components/routine-pushes';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Combobox, ComboboxContent, ComboboxItem, ComboboxTrigger } from '@/components/ui/combobox';
 import { ItemNote } from '@/components/ui/select';
 import { WorkflowDiagram } from '@/components/workflow-diagram';
 import { matches } from '@/format';
-import { openWorkflows, saveWorkflowProjects, useUi } from '@/state';
+import { openWorkflows, saveAutomerge, saveWorkflowProjects, useUi } from '@/state';
 
 const ALL = '*'; // never the name of a project
 const LIST = new Intl.ListFormat('en-US');
@@ -16,18 +18,28 @@ function reveal(panel: HTMLDivElement | null) {
   panel?.closest('li')?.scrollIntoView({ block: 'nearest' });
 }
 
-/** What each workflow does, and which projects it is for, applied at once. `shown`: opens at its steps. */
+/** Which pushes ask you, what each workflow does and which projects it is for, all applied at once.
+    `shown`: opens at its steps. */
 export function WorkflowProjects({ shown }: { shown?: string }) {
   const { workflows = [], workflow_problems: problems = [], projects = [] } = useUi().server ?? {};
+  const [saved, setSaved] = useState<Settings['automerge']>();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    get<Settings>('/api/settings').then((s) => setSaved(s.automerge), (e: Error) => setError(e.message));
+  }, []);
+  // The rest waits for it, or it would push down the steps that the page opens at.
+  if (!saved && !error) return null;
+  const pick = async (project: string | null, value: Asking | null) => {
+    const out = await saveAutomerge(project, value);
+    if (out?.settings) setSaved(out.settings.automerge);
+  };
   return (
     <>
-      <p className="text-sm/5 text-muted-foreground">
-        Choose which projects can use each workflow. Changes count from the next task you start. Edit the rest, or add your own, in{' '}
-        <button type="button" className="font-mono text-xs text-foreground underline underline-offset-3" onClick={() => void openWorkflows()}>
-          ~/.cabana/workflows
-        </button>
-        .
-      </p>
+      {saved ? (
+        <RoutinePushes saved={saved} pick={(project, value) => void pick(project, value)} />
+      ) : (
+        <p role="alert" className="text-sm text-bad wrap-anywhere">{error}</p>
+      )}
       {problems.map((says) => (
         <p key={says} role="status" className="text-sm/5 text-pretty wrap-anywhere text-bad">{says}</p>
       ))}
@@ -41,17 +53,26 @@ export function WorkflowProjects({ shown }: { shown?: string }) {
                   <span className="min-w-0">
                     <span className="font-semibold wrap-anywhere">{w.label}</span>
                     <span className="block text-xs text-pretty wrap-anywhere text-muted-foreground">{w.description}</span>
+                    {saved && <Earned saved={saved} workflow={w} />}
                   </span>
                 </CollapsibleTrigger>
                 <Projects of={w} known={projects} />
               </div>
               <CollapsibleContent ref={reveal} className="pt-3">
                 <WorkflowDiagram workflow={w} />
+                {saved && <Counts saved={saved} workflow={w} />}
               </CollapsibleContent>
             </Collapsible>
           </li>
         ))}
       </ul>
+      <p className="border-t pt-4 text-sm/5 text-muted-foreground">
+        A change to a workflow’s projects counts from the next task you start. Edit workflows or add your own in{' '}
+        <button type="button" className="font-mono text-xs text-foreground underline underline-offset-3" onClick={() => void openWorkflows()}>
+          ~/.cabana/workflows
+        </button>
+        . What automerge still asks about is in <code className="font-mono text-xs">~/.cabana/automerge.md</code>. For one task, type /automerge or /ask.
+      </p>
     </>
   );
 }

@@ -183,7 +183,7 @@ def test_a_rule_of_your_own_wins_over_the_header(ops, task, tree, host, says, ch
     rules(ops, "", OWN)
     item = ops.store.item(judged(ops, task, says, **changes))
     assert automatic(item) is want
-    push = view_push(ops.cfg.now, ops.store.task(task), json.loads(item["payload"]))
+    push = view_push(ops, ops.store.task(task), json.loads(item["payload"]))
     seen = push["ruling"]
     assert (push["review_reason"] is None) == want
     assert seen == (None if says == "none" else {"says": says, "why": "Rule 1 applies."})
@@ -309,7 +309,7 @@ def test_saving_the_settings(tmp_path, ends):
 
 def test_a_value_that_is_not_true_or_false_is_refused(tmp_path):
     (tmp_path / "config.toml").write_text(BASE + 'automerge = "no"\n')
-    with pytest.raises(CabanaError, match="true or false"):
+    with pytest.raises(CabanaError, match="true, false or"):
         config.load(tmp_path)
 
 

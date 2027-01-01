@@ -36,9 +36,13 @@ Type `/cloud` on a new task to run it on Cursor's servers. It keeps working whil
 
 ## Merge routine work without asking
 
-By default, nothing is pushed until you approve. Under Settings > Pushes you can turn on automerge, for all projects or for one. `cabana` then approves routine push requests itself, and they merge once their checks pass. For one task, type `/automerge` or `/ask` when you create it, whatever the settings say.
+By default, nothing is pushed until you approve. Settings > Workflows has three choices for routine pushes, for all projects or for one:
 
-A workflow can also earn it in one project. After you approve 10 of its push requests there in a row (`automerge_after` in `config.toml`) without changes, the next card offers to automerge it, and so does Settings > Pushes. That covers only this workflow in this project, and the card itself still waits for you. Sending a push request back, or reverting one, ends it and starts the count again. You can also remove it under Settings > Pushes. A project that you set to "Ask me" gets no offer.
+- **Ask me:** you approve every push.
+- **When earned:** a workflow asks you until you have approved 10 of its push requests in a row in a project, without sending one back. From then on, its routine pushes merge by themselves there. Sending one back or reverting one starts the count again. Open a workflow in the settings to see how close it is in each project. `automerge_after` in `config.toml` changes the 10.
+- **Automerge:** `cabana` approves all routine push requests itself, and they merge once their checks pass.
+
+For one task, type `/automerge` or `/ask` when you create it, whatever the settings say.
 
 You are still asked if:
 
@@ -49,7 +53,7 @@ You are still asked if:
 - it takes back what a finished task merged,
 - you wrote to the agent and it has not read that yet, or the push fails.
 
-You can change all but the first three and the last in `~/.cabana/automerge.md`: set a line in its header to `merge` instead of `ask`. A project that is not on GitHub or GitLab follows your automerge setting like any other, unless you set `no_remote: ask`. It counts from the next push request. With `before_merge: merge`, work merges before you have done its steps. If the file has a mistake, everything in it asks, and Settings > Pushes says what is wrong.
+You can change all but the first three and the last in `~/.cabana/automerge.md`: set a line in its header to `merge` instead of `ask`. A project that is not on GitHub or GitLab follows your automerge setting like any other, unless you set `no_remote: ask`. It counts from the next push request. With `before_merge: merge`, work merges before you have done its steps. If the file has a mistake, everything in it asks, and Settings > Workflows says what is wrong.
 
 Under the header you can add rules in your own words:
 

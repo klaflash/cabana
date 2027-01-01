@@ -12,7 +12,7 @@ import { Selectable } from '@/components/selection';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { ITEM, ItemNote, POPUP } from '@/components/ui/select';
 import { Larger, Visual } from '@/components/visual';
-import { age, kindOf, labelOf, projectOf, type Tone } from '@/format';
+import { age, kindOf, projectOf, type Tone } from '@/format';
 import { cn } from '@/lib/utils';
 import { AgentLogo, ModelName } from '@/components/model-name';
 import { WorkflowName } from '@/components/workflow-name';
@@ -217,30 +217,6 @@ function answerLabel(i: Item): string {
   return o ? `Go with ${o.label}` : 'Answer and continue';
 }
 
-/** Under a push request: after enough approvals in a row, its workflow can merge by itself. */
-function Offer({ item: i }: { item: Item }) {
-  const ui = useUi();
-  const name = labelOf(ui.server!, i.workflow!);
-  const project = i.push?.repo ?? i.project;
-  const pick = (label: string, accept: boolean) => (
-    <Button variant="outline" disabled={ui.busy.has(i.id)} onClick={() => act.offer(i, accept)}>
-      {label}
-    </Button>
-  );
-  return (
-    <div role="group" aria-label="Automerge offer" className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2.5 border-t pt-4 text-sm/5">
-      <p className="min-w-0 flex-1 basis-72 wrap-anywhere">
-        Automerge {name} in {project} from now on?
-        <Sub>You approved the last {i.earned} without changes. Risky ones still ask, and this card waits for you either way.</Sub>
-      </p>
-      <div data-row className="flex gap-2">
-        {pick('No', false)}
-        {pick('Automerge', true)}
-      </div>
-    </div>
-  );
-}
-
 /** Under a card with several questions: moves between them, and sends all answers. */
 function Together({ item: i }: { item: Item }) {
   const ui = useUi();
@@ -343,7 +319,6 @@ function Body({ card, page }: { card: Item; page: boolean }) {
         />
       )}
       <Acts item={i} page={page} />
-      {i.earned && <Offer item={i} />}
       {i.n && <Together item={card} />}
       {!page && (i.model || i.workflow) && (
         <div className="mt-5 flex flex-wrap items-center gap-x-3.5 gap-y-1 border-t pt-3.5 text-sm/5 text-muted-foreground">

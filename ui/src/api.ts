@@ -121,7 +121,6 @@ export interface Item {
   options: Option[];
   questions: Question[]; // that you answer together. Empty: the card itself asks
   push: Push | null;
-  earned: number | null; // pushes you approved in a row, if the card offers automerge for its workflow
   adds: boolean; // a question that adds a project
   check: string | null; // the step whose check failed too often, or that the agent asks to skip
   undo: string | null; // HTML: the cost of choosing wrong, on questions
@@ -348,7 +347,7 @@ export interface ServerState {
   dropped?: string | null; // only after giving a task its project: the workflow that is not for it
   settings?: Settings; // only after saving them
   lost?: Earned[]; // only after an answer or a revert: where that ended automerge
-  reached?: Earned | null; // only after an approval: where you can now turn automerge on
+  reached?: Earned | null; // only after an approval: where automerge starts
 }
 
 export type Role = 'lead' | 'cheap' | 'strong' | 'review';
@@ -362,16 +361,19 @@ export interface Setup {
 /** What runs a project's Cursor tasks: Orchestrator, or Cabana itself. */
 export type Runner = 'ao' | 'acp';
 
+/** Whether routine pushes merge without asking: never, always, or once a workflow has earned it in a project. */
+export type Asking = boolean | 'earned';
+
 export interface Settings {
   agents: { id: string; label: string }[];
   all: Setup;
   quick: Record<string, string>; // by agent, only those with a fast model
   cloud: Record<Role | 'quick', string>; // of tasks on Cursor's servers
   automerge: {
-    all: boolean;
-    projects: Record<string, boolean | null>; // null: as `all`
-    workflows: Record<string, string[]>; // by project, those that earned automerge there
-    available: Record<string, Record<string, number>>; // those that could have it, with your approvals in a row
+    all: Asking;
+    projects: Record<string, Asking | null>; // null: as `all`
+    after: number; // approvals in a row until a workflow has earned it
+    counts: Record<string, Record<string, number>>; // your approvals in a row, by workflow and project. Not if none
     asks: string[]; // what still asks you, by the header of ~/.cabana/automerge.md
     own: boolean; // the file also has rules in your own words
     problem: string | null; // of that file

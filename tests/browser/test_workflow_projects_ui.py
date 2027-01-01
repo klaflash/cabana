@@ -99,10 +99,10 @@ def test_the_steps_of_a_workflow(w, ui):  # noqa: F811
     expect(mine.nth(3)).to_have_text("Approve the push")
     button(dialog, "Check: make locks").hover()
     expect(page.get_by_text("make locks", exact=True)).to_be_visible()
-    button(dialog, "Pushes").click()
+    dialog.get_by_role("combobox", name="Different in one project").click()
+    page.get_by_role("option", name="app", exact=True).click()
     segment = dialog.get_by_role("group", name="Routine pushes in app", exact=True)
     button(segment, "Automerge").click()
-    button(dialog, "Workflows").click()
     expect(mine.last).to_contain_text("Auto push and merge")
     expect(mine.last).to_contain_text("Routine changes only")
     expect(mine.last).not_to_contain_text("Needs you")
@@ -122,10 +122,8 @@ def test_automerge_changes_only_the_push_step(w, ui):  # noqa: F811
     expect(steps.nth(1)).to_contain_text("One builder per part")
     shared = dialog.get_by_role("group", name="Routine pushes", exact=True)
     for choice, label in [("Automerge", "Auto push and merge"), ("Ask me", "Approve the push")]:
-        button(dialog, "Pushes").click()
         button(shared, choice).click()
         expect(button(shared, choice)).to_have_attribute("aria-pressed", "true")
-        button(dialog, "Workflows").click()
         expect(steps.first).to_contain_text("Needs you")
         expect(steps.last).to_contain_text(label)
 

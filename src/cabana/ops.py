@@ -1478,6 +1478,7 @@ class Ops:
         with self.store.tx():
             item = self._open_item(item_id)
             task_id = item["task_id"]
+            lost = earned.at_stake(self, [item]) if item["kind"] == "push" and yours else []
             full = self._save_answer(item, text, each)
             about = json.loads(item["payload"] or "{}")
             check, skip = about.get("check"), about.get("needed")
@@ -1499,7 +1500,7 @@ class Ops:
                     self._tell_landed(item, landed)
                 self._activate(task_id)
             if item["kind"] == "push":
-                note = {"lost": earned.lose(self, item)} if yours else {"by_cabana": True}
+                note = {"lost": lost[0] if lost else None} if yours else {"by_cabana": True}
                 self.store.set("item", item_id, payload=json.dumps(about | note))
         if stops and not self.store.task(task_id)["cloud"]:  # there, its turn is over
             self.cut_off(task_id)
@@ -1684,8 +1685,9 @@ class Ops:
 
     def _automerges(self, task_id: int, project: str) -> bool:
         t = self.store.task(task_id)
-        own = t["automerge"]
-        return self.cfg.now.automerge_for(project, t["workflow"]) if own is None else bool(own)
+        if t["automerge"] is not None:
+            return bool(t["automerge"])
+        return earned.merges(self.cfg.now, earned.streaks(self), project, t["workflow"])
 
     def _routine(
         self,

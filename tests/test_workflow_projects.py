@@ -186,7 +186,7 @@ def test_the_plan_of_a_workflow(ops):
 
     def plan(name, *projects, asks_all=False, automerge=False, only=()):
         now = replace(ops.cfg.now, projects={p.name: p for p in projects}, automerge=automerge)
-        return plan_of(replace(files.workflow(name), projects=only), files, now, asks_all)
+        return plan_of(replace(files.workflow(name), projects=only), files, now, asks_all, {})
 
     def added(*args, **kw):
         return [(b["name"], b["note"]) for b in plan(*args, **kw) if b["added"]]
@@ -214,7 +214,7 @@ def test_where_a_workflow_goes_back(ops):
     files = Catalog(ops.cfg.home)
 
     def loops(name):
-        plan = plan_of(files.workflow(name), files, ops.cfg.now, False)
+        plan = plan_of(files.workflow(name), files, ops.cfg.now, False, {})
         return {
             b["name"]: (plan[b["loop"]["to"]]["name"], b["loop"]["says"]) for b in plan if b["loop"]
         }

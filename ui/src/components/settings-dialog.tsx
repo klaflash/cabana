@@ -53,3 +53,23 @@ export const Row = ({ label, hint, children }: { label: string; hint?: string; c
     {children}
   </div>
 );
+
+export type Values = readonly (readonly [string, string])[];
+/** One of a few values, applied at once. */
+export function Segments({ label, value, of, onPick }: { label: string; value: string; of: Values; onPick: (value: string) => void }) {
+  return (
+    <div role="group" data-row aria-label={label} className="flex gap-1 rounded-2xl border bg-background p-1">
+      {of.map(([v, name]) => (
+        <button
+          key={v}
+          type="button"
+          aria-pressed={v === value}
+          onClick={() => v !== value && onPick(v)}
+          className="flex-1 rounded-lg py-1.75 text-sm text-muted-foreground hover:text-foreground aria-pressed:bg-sidebar-accent aria-pressed:font-medium aria-pressed:text-foreground"
+        >
+          {name}
+        </button>
+      ))}
+    </div>
+  );
+}

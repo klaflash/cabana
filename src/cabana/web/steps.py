@@ -10,7 +10,7 @@ import re
 from datetime import datetime
 from itertools import zip_longest
 
-from cabana import gate, needed, revert
+from cabana import earned, gate, needed, revert
 from cabana.config import Settings
 from cabana.ops import Ops, checks_name
 from cabana.store import Store, testing
@@ -28,9 +28,12 @@ BRIEF = 20
 FIX, TESTS, APPROVAL, OVER = range(4)
 
 
-def plan_of(flow: Workflow, files: Catalog, now: Settings, asks_all: bool) -> list[dict]:
+def plan_of(
+    flow: Workflow, files: Catalog, now: Settings, asks_all: bool, counts: earned.Streaks
+) -> list[dict]:
     """The steps of a workflow before any task: its own, then what cabana adds in the projects it is
-    for. `asks_all`: the automerge rules cannot be read, so every push asks you."""
+    for. `asks_all`: the automerge rules cannot be read, so every push asks you. `counts`: your
+    approvals in a row."""
 
     def box(name: str, who: str, note: str | None = None, s: Step | None = None) -> dict:
         marks = {k: getattr(s, k, None) for k in ("ask", "optional", "parts", "check", "skill")}
@@ -50,7 +53,7 @@ def plan_of(flow: Workflow, files: Catalog, now: Settings, asks_all: bool) -> li
         tested = [n for n, p in projects.items() if gated or p.test or p.lint]
         only = len(tested) < len(projects)
         out.append(box(name, "Cabana", f"Only in {some(tested)}" if only else None))
-    alone = [n for n in projects if now.automerge_for(n, flow.name) and not asks_all]
+    alone = [n for n in projects if earned.merges(now, counts, n, flow.name) and not asks_all]
     if alone and len(alone) == len(projects):
         out.append(box(BY_ITSELF, "Cabana", "Asks you if the work is not routine"))
     else:
