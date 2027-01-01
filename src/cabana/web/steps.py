@@ -34,7 +34,7 @@ def plan_of(flow: Workflow, files: Catalog, now: Settings, asks_all: bool) -> li
 
     def box(name: str, who: str, note: str | None = None, s: Step | None = None) -> dict:
         marks = {k: getattr(s, k, None) for k in ("ask", "optional", "parts", "check", "skill")}
-        return {"name": name, "who": who, "note": note, "added": s is None, **marks}
+        return {"name": name, "who": who, "note": note, "added": s is None, "loop": None, **marks}
 
     def some(names: list[str]) -> str:
         return listed(names) if len(names) < 3 else f"{len(names)} of {len(projects)} projects"
@@ -43,6 +43,8 @@ def plan_of(flow: Workflow, files: Catalog, now: Settings, asks_all: bool) -> li
     out = [
         box(s.name, files.roles[s.role].label if s.role else "Lead", None, s) for s in flow.steps
     ]
+    for n, loop in loops_of(flow).items():
+        out[n]["loop"] = loop
     gated = any(s.check for s in flow.steps)
     if name := checks_name(projects.values(), gated):
         tested = [n for n, p in projects.items() if gated or p.test or p.lint]
@@ -54,6 +56,25 @@ def plan_of(flow: Workflow, files: Catalog, now: Settings, asks_all: bool) -> li
     else:
         yours = box(YOURS, "You", f"Automatic in {some(alone)}" if alone else None)
         out.append(yours | {"ask": True})
+    return out
+
+
+def loops_of(flow: Workflow) -> dict[int, dict]:
+    """Where a workflow can go back, by the number of the step it goes back from: the number of the
+    step it repeats, and when. Only what cabana itself knows of, not what the text asks for."""
+    out = {}
+    for n, s in enumerate(flow.steps):
+        if s.role and s.role == flow.proves:
+            # The lead fixes what failed in the step after it, if there is one.
+            fixes = n + 1 < len(flow.steps) and not flow.steps[n + 1].role
+            out[n + fixes] = {"to": n, "says": "once, if something failed"}
+        elif s.check and s.tries > 1:
+            out[n] = {
+                "to": n,
+                "says": f"until its check passes, {s.tries} tries before it asks you",
+            }
+        elif s.parts:
+            out[n] = {"to": n, "says": "until every part is done"}
     return out
 
 

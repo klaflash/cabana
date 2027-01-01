@@ -247,6 +247,7 @@ export interface PlannedStep {
   parts: boolean | null;
   check: string | null; // its command
   skill: string | null;
+  loop: { to: number; says: string } | null; // it can go back to this step, by its place in the list
 }
 
 /** What an agent does right now. */

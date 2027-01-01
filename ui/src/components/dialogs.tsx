@@ -124,7 +124,7 @@ export function Dialogs() {
         </Form>
       );
     case 'settings':
-      return <Settings agent={dialog.agent} at={dialog.at} closed={dialog.closed} />;
+      return <Settings agent={dialog.agent} at={dialog.at} workflow={dialog.workflow} closed={dialog.closed} />;
     case 'project':
       return <AddProject added={dialog.added} />;
     case 'link':

@@ -16,13 +16,30 @@ const Detail = ({ name, says }: { name: string; says: string }) => (
   </Tooltip>
 );
 
+/** From the side of one step back up to that of an earlier one, or of the same one. */
+const Back = ({ from, to }: { from: number; to: number }) => (
+  <li
+    role="presentation"
+    aria-hidden="true"
+    style={{ gridRow: `${to + 1} / ${from + 2}` }}
+    // Below the last box is room for the arrow to the next one.
+    className="relative col-start-3 mt-3.5 mb-8.5 ml-2 w-3.5 rounded-r-lg border border-l-0 border-muted-foreground"
+  >
+    <svg viewBox="0 0 6 8" className="absolute -top-1 -left-0.5 h-2 w-1.5 fill-none stroke-muted-foreground">
+      <path d="M5 .5 1.5 4 5 7.5" />
+    </svg>
+  </li>
+);
+
 /** What happens in a workflow, from top to bottom. What cabana adds itself is muted, and
-    where you get a card is orange. */
+    where you get a card is orange. An arrow on the right leads back to what can repeat. */
 export const WorkflowDiagram = ({ label, steps }: { label: string; steps: PlannedStep[] }) => (
-  <ol aria-label={`Steps of ${label}`} className="grid justify-items-center rounded-xl border bg-background px-4 py-5">
+  <ol
+    aria-label={`Steps of ${label}`}
+    className="grid grid-cols-[1.5rem_minmax(0,18rem)_1.5rem] justify-center rounded-xl border bg-background px-4 py-5 max-sm:px-1"
+  >
     {steps.map((s, n) => (
-      <li key={`${s.added} ${s.name}`} className="grid w-full max-w-72 justify-items-center">
-        {n > 0 && <Icon name="down" tone="mute" className="my-0.5 size-4" />}
+      <li key={`${s.added} ${s.name}`} style={{ gridRow: n + 1 }} className="col-start-2 grid justify-items-center">
         <div
           className={cn(
             'w-full rounded-lg border px-3 py-2',
@@ -37,6 +54,11 @@ export const WorkflowDiagram = ({ label, steps }: { label: string; steps: Planne
             {s.who}
             {s.note && ` · ${s.note}`}
           </span>
+          {s.loop && (
+            <span className="block text-xs text-pretty wrap-anywhere text-muted-foreground">
+              {s.loop.to === n ? 'Repeats' : `Back to ${steps[s.loop.to].name}`} {s.loop.says}
+            </span>
+          )}
           {(s.ask || s.optional || s.parts || s.check || s.skill) && (
             <span className="mt-1.5 flex flex-wrap items-center gap-1">
               {s.ask && <Badge className="text-need"><Mark name="eye" />Needs you</Badge>}
@@ -47,7 +69,9 @@ export const WorkflowDiagram = ({ label, steps }: { label: string; steps: Planne
             </span>
           )}
         </div>
+        {n < steps.length - 1 && <Icon name="down" tone="mute" className="my-0.5 size-4" />}
       </li>
     ))}
+    {steps.map((s, n) => s.loop && <Back key={n} from={n} to={s.loop.to} />)}
   </ol>
 );

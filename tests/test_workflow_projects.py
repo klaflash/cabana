@@ -204,3 +204,27 @@ def test_the_plan_of_a_workflow(ops):
     assert added("plain", app, web, automerge=True)[1] == alone
     assert added("plain", app, asks_all=True)[1] == ("Your approval", None)
     assert added("plain") == [("Your approval", None)]
+
+
+def test_where_a_workflow_goes_back(ops):
+    steps = "  - Build (builder, parts)\n  - Lint (check: a)\n  - Once (check: b, tries: 1)\n"
+    for name, more in (("mine", ""), ("proven", "  - Verify (verifier)\n")):
+        text = f"---\ndescription: x\nsteps:\n{more or steps}---\nDo it.\n"
+        put(ops.cfg.home, f"workflows/{name}.md", text)
+    files = Catalog(ops.cfg.home)
+
+    def loops(name):
+        plan = plan_of(files.workflow(name), files, ops.cfg.now, False)
+        return {
+            b["name"]: (plan[b["loop"]["to"]]["name"], b["loop"]["says"]) for b in plan if b["loop"]
+        }
+
+    once = "once, if something failed"
+    assert loops("verified") == {"Fix what failed": ("Verify", once)}
+    assert loops("proven") == {"Verify": ("Verify", once)}
+    assert loops("epic") == {"Build": ("Build", "until every part is done")}
+    assert loops("mine") == {
+        "Build": ("Build", "until every part is done"),
+        "Lint": ("Lint", "until its check passes, 3 tries before it asks you"),
+    }
+    assert loops("simple") == loops("complex") == {}

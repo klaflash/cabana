@@ -146,6 +146,21 @@ function TaskMenu({ t, d, commit, pr }: { t: Task; d: Detail; commit?: string; p
   );
 }
 
+/** Opens the steps of a workflow in the settings. Plain text once its file is gone. */
+const WorkflowLink = ({ name, state, children }: { name: string; state: ServerState; children: ReactNode }) =>
+  state.workflows.some((w) => w.name === name) ? (
+    <button
+      type="button"
+      aria-haspopup="dialog"
+      className="text-left underline underline-offset-3 hover:text-foreground"
+      onClick={() => set({ dialog: { kind: 'settings', at: 'Workflows', workflow: name } })}
+    >
+      {children}
+    </button>
+  ) : (
+    children
+  );
+
 /** The workflow of a task that has not started. */
 function WorkflowPicker({ t, d, state, disabled }: { t: Task; d: Detail; state: ServerState; disabled: boolean }) {
   const auto = 'auto'; // no workflow can have this name
@@ -539,7 +554,9 @@ export function TaskPage({ id, state }: { id: number; state: ServerState }) {
         {d.chat && !items.length && <Mute>Chat {d.chat}</Mute>}
         {d.workflow && (
           <Mute title="Task workflow">
-            {labelOf(state, d.workflow)}, {d.workflow_by === 'user' ? 'your choice' : 'lead’s choice'}
+            <WorkflowLink name={d.workflow} state={state}>
+              {labelOf(state, d.workflow)}, {d.workflow_by === 'user' ? 'your choice' : 'lead’s choice'}
+            </WorkflowLink>
           </Mute>
         )}
         {items.length > 0 && <Acts t={t} d={d} items={items} state={state} />}

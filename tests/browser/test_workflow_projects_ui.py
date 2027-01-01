@@ -87,7 +87,9 @@ def test_the_steps_of_a_workflow(w, ui):  # noqa: F811
     button(dialog, "Steps of Simple").click()
     expect(steps("Simple").first).to_contain_text("Builder")
     button(dialog, "Steps of Lock audit").click()
-    expect(steps("Simple")).to_have_count(0)  # one at a time
+    expect(steps("Simple").first).to_be_visible()  # to compare them
+    button(dialog, "Steps of Simple").click()
+    expect(steps("Simple")).to_have_count(0)
     mine = steps("Lock audit")
     expect(mine).to_have_count(4)
     expect(mine.nth(0)).to_contain_text("Needs you")
@@ -103,3 +105,32 @@ def test_the_steps_of_a_workflow(w, ui):  # noqa: F811
     button(dialog, "Workflows").click()
     expect(mine.nth(3)).to_contain_text("Automatic approval")
     expect(mine.nth(3)).not_to_contain_text("Needs you")
+
+
+def test_a_step_that_repeats_has_an_arrow_back(w, ui):  # noqa: F811
+    dialog = opened(ui())
+    button(dialog, "Steps of Verified").click()
+    steps = dialog.get_by_role("list", name="Steps of Verified")
+    verify, fix = (
+        steps.get_by_role("listitem").filter(has_text=x) for x in ("Verifier", "Fix what")
+    )
+    expect(fix).to_contain_text("Back to Verify once, if something failed")
+    arrow = steps.locator("[aria-hidden=true][role=presentation]")
+    expect(arrow).to_have_count(1)
+    back, top, end = arrow.bounding_box(), verify.bounding_box(), fix.bounding_box()
+    assert top["y"] < back["y"] < top["y"] + top["height"]
+    assert end["y"] < back["y"] + back["height"] < end["y"] + end["height"]
+    assert back["x"] >= top["x"] + top["width"]
+
+
+def test_open_the_steps_from_a_task(w, ui):  # noqa: F811
+    task = w.task()
+    w.store.choose_workflow(task, "epic")
+    page = ui(f"#task/{task}")
+    button(page, "Epic, lead’s choice").click()
+    dialog = page.get_by_role("dialog", name="Settings", exact=True)
+    steps = dialog.get_by_role("list", name="Steps of Epic")
+    expect(steps).to_be_in_viewport()
+    expect(dialog.get_by_role("list", name=re.compile("^Steps of"))).to_have_count(1)
+    button(dialog, "Close").click()
+    expect(dialog).to_have_count(0)

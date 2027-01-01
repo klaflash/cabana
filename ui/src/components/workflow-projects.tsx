@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef } from 'react';
 import type { Workflow } from '@/api';
 import { Chevron } from '@/components/icons';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -12,10 +12,13 @@ const ALL = '*'; // never the name of a project
 const LIST = new Intl.ListFormat('en-US');
 const nameOf = (project: string) => (project === ALL ? 'All projects' : project);
 
-/** What each workflow does, and which projects it is for, applied at once. */
-export function WorkflowProjects() {
+/** What each workflow does, and which projects it is for, applied at once. `shown`: opens at its steps. */
+export function WorkflowProjects({ shown }: { shown?: string }) {
   const { workflows = [], workflow_problems: problems = [], projects = [] } = useUi().server ?? {};
-  const [open, setOpen] = useState(''); // one at a time
+  const first = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    first.current?.scrollIntoView({ block: 'start' }); // may return a promise, which is no cleanup
+  }, []);
   return (
     <>
       <p className="text-sm/5 text-muted-foreground">
@@ -30,8 +33,8 @@ export function WorkflowProjects() {
       ))}
       <ul className="grid gap-4 border-t pt-4">
         {workflows.map((w) => (
-          <li key={w.name} className="text-sm">
-            <Collapsible open={open === w.name} onOpenChange={(on) => setOpen(on ? w.name : '')}>
+          <li key={w.name} ref={w.name === shown ? first : undefined} className="scroll-mt-4 text-sm">
+            <Collapsible defaultOpen={w.name === shown}>
               <div className="grid grid-cols-[1fr_13rem] items-center gap-4 max-sm:grid-cols-1 max-sm:gap-1.5">
                 <CollapsibleTrigger aria-label={`Steps of ${w.label}`} className="group -ml-2 flex min-w-0 items-start gap-1.5 rounded-lg px-2 py-1 text-left hover:bg-accent">
                   <span className="grid h-5 shrink-0 place-items-center"><Chevron /></span>

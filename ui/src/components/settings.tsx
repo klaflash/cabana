@@ -152,7 +152,7 @@ const SECTIONS: [string, IconName][] = [
   ['Guide', 'guide'],
 ];
 
-export function Settings({ agent, at: first = 'Models', closed }: { agent?: string; at?: string; closed?: () => void }) {
+export function Settings({ agent, at: first = 'Models', workflow, closed }: { agent?: string; at?: string; workflow?: string; closed?: () => void }) {
   const [at, setAt] = useState(first);
   const close = () => {
     set({ dialog: null });
@@ -194,7 +194,7 @@ export function Settings({ agent, at: first = 'Models', closed }: { agent?: stri
         <div className="min-h-0">
           <Models hidden={at !== 'Models'} agent={agent} />
           <Section title="Workflows" hidden={at !== 'Workflows'}>
-            <WorkflowProjects />
+            <WorkflowProjects shown={workflow} />
           </Section>
           <Section title="Pushes" hidden={at !== 'Pushes'}>
             <Pushes />
