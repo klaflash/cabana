@@ -85,7 +85,7 @@ def test_the_steps_of_a_workflow(w, ui):  # noqa: F811
         return dialog.get_by_role("list", name=f"Steps of {name}").get_by_role("listitem")
 
     button(dialog, "Steps of Simple").click()
-    expect(steps("Simple").first).to_contain_text("Builder")
+    expect(steps("Simple").first).to_contain_text("Lead")
     button(dialog, "Steps of Lock audit").click()
     expect(steps("Simple").first).to_be_visible()  # to compare them
     button(dialog, "Steps of Simple").click()
@@ -95,32 +95,51 @@ def test_the_steps_of_a_workflow(w, ui):  # noqa: F811
     expect(mine.nth(0)).to_contain_text("Needs you")
     expect(mine.nth(1)).not_to_contain_text("Needs you")
     expect(mine.nth(2)).to_contain_text("Run tests")
-    expect(mine.nth(3)).to_contain_text("Your approval")
-    expect(mine.nth(3)).to_contain_text("Needs you")
+    expect(mine.nth(1)).to_contain_text("3 tries before it asks you")
+    expect(mine.nth(3)).to_have_text("Approve the push")
     button(dialog, "Check: make locks").hover()
     expect(page.get_by_text("make locks", exact=True)).to_be_visible()
     button(dialog, "Pushes").click()
     segment = dialog.get_by_role("group", name="Routine pushes in app", exact=True)
     button(segment, "Automerge").click()
     button(dialog, "Workflows").click()
-    expect(mine.nth(3)).to_contain_text("Automatic approval")
-    expect(mine.nth(3)).not_to_contain_text("Needs you")
+    expect(mine.last).to_contain_text("Auto push and merge")
+    expect(mine.last).to_contain_text("Routine changes only")
+    expect(mine.last).not_to_contain_text("Needs you")
+    expect(mine.first).to_contain_text("Needs you")
+    button(dialog, "Steps of Simple").click()
+    expect(steps("Simple").last).to_contain_text("Approve the push")
+    expect(steps("Simple").last).to_contain_text("Automatic in app")
 
 
-def test_a_step_that_repeats_has_an_arrow_back(w, ui):  # noqa: F811
+def test_automerge_changes_only_the_push_step(w, ui):  # noqa: F811
+    dialog = opened(ui())
+    button(dialog, "Steps of Epic").click()
+    steps = dialog.get_by_role("list", name="Steps of Epic").get_by_role("listitem")
+    expect(steps.first).to_be_in_viewport()
+    expect(steps.last).to_be_in_viewport()
+    expect(steps.nth(1)).to_contain_text("Build in parallel")
+    expect(steps.nth(1)).to_contain_text("One builder per part")
+    shared = dialog.get_by_role("group", name="Routine pushes", exact=True)
+    for choice, label in [("Automerge", "Auto push and merge"), ("Ask me", "Approve the push")]:
+        button(dialog, "Pushes").click()
+        button(shared, choice).click()
+        expect(button(shared, choice)).to_have_attribute("aria-pressed", "true")
+        button(dialog, "Workflows").click()
+        expect(steps.first).to_contain_text("Needs you")
+        expect(steps.last).to_contain_text(label)
+
+
+def test_a_step_that_repeats_says_when(w, ui):  # noqa: F811
+    w.workflow("audit", "Audit (verifier)", "Resolve findings")
     dialog = opened(ui())
     button(dialog, "Steps of Verified").click()
-    steps = dialog.get_by_role("list", name="Steps of Verified")
-    verify, fix = (
-        steps.get_by_role("listitem").filter(has_text=x) for x in ("Verifier", "Fix what")
-    )
-    expect(fix).to_contain_text("Back to Verify once, if something failed")
-    arrow = steps.locator("[aria-hidden=true][role=presentation]")
-    expect(arrow).to_have_count(1)
-    back, top, end = arrow.bounding_box(), verify.bounding_box(), fix.bounding_box()
-    assert top["y"] < back["y"] < top["y"] + top["height"]
-    assert end["y"] < back["y"] + back["height"] < end["y"] + end["height"]
-    assert back["x"] >= top["x"] + top["width"]
+    steps = dialog.get_by_role("list", name="Steps of Verified").get_by_role("listitem")
+    expect(steps.nth(2)).to_contain_text("Fix and recheck once")
+    expect(steps.nth(2)).to_contain_text("Only if verification fails")
+    button(dialog, "Steps of Audit").click()
+    audit = dialog.get_by_role("list", name="Steps of Audit")
+    expect(audit).to_contain_text("Back to Audit once, if something failed")
 
 
 def test_open_the_steps_from_a_task(w, ui):  # noqa: F811

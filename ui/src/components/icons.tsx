@@ -81,6 +81,19 @@ const SHAPES = {
 
 /** The navigation icons: larger, on a 20px grid, with a line that stays 1px wide at every size. */
 const THIN = {
+  plan: <path d="M7 4H4a1 1 0 0 0-1 1v12h14V5a1 1 0 0 0-1-1h-3M7 2h6v4H7zM6 10h8m-8 3h5" />,
+  code: <path d="m6 5-5 5 5 5m8-10 5 5-5 5M12 2 8 18" />,
+  layers: <path d="m2 6 8-4 8 4-8 4zM2 10l8 4 8-4M2 14l8 4 8-4" />,
+  wrench: <path d="m17.5 5-4 4L11 6.5l4-4A5.5 5.5 0 0 0 7.8 9.7l-5 5a1.8 1.8 0 0 0 2.5 2.5l5-5A5.5 5.5 0 0 0 17.5 5Z" />,
+  flask: <path d="M6.5 2.5h7m-5 0v6l-5 8q-.5 1 1 1h11q1.5 0 1-1l-5-8v-6M6 12.5h8" />,
+  merge: (
+    <>
+      <circle cx="5" cy="4" r="2" />
+      <circle cx="5" cy="16" r="2" />
+      <circle cx="15" cy="16" r="2" />
+      <path d="M5 6v8m10 0c0-6-10-2-10-8" />
+    </>
+  ),
   plus: <path d="M10 3.5v13M3.5 10h13" />,
   bell: <path d="M4 14h12l-1.5-2.5V8a4.5 4.5 0 0 0-9 0v3.5ZM8.2 16.5a2 2 0 0 0 3.6 0" />,
   completed: (

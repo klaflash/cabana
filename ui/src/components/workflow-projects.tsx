@@ -1,4 +1,3 @@
-import { useEffect, useRef } from 'react';
 import type { Workflow } from '@/api';
 import { Chevron } from '@/components/icons';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -12,13 +11,14 @@ const ALL = '*'; // never the name of a project
 const LIST = new Intl.ListFormat('en-US');
 const nameOf = (project: string) => (project === ALL ? 'All projects' : project);
 
+/** Reveal the heading and its diagram together, also when opening from a task. */
+function reveal(panel: HTMLDivElement | null) {
+  panel?.closest('li')?.scrollIntoView({ block: 'nearest' });
+}
+
 /** What each workflow does, and which projects it is for, applied at once. `shown`: opens at its steps. */
 export function WorkflowProjects({ shown }: { shown?: string }) {
   const { workflows = [], workflow_problems: problems = [], projects = [] } = useUi().server ?? {};
-  const first = useRef<HTMLLIElement>(null);
-  useEffect(() => {
-    first.current?.scrollIntoView({ block: 'start' }); // may return a promise, which is no cleanup
-  }, []);
   return (
     <>
       <p className="text-sm/5 text-muted-foreground">
@@ -33,7 +33,7 @@ export function WorkflowProjects({ shown }: { shown?: string }) {
       ))}
       <ul className="grid gap-4 border-t pt-4">
         {workflows.map((w) => (
-          <li key={w.name} ref={w.name === shown ? first : undefined} className="scroll-mt-4 text-sm">
+          <li key={w.name} className="scroll-my-4 text-sm">
             <Collapsible defaultOpen={w.name === shown}>
               <div className="grid grid-cols-[1fr_13rem] items-center gap-4 max-sm:grid-cols-1 max-sm:gap-1.5">
                 <CollapsibleTrigger aria-label={`Steps of ${w.label}`} className="group -ml-2 flex min-w-0 items-start gap-1.5 rounded-lg px-2 py-1 text-left hover:bg-accent">
@@ -45,8 +45,8 @@ export function WorkflowProjects({ shown }: { shown?: string }) {
                 </CollapsibleTrigger>
                 <Projects of={w} known={projects} />
               </div>
-              <CollapsibleContent className="pt-3">
-                <WorkflowDiagram label={w.label} steps={w.steps} />
+              <CollapsibleContent ref={reveal} className="pt-3">
+                <WorkflowDiagram workflow={w} />
               </CollapsibleContent>
             </Collapsible>
           </li>
