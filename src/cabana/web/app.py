@@ -730,6 +730,7 @@ def view(
         "cloud_checks": supervisor.cloud_checks,
         "items": [view_item(ops, i) for i in items],
         "tasks": tasks,
+        "merges": store.merges(),
         "detail": detail,
     }
 

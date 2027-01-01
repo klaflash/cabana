@@ -762,6 +762,17 @@ class Store:
             f"SELECT * FROM item WHERE task_id = ? AND {SHIPPED} ORDER BY id DESC", task_id
         )
 
+    def merges(self) -> int:
+        """How many push requests are merged, by the rule of `revert.merged_pushes`."""
+        last = f"SELECT max(id) FROM item WHERE task_id = task.id AND {SHIPPED}"
+        row = self.one(
+            f"SELECT count(*) AS n FROM (SELECT * FROM item WHERE {SHIPPED}) AS push "
+            "JOIN task ON task.id = push.task_id WHERE push.answer GLOB 'Merged into *' "
+            "OR json_extract(push.payload, '$.over') "
+            f"OR (json_extract(task.pr, '$.state') = 'merged' AND push.id = ({last}))"
+        )
+        return row["n"]
+
     def pr_open(self, task_id: int) -> bool:
         """The last thing that happened is that you approved a push, so its PR is what is left. Not
         if the task went on after it, which `over` says. A changed decision is not the agent going

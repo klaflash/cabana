@@ -81,8 +81,10 @@ def test_after_a_merged_pull_request(ops, task, tree, server, sup, tmp_path):
     ops.store.set("task", task, automerge=1)
     q = ask_push(ops, task, tree, "login")
     ops.approve_routine()
+    assert ops.store.merges() == 0  # approved, not merged yet
     follow(ops)
     assert ops.store.task(task)["state"] == "done"
+    assert view(ops, sup)["merges"] == 1
     web = TestClient(create_app(sup), base_url=HOST, headers={"Origin": HOST})
     assert view(ops, sup, task)["detail"]["can_revert"]
     assert web.get("/api/completed").json()[0]["can_revert"]
@@ -91,6 +93,7 @@ def test_after_a_merged_pull_request(ops, task, tree, server, sup, tmp_path):
     assert r.status_code == 200 and not r.json()["detail"]["can_revert"]
     assert state(ops, task) == ("active", 0, None, None)
     assert ops.store.task(task)["done_at"] is None
+    assert ops.store.merges() == 1  # opening it again takes back no merge
     assert r.json()["tasks"][0]["line"] == "Sending"
     text = told(ops, task)
     url = "https://example.com/app/pull/1"
@@ -120,6 +123,7 @@ def test_after_a_merged_pull_request(ops, task, tree, server, sup, tmp_path):
     assert ops.store.task(task)["state"] == "done"
     files = out("git", "ls-tree", "--name-only", "main", cwd=tmp_path / "app.git")
     assert files == ""
+    assert ops.store.merges() == 2
     [entry] = completed(ops)
     assert (entry["title"], entry["can_revert"]) == ("Revert: feat: login", False)
     with pytest.raises(CabanaError, match="Nothing to revert"):
@@ -135,6 +139,7 @@ def test_after_a_local_merge(ops, task, tree, repo, sup, monkeypatch):
     assert ops.store.task(task)["state"] == "done"
     p = payload(ops, q)
     assert (p["landed_on"], p["landed"]) == (before, landed)
+    assert ops.store.merges() == 1
 
     revert.revert(ops, task)
     text = told(ops, task)
@@ -245,6 +250,7 @@ def test_the_agent_checks_a_push_that_was_still_open(ops, task, tree, server):
     assert "Check whether it merged. If not, leave it out." in line
     assert not ops.store.pr_open(task)
     assert [i["title"] for i in revert.merged_pushes(ops, ops.store.task(task))] == ["feat: login"]
+    assert ops.store.merges() == 1
 
 
 def test_a_chat_that_is_gone_is_replaced(ops, task, tree, server, sup):

@@ -325,6 +325,7 @@ export interface ServerState {
   limits: Limit[];
   items: Item[];
   tasks: Task[];
+  merges: number; // of all tasks. It grows when one merges
   detail: Detail | null;
   links: Link[]; // of every task, the newest first
   created?: number; // only after creating a task

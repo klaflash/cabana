@@ -5,6 +5,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { toast } from 'sonner';
 import { type Detail, get, type Model, type Item, type Lead, listen, type Past, type Runner, type ServerState, type Settings, type Setup, send, type Task } from '@/api';
+import { REACTIONS, type Reaction } from '@/components/robot';
 import { isOver } from '@/format';
 import type { Spoken } from '@/spoken';
 
@@ -61,6 +62,7 @@ interface Ui {
     dropped?: string; // the workflow that ended because it is not for the project
   };
   handoff: number | null; // the task you just submitted, while its page plays the handoff
+  reaction: { pose: Reaction; turn: number } | null; // what the robot in the logo plays once
   minute: number; // changes now and then, to redraw ages
 }
 
@@ -85,6 +87,7 @@ let ui: Ui = {
   dialog: null,
   fresh: {},
   handoff: null,
+  reaction: null,
   minute: 0,
 };
 const listeners = new Set<() => void>();
@@ -186,7 +189,16 @@ export function say(text: string, offer?: Offer): void {
   toast(text, { id, duration, action, onAutoClose: leave, onDismiss: leave });
 }
 
+let reactions = 0;
+function react(pose: Reaction): void {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const turn = ++reactions;
+  set({ reaction: { pose, turn } });
+  setTimeout(() => reactions === turn && set({ reaction: null }), REACTIONS[pose]);
+}
+
 function receive(next: ServerState): void {
+  if (ui.server && next.merges > ui.server.merges) react('success');
   const has = (id: number | undefined) => next.items.some((i) => i.id === id);
   let { open } = ui;
   const at = ui.server ? ui.server.items.findIndex((i) => i.id === open) : -1;
@@ -229,8 +241,10 @@ function connect(): void {
     query.size ? `?${query}` : '',
     (state) => {
       version ??= state.version;
+      const back = ui.lost;
       set({ lost: false, outdated: state.version !== version });
       receive(state);
+      if (back) react('waking');
       renew();
     },
     () => set({ lost: true }),
@@ -354,6 +368,7 @@ export const act = {
     if (!parts.every(answered)) return;
     const answers = parts.map((p) => ({ option: choice(p) ?? null, text: draftOf(keyOf(p)) }));
     if (!(await post(i.id, `/api/items/${i.id}/answer`, { answers }))) return;
+    react('acknowledging');
     say('Answers saved', undoOf(i.id));
     if (document.activeElement === document.body) toTop();
   },
@@ -361,15 +376,19 @@ export const act = {
     if (i.n) return act.next(i.id); // only the button sends the answers to several questions
     const data = { option: choice(i) ?? null, text: draftOf(i.id) };
     if (!(await post(i.id, `/api/items/${i.id}/answer`, data))) return;
+    react('acknowledging');
     say('Answer saved', undoOf(i.id));
     if (document.activeElement === document.body) toTop(); // with the keys, you are on the next card
   },
   async changes(i: Item) {
-    if (await post(i.id, `/api/items/${i.id}/answer`, { text: draftOf(i.id) })) say('Changes requested', undoOf(i.id));
+    if (!(await post(i.id, `/api/items/${i.id}/answer`, { text: draftOf(i.id) }))) return;
+    react('acknowledging');
+    say('Changes requested', undoOf(i.id));
   },
   async approve(i: Item) {
     const { local, more, before_merge, testing } = i.push!;
     if (!(await post(i.id, `/api/items/${i.id}/approve`, {}))) return;
+    if (testing || !local) react('acknowledging'); // a local merge has its own
     // The page can be a moment behind, and the message is then only less exact.
     if (testing) return say('Approved, goes on once the tests pass');
     // A local merge is done at once, so there is nothing to undo.

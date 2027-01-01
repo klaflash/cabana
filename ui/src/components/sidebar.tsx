@@ -2,14 +2,14 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 're
 import type { ServerState, Task } from '@/api';
 import { searchProject } from '@/components/bar';
 import { Chevron, Icon, type IconName, Mark } from '@/components/icons';
-import { Robot } from '@/components/robot';
+import { type Pose, Robot } from '@/components/robot';
 import { SidebarSketch } from '@/components/sketch';
 import { External } from '@/components/text';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Wordmark } from '@/components/wordmark';
 import { age, FORGE, isOver, projectOf, TONE } from '@/format';
 import { cn } from '@/lib/utils';
-import { byLook, lookOf, partsOf, type Tab, tabOf, TABS, totalsOf, waitingOn } from '@/sidebar';
+import { byLook, lookOf, partsOf, type Tab, tabOf, TABS, tonesOf, totalsOf, waitingOn } from '@/sidebar';
 import { byId, completedHref, fold, getUi, onCompleted, onLinks, onQueue, set, taskId, useUi } from '@/state';
 
 const ROW =
@@ -20,12 +20,24 @@ const SMALL =
 /** Hidden while the dock is closed. */
 const FADE = 'transition-opacity delay-80 ease-out rail:opacity-0 rail:transition-none';
 
+/** What the logo shows. The first that applies wins. */
+function poseOf({ server, lost, reaction }: ReturnType<typeof getUi>): Pose {
+  if (lost) return server?.update.running ? 'progress-bar' : 'offline';
+  if (reaction?.pose === 'waking') return 'waking';
+  if (server?.runner.error) return 'error';
+  if (reaction) return reaction.pose;
+  const tasks = server?.tasks.filter((t) => !isOver(t)) ?? [];
+  if (waitingOn(tasks)) return 'attention';
+  return tasks.some((t) => tonesOf(t).has('work')) ? 'thinking' : 'idle';
+}
+
 function SidebarHeader() {
+  const ui = useUi();
   return (
     <header className="flex shrink-0 px-2.5 py-2 [@media(max-height:580px)]:py-0.5">
       {/* The Queue link below does the same from the keyboard. */}
       <a href="#queue" tabIndex={-1} className="flex items-center gap-3 rounded-lg px-2.5 py-1.5">
-        <Robot className="h-7.5 shrink-0" />
+        <Robot className="h-7.5 shrink-0" pose={poseOf(ui)} turn={ui.reaction?.turn} />
         <Wordmark className={cn('h-6', FADE)} />
       </a>
     </header>

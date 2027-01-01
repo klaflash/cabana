@@ -1,0 +1,90 @@
+/* The moves of the robot, from `mockup/robot/Robot.css`. One pixel is a square of the drawing. */
+.robot {
+  overflow: visible;
+
+  &[data-pose="offline"] {
+    opacity: 0.4;
+    .visor { opacity: 0; }
+  }
+  &[data-pose="error"] .visor {
+    fill: var(--robot-bad);
+    animation: robot-fade 5s steps(25) infinite;
+  }
+  &[data-pose="attention"] {
+    .upper { transform: translateY(-1px); }
+    .torso { y: 6px; height: 3px; }
+    .visor { y: 3px; }
+    .antenna {
+      fill: var(--robot-alert);
+      animation: robot-alert 400ms steps(1);
+    }
+  }
+  &[data-pose="thinking"] {
+    .visor {
+      x: 3px;
+      width: 3px;
+      animation: robot-scan 1.2s steps(1) infinite;
+    }
+    .antenna { animation: robot-flash 1.2s steps(1) infinite; }
+  }
+  &[data-pose="progress-bar"] .visor {
+    width: 3px;
+    animation: robot-progress 2.4s steps(5) infinite;
+  }
+  &[data-pose="waking"] {
+    .antenna { fill: var(--robot-light); }
+    .visor { animation: robot-start 600ms steps(1) 400ms both; }
+  }
+  &[data-pose="acknowledging"] .upper { animation: robot-nod 400ms steps(1); }
+  &[data-pose="success"] {
+    .figure { animation: robot-jump 900ms steps(1); }
+    .upper { animation: robot-squash 900ms steps(1); }
+    .antenna { animation: robot-light 900ms steps(1); }
+    .left-foot { --spread: -1px; animation: robot-spread 900ms steps(1); }
+    .right-foot { --spread: 1px; animation: robot-spread 900ms steps(1); }
+  }
+}
+
+@keyframes robot-alert {
+  0%, 50% { fill: var(--robot); }
+  25%, 75% { fill: var(--robot-alert); }
+}
+@keyframes robot-scan {
+  16.667% { x: 2px; }
+  33.333%, 66.667% { x: 3px; }
+  50% { x: 4px; }
+}
+@keyframes robot-flash {
+  83.333% { fill: var(--robot-light); }
+}
+@keyframes robot-progress {
+  0% { width: 0; }
+  80%, 100% { width: 5px; }
+}
+@keyframes robot-start {
+  0% { x: 4px; width: 1px; }
+  33.333% { x: 3px; width: 3px; }
+  66.667%, 100% { x: 2px; width: 5px; }
+}
+@keyframes robot-nod {
+  25% { transform: translateY(1px); }
+  75% { transform: none; }
+}
+/* Nine beats of 100 ms. The head overlaps the torso while it is pressed down. */
+@keyframes robot-jump {
+  11.111%, 44.444%, 77.778% { transform: translateY(-1px); }
+  22.222% { transform: translateY(-2px); }
+  55.556%, 88.889% { transform: none; }
+}
+@keyframes robot-squash {
+  0%, 55.556% { transform: translateY(1px); }
+  11.111%, 66.667% { transform: none; }
+}
+@keyframes robot-light {
+  22.222% { fill: var(--robot-light); }
+  55.556% { fill: var(--robot); }
+}
+@keyframes robot-spread {
+  22.222% { transform: translateX(var(--spread)); }
+  44.444% { transform: none; }
+}

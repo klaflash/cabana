@@ -4131,13 +4131,11 @@ def test_the_sidebar_opens_under_the_pointer_or_focus(w, ui):
     visor = side(page).locator(".fill-robot-light")
     expect(name).to_have_css("opacity", "0")
     expect(visor).to_be_in_viewport()
-    expect(visor).to_have_css("animation-name", "robot-fade")
     tasks = side(page).locator("[data-tasks]")
     expect(tasks).to_have_css("opacity", "0")  # closed, it shows no task icons
     before = main.bounding_box()
     dock(page).get_by_role("link", name=re.compile("Login")).click()
     expect(name).to_have_css("opacity", "1")
-    expect(visor).to_have_css("animation-name", "blink")
     expect(tasks).to_have_css("opacity", "1")
     expect(heading(page, "Which store?")).to_be_visible()
     assert main.bounding_box() == before  # it opens over the page
@@ -4331,6 +4329,80 @@ def test_theme_switch_keeps_drafts_and_persists_across_pages(w, ui, page):
     look(page, "Claude")
     ui()
     expect(body).to_have_css("background-color", "rgb(25, 25, 25)")
+
+
+def pose(page, name, **options):
+    expect(side(page).locator(".robot")).to_have_attribute("data-pose", name, **options)
+
+
+def poses(page):
+    """Every pose from now on, also one that lasts less than a check."""
+    page.evaluate("""() => {
+        window.poses = []
+        const robot = document.querySelector('#side .robot')
+        new MutationObserver(() => window.poses.push(robot.dataset.pose))
+            .observe(robot, { attributeFilter: ['data-pose'] })
+    }""")
+    return lambda: page.evaluate("window.poses")
+
+
+def test_the_idle_robot_fades_in_the_closed_sidebar_and_blinks_in_the_open_one(w, ui):
+    page = ui()
+    visor = side(page).locator(".fill-robot-light")
+    pose(page, "idle")
+    expect(visor).to_have_css("animation-name", "robot-fade")
+    dock(page)
+    expect(visor).to_have_css("animation-name", "blink")
+
+
+def test_the_robot_shows_what_happens(w, ui):
+    t = w.task()
+    w.sup.tick()
+    page = ui()
+    pose(page, "thinking")
+    w.ask(t)
+    pose(page, "attention")  # also while the agent works
+    seen = poses(page)
+    button(page, "Go with SQLite").click()
+    expect(page.get_by_text("Answer saved")).to_be_visible()
+    page.wait_for_timeout(600)
+    assert "acknowledging" in seen()
+    assert seen()[-1] not in ("acknowledging", "attention")
+    w.runner.down = True
+    with pytest.raises(Exception, match="ao is down"):
+        w.sup.tick()
+    pose(page, "error")
+
+
+def test_the_robot_shows_an_outage_and_wakes_up(w, ui):
+    page = ui()
+    seen = poses(page)
+    w.stop()
+    pose(page, "offline")
+    w.serve()
+    pose(page, "idle", timeout=8000)
+    assert seen() == ["offline", "waking", "idle"]
+    with config.lock(w.ops.cfg.home, "update"):
+        page.wait_for_timeout(300)
+        w.stop()
+        pose(page, "progress-bar")
+    w.serve()
+    pose(page, "idle", timeout=8000)
+
+
+def test_the_robot_celebrates_a_merge_but_not_a_task_without_one(w, ui):
+    w.ready(w.task())
+    quiet = w.task("Quiet", "Quiet")
+    page = ui()
+    seen = poses(page)
+    w.ops.done(quiet, force=True)
+    expect(side(page).get_by_text("Quiet")).to_have_count(0)
+    assert "success" not in seen()
+    button(page, "Merge").click()
+    expect(page.get_by_text("Merged, watching the pipeline")).to_be_visible()
+    page.wait_for_timeout(1100)
+    assert seen().count("success") == 1
+    assert seen()[-1] != "success"
 
 
 @pytest.mark.parametrize(
