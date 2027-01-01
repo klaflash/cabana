@@ -7,8 +7,8 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Iterable, Iterator
-from contextlib import contextmanager, suppress
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from fnmatch import fnmatchcase
@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 from cabana import (
     after,
     automerge,
+    away,
     cloud,
     config,
     forge,
@@ -165,13 +166,25 @@ TEST_FOLDERS = {"tests", "__tests__"}
 TEST_FILES = ("test_*", "*_test.*", "*.test.*", "*.spec.*", "conftest.py")
 
 
-def tests_changed(tree: Path, base: str, alone: bool = False) -> list[str]:
-    """The tests that the branch changed or deleted, which can make a check pass. Not new ones. A
-    renamed one counts by its old name."""
+def file_states(tree: Path, base: str, alone: bool = False) -> list[tuple[str, str]]:
+    """Each file that the branch changes, with A, M or D. A renamed one is a new and a deleted one."""
     how = ("--name-status", "--no-renames", "-z")
     parts = git(tree, "diff", *how, _since(tree, base, alone)).split("\0")
+    return list(zip(parts[::2], parts[1::2], strict=False))
+
+
+PIPELINE_FILES = (".github/*", ".gitlab/*", ".gitlab-ci.yml")
+
+
+def pipeline_changed(files: list[tuple[str, str]]) -> list[str]:
+    """What can change the checks that a pipeline runs, also new files."""
+    return sorted({f for _, f in files if any(fnmatchcase(f, x) for x in PIPELINE_FILES)})
+
+
+def tests_changed(files: list[tuple[str, str]]) -> list[str]:
+    """The tests that the branch changed or deleted, which can make a check pass. Not new ones."""
     out = []
-    for state, name in zip(parts[::2], parts[1::2], strict=False):
+    for state, name in files:
         *folders, file = name.split("/")
         test = TEST_FOLDERS & set(folders) or any(fnmatchcase(file, x) for x in TEST_FILES)
         if state in ("M", "D") and test:
@@ -285,9 +298,11 @@ class Ops:
         try:
             files.check_project(t["workflow"], t["project"])
             if t["cloud"]:
-                files.check_cloud(t["workflow"])
+                files.check_cloud(t["workflow"], self.cfg.project(t["project"]))
                 # It checks the skills on the newest base branch.
                 return self._started(task_id, cloud.start(self, task_id))
+            if self.cfg.project(t["project"]).repo:
+                raise CabanaError(f"{t['project']} is not on this computer. Start it in the cloud.")
             try:
                 found = self.check_skills(task_id)
             except CabanaError:
@@ -354,7 +369,7 @@ class Ops:
         t = self.store.task(task_id)
         self.files(task_id).check_project(name, t["project"])
         if t["cloud"]:
-            self.files(task_id).check_cloud(name)
+            self.files(task_id).check_cloud(name, self.cfg.project(t["project"]))
         now_on = self.files(task_id).workflows.get(t["workflow"])
         if now_on and now_on.proves and name != now_on.name and proof.runs(self.store, task_id):
             raise CabanaError(f"T{task_id} has been checked, so it stays on {now_on.name}.")
@@ -615,7 +630,7 @@ class Ops:
             setting = files.workflow(name).model  # refuses an unknown one
             files.check_project(name, t["project"])
             if t["cloud"]:
-                files.check_cloud(name)
+                files.check_cloud(name, self.cfg.projects.get(t["project"]))
             if setting == "quick":
                 now, agent = self.cfg.now, t["lead_agent"]
                 stays = not t["cloud"] and agent and now.quick_on(agent, t["project"])
@@ -933,16 +948,18 @@ class Ops:
         same = (p.get("repo") or self.store.task(task_id)["project"]) == project
         return push if p.get("resolving") and yours and same else None
 
-    def _same_change(self, push, tree: Path, base: str, commit: str, visual: Path | None) -> bool:
-        """Whether a commit has the changed lines and the picture of a push you approved."""
+    def _same_change(
+        self, push, lines: Callable[[str], list[str]], commit: str, visual: Path | None
+    ) -> bool:
+        """Whether a commit has the changed lines and the picture of a push you approved. `lines`
+        gives what a commit changes."""
         old = self.cfg.home / "files" / f"T{push['task_id']}" / (push["visual"] or "")
         try:
             if bool(push["visual"]) != bool(visual):
                 return False
             if visual and old.read_bytes() != visual.read_bytes():
                 return False
-            before = changed_lines(tree, base, json.loads(push["payload"])["commit"])
-            return before == changed_lines(tree, base, commit)
+            return lines(json.loads(push["payload"])["commit"]) == lines(commit)
         except (CabanaError, OSError, UnicodeDecodeError):  # it cannot be compared, so you look
             return False
 
@@ -1689,6 +1706,12 @@ class Ops:
             return False
         if approved:
             return True
+        if payload.get("pipeline_changed"):  # its checks could pass because of that
+            payload["review_reason"] = "It changes the pipeline that checks it."
+            return False
+        if payload.get("partial"):
+            payload["review_reason"] = "It is too large for the server to show all of it."
+            return False
         found = {
             "major_risk": payload["major"],
             "visual": visual,
@@ -2707,7 +2730,9 @@ class Ops:
         if self._automerges(task_id, name):
             judged = automerge.load(self.cfg.home).text
             ruling = automerge.verdict(judged, name, q.get("automerge")) if judged else None
-        with self._tree(t, q) as tree:
+        # Without a folder here, `there` has what the server says, and `tree` is None.
+        there = cloud.work(self, t, q["commit"]) if project.repo else None
+        with nullcontext() if there else self._tree(t, q) as tree:
             if not t["cloud"] and lacks_folder(before_merge):
                 raise CabanaError(
                     "Push request rejected: in before_merge, start every `sh` block with `cd` and the "
@@ -2715,17 +2740,28 @@ class Ops:
                     "that folder, and the main checkout does not have your changes. Add every other "
                     "command it takes there too, such as linking or logging in."
                 )
-            self._clean(tree, "Commit or remove it, then retry", REJECTED)
-            commit = self._head(tree)
             alone = local.no_remote(project.path)
-            size = diff_size(tree, project.base, alone)
+            if there:
+                commit, size, states = there.commit, there.size(), there.states()
+
+                def lines(c: str) -> list[str]:
+                    return away.lines(project, c)
+            else:
+                self._clean(tree, "Commit or remove it, then retry", REJECTED)
+                commit = self._head(tree)
+                size = diff_size(tree, project.base, alone)
+                states = file_states(tree, project.base, alone)
+
+                def lines(c: str) -> list[str]:
+                    return changed_lines(tree, project.base, c)
+
             if not size["files"]:
                 raise CabanaError(
                     "Push request rejected: the branch changes nothing. Use `cabana done-step`."
                 )
             proven = self._proof(t, name, commit)
             earlier = self._before_conflict(task_id, name)
-            same = earlier and self._same_change(earlier, tree, project.base, commit, visual)
+            same = earlier and self._same_change(earlier, lines, commit, visual)
             folders, commits = {name: tree}, {name: commit}
             gated = self._gated(t)
             if gated and not t["cloud"]:
@@ -2745,7 +2781,8 @@ class Ops:
                 for command in lint:
                     run_check(tree, command, env)
                 left = "The lint commands left it"
-                self._unchanged({name: tree}, {name: commit}, left, REJECTED)
+                if tree:
+                    self._unchanged({name: tree}, {name: commit}, left, REJECTED)
                 for s in due:
                     what = f"Push request rejected: {s.name}"
                     then = "Fix the cause, commit and request the push again."
@@ -2765,11 +2802,15 @@ class Ops:
                 payload["tests"] = {"state": "waiting"}
             if extra.strip():
                 payload["description_extra"] = extra.strip()
+            if self.pipeline:
+                payload["pipeline_changed"] = pipeline_changed(states)
+            if there and not there.change.complete:
+                payload["partial"] = True
             if gated:
                 skips = [s for s in gated if gate.skipped(self.store, task_id, s)]
                 payload["steps_checked"] = [s.name for s in gated if s not in skips]
                 payload["skipped"] = [s.name for s in skips]
-                payload["tests_changed"] = tests_changed(tree, project.base, alone)
+                payload["tests_changed"] = tests_changed(states)
             files = self.files(task_id)
             must = needed.steps(files.workflows.get(t["workflow"]), files)
             if left := [s.name for s in must if needed.skipped(self.store, task_id, s)]:

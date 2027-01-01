@@ -356,6 +356,8 @@ def test_browser_shows_the_facts_and_approves(ops, task, tree, remote, host, sup
         "steps_checked": [],
         "skipped": [],
         "tests_changed": [],
+        "pipeline_changed": [],
+        "partial": False,
     }
     assert item["decided"] == [{"code": "D1", "html": "Kept it simple"}]
     assert item["risks"] == [{"code": "R1", "html": "Not tried on a <code>phone</code>"}]

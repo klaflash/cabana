@@ -108,6 +108,12 @@ class Project:
     # What runs its agents: Orchestrator ("ao"), or cabana itself ("acp"). That knows only Cursor, so
     # tasks on another agent still go to Orchestrator.
     runner: str = "ao"
+    # Its name on the server, like owner/app, if it has no folder on this computer. All its tasks then
+    # run in the cloud, and `forge.away` says how to reach the server.
+    repo: str = ""
+
+
+NOWHERE = Path("/this project is not on this computer")  # the path of such a project
 
 
 @dataclass(frozen=True)
@@ -244,13 +250,21 @@ def _check_retest(p: Project) -> None:
         raise TypeError(f"{p.name}.failed needs one group, around the name of the test")
 
 
+def _project_path(p: dict) -> Path:
+    if p.get("repo"):
+        if "path" in p:
+            raise TypeError("A project has either a path or a repo")
+        return NOWHERE
+    return Path(p["path"]).expanduser()
+
+
 def parse(home: Path, text: str) -> Config:
     path = home / "config.toml"
     try:
         raw = tomllib.loads(text)
         runner = raw.get("runner", {})
         projects = {
-            name: Project(name=name, **{**p, "path": Path(p["path"]).expanduser()})
+            name: Project(name=name, **{**p, "path": _project_path(p)})
             for name, p in raw.get("projects", {}).items()
         }
         models = raw.get("models", {})

@@ -48,6 +48,8 @@ export interface Push {
   steps_checked: string[]; // steps of the workflow whose check passed at this commit
   skipped: string[]; // and those that you skipped, or whose check
   tests_changed: string[]; // tests that it changes or deletes, if the workflow has a check
+  pipeline_changed?: string[]; // files that can change what the pipeline checks, if one runs the tests
+  partial?: boolean; // there are more files or lines than the server shows
 }
 
 /** What a second agent found when it tested the change against your request. */

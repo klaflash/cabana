@@ -5,7 +5,7 @@ import { Proof } from '@/components/proof';
 import { Md, Sub } from '@/components/text';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 
-export function Checks({ push: { checks, testing, failed_before, steps_checked, skipped, files, added, removed } }: { push: Push }) {
+export function Checks({ push: { checks, testing, failed_before, steps_checked, skipped, files, added, removed, partial } }: { push: Push }) {
   const passed = [...checks, ...steps_checked];
   return (
     <>
@@ -39,7 +39,7 @@ export function Checks({ push: { checks, testing, failed_before, steps_checked, 
           No tests configured
         </span>
       )}
-      <span>{`${files} ${files === 1 ? 'file' : 'files'}, +${added} −${removed}`}</span>
+      <span>{`${partial ? 'At least ' : ''}${files} ${files === 1 ? 'file' : 'files'}, +${added} −${removed}`}</span>
     </>
   );
 }
@@ -63,7 +63,7 @@ function Tests({ says, paths }: { says: string; paths: string[] }) {
 
 /** On the task page the checks sit next to Merge and the commit is in the task menu. */
 export function PushFacts({ push, review = false }: { push: Push; review?: boolean }) {
-  const { commit, error, before_merge, description_extra, local, repo, more, ruling, review_reason, approved_as, proof, tests_changed: tests } = push;
+  const { commit, error, before_merge, description_extra, local, repo, more, ruling, review_reason, approved_as, proof, tests_changed: tests, pipeline_changed: pipeline = [] } = push;
   return (
     <>
       {approved_as && (
@@ -93,6 +93,7 @@ export function PushFacts({ push, review = false }: { push: Push; review?: boole
       <Tests says="Fails also without this change" paths={push.failed_before} />
       <Tests says="Passed only on a second try" paths={push.flaky} />
       <Tests says="Tests changed" paths={tests} />
+      <Tests says="Changes the pipeline that checks it" paths={pipeline} />
       {before_merge && (
         <div className="mt-8">
           <Sub className="mb-1.5 text-sm/5 font-label">{local && !review ? 'Do this before you approve' : 'Do this before merging'}</Sub>

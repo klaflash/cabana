@@ -9,8 +9,8 @@ import pytest
 from conftest import sh
 from fastapi.testclient import TestClient
 
-from cabana import cloud, forge, prompts, store, suite, undo
-from cabana.config import CabanaError
+from cabana import cloud, forge, prompts, skills, store, suite, undo
+from cabana.config import NOWHERE, CabanaError
 from cabana.ops import Ops
 from cabana.runner.base import RunnerError, SessionLost, SessionStatus
 from cabana.runner.cursor_cloud import CursorCloud, KeyRefused, Refused
@@ -128,6 +128,36 @@ class FakeHost:
             return tip is None
         self._git("branch", "-D", branch)
         return True
+
+    def compare(self, base, commit):
+        since = f"{base}...{commit}"
+        counts = self._git("diff", "--numstat", "--no-renames", since).splitlines()
+        states = dict(
+            x.split("\t")[::-1]
+            for x in self._git("diff", "--name-status", "--no-renames", since).splitlines()
+        )
+        files = []
+        for added, removed, name in (x.split("\t") for x in counts):
+            shown = [self._git("rev-parse", f"{commit}:{name}")] if states[name] != "D" else []
+            files.append(forge.Changed(name, name, states[name], int(added), int(removed), shown))
+        commits = int(self._git("rev-list", "--count", commit, "--not", base))
+        return forge.Change(commits, files, self.complete)
+
+    complete = True
+
+    def entries(self, commit, folder):
+        kinds = {"040000": "folder", "120000": "link", "100644": "file"}
+        try:
+            found = self._git("ls-tree", f"{commit}:{folder}").splitlines()
+        except CabanaError:
+            return {}
+        return {
+            name: forge.Entry(kinds[meta.split()[0]], meta.split()[2])
+            for meta, name in (x.split("\t") for x in found)
+        }
+
+    def blob(self, id):
+        return self._git("cat-file", "blob", id)
 
     def find_pr(self, branch):
         return None
@@ -1118,3 +1148,111 @@ def test_a_fetch_that_fails_otherwise_says_so_at_once(behind, monkeypatch):
     monkeypatch.setattr(cloud.time, "sleep", lambda s: pytest.fail("it waited"))
     with pytest.raises(RunnerError):
         cloud.fetch(repo, "main")
+
+
+# a project without a folder on this computer
+
+
+@pytest.fixture
+def nowhere(world):
+    """Any use of Git in the project's folder fails, because there is none."""
+
+    class Pipeline:
+        def look(self, ops):
+            for item in filter(store.testing, ops.store.open_items()):
+                suite.passed(ops.store, item["id"])
+
+    world.ops.pipeline = Pipeline()
+    project(world, path=NOWHERE, repo="me/app", test=["false"], lint=["false"])
+    return world
+
+
+def payload(world):
+    [item] = world.store.open_items(world.task)
+    return json.loads(item["payload"])
+
+
+def test_a_push_without_a_folder(nowhere):
+    nowhere.start()
+    assert not nowhere.store.open_items(nowhere.task)  # no word about unpushed commits
+    commit = nowhere.commit()
+    nowhere.end(nowhere.push(commit))
+    suite.test_next(nowhere.ops)
+    p = payload(nowhere)
+    assert p["commit"] == commit and (p["files"], p["added"], p["removed"]) == (1, 1, 0)
+    assert p["checks"] == ["Tests"] and p["pipeline_changed"] == [] and "partial" not in p
+    [item] = nowhere.store.open_items(nowhere.task)
+    assert nowhere.ops.approve(item["id"]) == nowhere.host.url
+
+
+def test_a_change_of_the_pipeline_is_never_automatic(nowhere):
+    project(nowhere, automerge=True)
+    nowhere.start()
+    nowhere.commit(".gitlab-ci.yml")
+    nowhere.end(nowhere.push())
+    p = payload(nowhere)
+    assert p["pipeline_changed"] == [".gitlab-ci.yml"] and not p.get("automatic")
+    assert "pipeline" in p["review_reason"]
+
+
+def test_a_change_that_the_server_does_not_show_in_full(nowhere):
+    project(nowhere, automerge=True)
+    nowhere.host.complete = False
+    nowhere.start()
+    nowhere.end(nowhere.push())
+    assert payload(nowhere)["partial"] and "too large" in payload(nowhere)["review_reason"]
+
+
+def test_an_empty_or_moved_branch_without_a_folder(nowhere):
+    nowhere.start()
+    nowhere.end(nowhere.push(nowhere.host.tip("main")))
+    nowhere.watch.round()
+    assert "changes nothing" in nowhere.agent.runs[-1]["text"]
+    nowhere.commit()
+    nowhere.end(nowhere.push("0" * 40))
+    nowhere.watch.round()
+    assert "Push your work" in nowhere.agent.runs[-1]["text"]
+
+
+@pytest.mark.parametrize("work", [True, False])
+def test_cancelling_without_a_folder(nowhere, work):
+    nowhere.start()
+    if work:
+        nowhere.commit()
+    nowhere.ops.cancel(nowhere.task)
+    assert bool(nowhere.branches()) == work
+
+
+def test_it_starts_only_in_the_cloud_and_with_a_pipeline(nowhere):
+    here = nowhere.store.new_task("Here", "app")
+    with pytest.raises(CabanaError, match="not on this computer"):
+        nowhere.ops.start(here)
+    nowhere.ops.pipeline = None
+    with pytest.raises(CabanaError, match="Nothing can run the tests"):
+        nowhere.start()
+
+
+def test_a_workflow_with_a_command_needs_a_folder(nowhere):
+    flow = nowhere.ops.cfg.home / "workflows" / "smoke.md"
+    flow.parent.mkdir(exist_ok=True)
+    flow.write_text("---\ndescription: d\nsteps:\n  - Smoke (check: make smoke)\n---\nDo it.\n")
+    with pytest.raises(CabanaError, match="does not run in the cloud"):
+        nowhere.start(workflow="smoke")
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_a_skill_without_a_folder(nowhere, linked):
+    sh("git", "checkout", "-q", "main", cwd=nowhere.work)
+    (real := nowhere.work / ".agents" / "skills" / "other").mkdir(parents=True)
+    (real / "SKILL.md").write_text("---\nname: tidy\n---\nTidy up.\n")
+    if linked:
+        (nowhere.work / ".claude").mkdir()
+        (nowhere.work / ".claude" / "skills").symlink_to("../.agents/skills")
+    sh("git", "add", "-A", cwd=nowhere.work)
+    sh("git", "commit", "-qm", "skill", cwd=nowhere.work)
+    sh("git", "push", "-q", "origin", "main", cwd=nowhere.work)
+    p = nowhere.ops.cfg.project("app")
+    agent, folder = ("claude-code", ".claude") if linked else ("cursor", ".agents")
+    assert skills.find("tidy", p, agent, True).path == f"{folder}/skills/other/SKILL.md"
+    with pytest.raises(CabanaError, match="only the project's own"):
+        skills.find("gone", p, agent, True)

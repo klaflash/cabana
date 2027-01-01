@@ -182,7 +182,11 @@ def view_push(now: Settings, t, p: dict) -> dict:
         "description_extra": p.get("description_extra"),
         "proof": view_proof(t["id"], p.get("proof")),
         # Older requests have none of these.
-        **{k: p.get(k) or [] for k in ("steps_checked", "skipped", "tests_changed")},
+        **{
+            k: p.get(k) or []
+            for k in ("steps_checked", "skipped", "tests_changed", "pipeline_changed")
+        },
+        "partial": p.get("partial", False),
     }
 
 

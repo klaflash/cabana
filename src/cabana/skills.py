@@ -8,7 +8,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from cabana import repos
+from cabana import away, repos
 from cabana.config import AGENTS, CabanaError, Project
 from cabana.worktree import git
 
@@ -35,8 +35,9 @@ def find(name: str, project: Project, agent: str, cloud: bool = False) -> Skill:
     """The skill that this agent would load in this project. Raises if there is none. The project's
     own wins over yours, which does not exist in the cloud."""
     folders = FOLDERS.get(agent, ())
+    there = away.Files(project) if project.repo and folders else None
     for folder in folders:
-        if path := _committed(name, project, folder):
+        if path := _on_server(name, there, folder) if there else _committed(name, project, folder):
             return Skill(name, path, project.name)
     for folder in () if cloud else folders:
         if path := _yours(name, Path.home() / folder):
@@ -44,7 +45,9 @@ def find(name: str, project: Project, agent: str, cloud: bool = False) -> Skill:
     label = AGENTS.get(agent, agent)
     if not folders:
         raise CabanaError(f"cabana does not know where {label} keeps the skill {name}.")
-    base = repos.base_ref(project).removeprefix("refs/heads/").removeprefix("refs/remotes/")
+    base = project.base
+    if not project.repo:
+        base = repos.base_ref(project).removeprefix("refs/heads/").removeprefix("refs/remotes/")
     if cloud:
         raise CabanaError(
             f"{label} does not have the skill {name} in the cloud, where only the project's own "
@@ -70,6 +73,17 @@ def _yours(name: str, folder: Path) -> Path | None:
                 return path
         except OSError:
             continue  # not a skill
+    return None
+
+
+def _on_server(name: str, there: away.Files, folder: str) -> str | None:
+    """Like `_committed`."""
+    if there.read(path := f"{folder}/{name}/{FILE}") is not None:
+        return path
+    for other in there.names(folder):
+        text = there.read(path := f"{folder}/{other}/{FILE}")
+        if text is not None and _named(text.encode()) == name:
+            return path
     return None
 
 

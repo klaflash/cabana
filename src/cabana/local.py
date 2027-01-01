@@ -3,7 +3,7 @@
 import subprocess
 from pathlib import Path
 
-from cabana.config import CabanaError, Project
+from cabana.config import NOWHERE, CabanaError, Project
 from cabana.worktree import git, worktree_for
 
 MOVE_SECONDS = 600  # a large checkout, or your own post-merge hook
@@ -18,6 +18,8 @@ class Conflict(CabanaError):
 
 
 def no_remote(repo: Path) -> bool:
+    if repo == NOWHERE:  # it is only on the server
+        return False
     return not git(repo, "remote").strip()
 
 

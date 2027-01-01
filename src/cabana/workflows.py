@@ -14,7 +14,7 @@ from copy import copy
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from cabana.config import REPO, ROLES, CabanaError, locked, write_whole
+from cabana.config import REPO, ROLES, CabanaError, Project, locked, write_whole
 
 KINDS = ("workflows", "agents")
 ADDITIONS = "additions"  # a folder with the same two in it: your text for a file of that name
@@ -68,6 +68,12 @@ class Workflow:
     @property
     def label(self) -> str:
         return self.name.replace("-", " ").capitalize()
+
+    def in_cloud(self, project: Project | None) -> bool:
+        """The result of a proof is read from this computer. So a step's command runs in a folder
+        here, which not every project has."""
+        away = project and project.repo
+        return not self.proves and not (away and any(s.check for s in self.steps))
 
     def fits(self, project: str) -> bool:
         return not self.projects or not project or project in self.projects
@@ -380,10 +386,10 @@ class Catalog:
     def for_lead(self, project: str) -> list[Workflow]:
         return [w for w in self.workflows.values() if w.auto and w.fits(project)]
 
-    def for_cloud(self) -> "Catalog":
-        """Without what needs a proof, whose result cabana reads from this computer."""
+    def for_cloud(self, project: Project | None = None) -> "Catalog":
+        """Without what needs a folder on this computer."""
         out = copy(self)
-        out.workflows = {n: w for n, w in self.workflows.items() if not w.proves}
+        out.workflows = {n: w for n, w in self.workflows.items() if w.in_cloud(project)}
         out.roles = {n: r for n, r in self.roles.items() if not r.proves}
         return out
 
@@ -398,8 +404,9 @@ class Catalog:
         }
         return out
 
-    def check_cloud(self, name: str | None) -> None:
-        if name in self.workflows and self.workflows[name].proves:
+    def check_cloud(self, name: str | None, project: Project | None = None) -> None:
+        flow = self.workflows.get(name)
+        if flow and not flow.in_cloud(project):
             raise CabanaError(f"{name} does not run in the cloud yet. Pick another workflow.")
 
     def check_project(self, name: str | None, project: str) -> None:

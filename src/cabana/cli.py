@@ -277,7 +277,13 @@ def show_item(store: Store, i) -> None:
         ):
             if tests.get(name):
                 print(f"  {label}: {', '.join(tests[name])}")
-        for name, label in (("skipped", "Skipped"), ("tests_changed", "Tests changed")):
+        if p.get("partial"):
+            print("  The change is larger than the server shows.")
+        for name, label in (
+            ("skipped", "Skipped"),
+            ("tests_changed", "Tests changed"),
+            ("pipeline_changed", "Changes the pipeline that checks it"),
+        ):
             if p.get(name):
                 print(f"  {label}: {', '.join(p[name])}")
         if proof := p.get("proof"):

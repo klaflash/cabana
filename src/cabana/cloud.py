@@ -13,8 +13,8 @@ from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from cabana import forge, needed, prompts
-from cabana.config import REPO, CabanaError, Project, locked
+from cabana import away, forge, needed, prompts
+from cabana.config import NOWHERE, REPO, CabanaError, Project, locked
 from cabana.gate import CheckFailed
 from cabana.runner.base import NO_USAGE, RunnerError, SessionLost, SessionStatus, is_limit
 from cabana.runner.cursor_cloud import Helper, KeyRefused, Refused
@@ -104,7 +104,11 @@ def ready(ops: "Ops", project: str) -> None:
     if not ops.cloud.key():
         raise CabanaError("Connect Cursor's cloud on the setup page first.")
     if project:
-        address(ops.cfg.project(project))
+        address(p := ops.cfg.project(project))
+        if p.repo and (p.test or p.lint) and not ops.pipeline:
+            raise CabanaError(
+                f"Nothing can run the tests of {project}, which is not on this computer."
+            )
 
 
 class Checks:
@@ -120,7 +124,7 @@ class Checks:
         self.key: str | None = None  # whose repositories these are
         self.listed: set[str] | None = None
         self.asked = float("-inf")
-        self.bases: dict[tuple[Path, str], tuple[float, bool]] = {}  # if the server has it
+        self.bases: dict[tuple[Path | str, str], tuple[float, bool]] = {}  # if the server has it
 
     def round(self) -> dict[str, dict]:
         """By project: a `problem` that stops it, and `warnings` that do not."""
@@ -164,8 +168,8 @@ class Checks:
             self.listed = {_plain(url) for url in self.ops.cloud.repositories()}
 
     def _has_base(self, project: Project) -> bool:
-        repo, base = project.path, project.base
-        if git(repo, "for-each-ref", f"refs/remotes/origin/{base}").strip():
+        repo, base = project.repo or project.path, project.base
+        if not project.repo and git(repo, "for-each-ref", f"refs/remotes/origin/{base}").strip():
             return True
         at, found = self.bases.get((repo, base), (float("-inf"), True))
         if time.monotonic() - at >= self.BASE_SECONDS:
@@ -211,6 +215,8 @@ def tip(project: Project, branch: str) -> str | None:
 
 
 def fetch(repo: Path, *branches: str) -> None:
+    if repo == NOWHERE:
+        return  # everything about it comes from the server each time
     specs = [f"+refs/heads/{b}:refs/remotes/origin/{b}" for b in branches]
     for wait in (0.5, 1, None):
         try:
@@ -291,7 +297,8 @@ def start(ops: "Ops", task_id: int, text: str | None = None) -> str:
     it continues for an agent that is gone. Safe to repeat: it never starts two."""
     store, t = ops.store, ops.store.task(task_id)
     ready(ops, t["project"])
-    project, files = ops._setup(t), ops.files(task_id).for_cloud()
+    project = ops._setup(t)
+    files = ops.files(task_id).for_cloud(project)
     url, repo, branch = address(project), project.path, ops.branch_name(t)
     model = t["lead"] or project.models[files.setting(t["workflow"])]
     fetch(repo, project.base)
@@ -299,7 +306,12 @@ def start(ops: "Ops", task_id: int, text: str | None = None) -> str:
         ops.check_skills(task_id)
     found = ops.found_skills(task_id, [s for w in files.workflows.values() for s in w.steps])
     files = files.with_skills(found, t["workflow"])
-    base = git(repo, "rev-parse", f"refs/remotes/origin/{project.base}").strip()
+    if project.repo:
+        base = tip(project, project.base)
+        if not base:
+            raise CabanaError(f"{project.name} has no branch {project.base} on {_site(project)}.")
+    else:
+        base = git(repo, "rev-parse", f"refs/remotes/origin/{project.base}").strip()
     if new := tip(project, branch) is None:
         with _asking():
             forge.forge_for(project).create_branch(branch, base)
@@ -339,6 +351,8 @@ def start(ops: "Ops", task_id: int, text: str | None = None) -> str:
 
 def _ahead(project: Project) -> int:
     """How many commits of the base branch here the server does not have, as of the last fetch or push."""
+    if project.repo:
+        return 0
     here, there = (f"refs/{x}/{project.base}" for x in ("heads", "remotes/origin"))
     if not all(git(project.path, "for-each-ref", ref).strip() for ref in (here, there)):
         return 0
@@ -538,12 +552,8 @@ def subagents(store, task_id: int) -> list[dict]:
 # the branch, on this computer
 
 
-@contextmanager
-def tree(ops: "Ops", t, commit: str, name: str = "checks") -> Iterator[Path]:
-    """A fresh folder with the commit the agent wants to push, for the project's tests."""
-    project = ops.cfg.project(t["project"])
-    repo, branch, site = project.path, t["branch"], _site(project)
-    there = tip(project, branch)
+def _check_tip(project: Project, branch: str, commit: str) -> None:
+    site, there = _site(project), tip(project, branch)
     if there is None:
         raise CabanaError(f"Push request rejected: {branch} is not on {site}. Push it and retry.")
     if there != commit:
@@ -551,6 +561,22 @@ def tree(ops: "Ops", t, commit: str, name: str = "checks") -> Iterator[Path]:
             f"Push request rejected: it names commit {commit[:12]}, but {branch} on {site} is at "
             f"{there}. Push your work and name that branch's last commit."
         )
+
+
+def work(ops: "Ops", t, commit: str) -> away.Work:
+    """What the agent wants to push, of a project without a folder here."""
+    project = ops.cfg.project(t["project"])
+    _check_tip(project, t["branch"], commit)
+    with _asking():
+        return away.work(project, commit)
+
+
+@contextmanager
+def tree(ops: "Ops", t, commit: str, name: str = "checks") -> Iterator[Path]:
+    """A fresh folder with the commit the agent wants to push, for the project's tests."""
+    project = ops.cfg.project(t["project"])
+    repo, branch = project.path, t["branch"]
+    _check_tip(project, branch, commit)
     bring(repo, project.base, branch)
     path = ops.cfg.home / "files" / f"T{t['id']}" / name
     _drop(repo, path)  # left behind if cabana was stopped during the tests
@@ -579,14 +605,19 @@ def clear(ops: "Ops", t) -> str | None:
     project = ops.cfg.project(t["project"])
     repo, branch, site = project.path, t["branch"], _site(project)
     if there := tip(project, branch):
-        fetch(repo, project.base, branch)
-        if _commits(repo, there, f"refs/remotes/origin/{project.base}"):
+        if project.repo:
+            with _asking():
+                more = forge.forge_for(project).compare(project.base, there).commits
+        else:
+            fetch(repo, project.base, branch)
+            more = _commits(repo, there, f"refs/remotes/origin/{project.base}")
+        if more:
             return (
                 f"Branch {branch} was kept on {site}, because it has commits that are not merged."
             )
         if not forge.forge_for(project).delete_branch(branch, there):
             return f"Branch {branch} was kept on {site}, because it just changed."
-    if git(repo, "for-each-ref", f"refs/heads/{branch}").strip():
+    if not project.repo and git(repo, "for-each-ref", f"refs/heads/{branch}").strip():
         git(repo, "branch", "-D", branch)
     return None
 

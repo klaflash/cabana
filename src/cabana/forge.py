@@ -1,13 +1,14 @@
 """Push an approved commit, open its pull request, merge and watch it. Except for logins and the setup
 page, only this runs gh or glab."""
 
+import base64
 import json
 import os
 import re
 import subprocess
 import time
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
@@ -164,6 +165,8 @@ def without_logins(text: str) -> str:
 
 def repo_url(project: Project) -> str | None:
     """The repository's web page. None without an `origin` on a server."""
+    if project.repo:
+        return f"https://{project.forge_host}/{quote(project.repo)}"
     o = origin(project.path)
     if not o or not o.path:
         return None
@@ -342,6 +345,36 @@ def clean_log(raw: str) -> str:
     return "\n".join(x.rstrip() for x in LOG_NOISE.sub("", raw).split("\n") if x.strip())
 
 
+@dataclass(frozen=True)
+class Changed:
+    path: str
+    old: str  # its path before. The same unless it was renamed
+    state: str  # A, M, D or R, as in Git
+    added: int
+    removed: int
+    lines: list[str] | None  # the added and removed ones. None: the server does not show them
+
+
+@dataclass(frozen=True)
+class Change:
+    """What a commit adds to a branch, since it left that branch."""
+
+    commits: int
+    files: list[Changed]
+    complete: bool  # False: there are more files or lines than the server shows
+
+
+@dataclass(frozen=True)
+class Entry:
+    kind: str  # file, folder, link or another
+    id: str
+
+
+def _patch_lines(patch: str) -> list[str]:
+    """Without the ones around the change, which can differ if the base branch changed there."""
+    return [x for x in patch.split("\n") if x.startswith(("+", "-"))]
+
+
 class Forge(Protocol):
     def check(self) -> None: ...  # installed and logged in
     def find_pr(self, branch: str) -> str | None: ...  # an open one, so a retry never opens two
@@ -353,6 +386,9 @@ class Forge(Protocol):
     def tip(self, branch: str) -> str | None: ...  # its commit on the server
     def create_branch(self, branch: str, commit: str) -> None: ...  # a commit the server has
     def delete_branch(self, branch: str, commit: str) -> bool: ...  # False if it is at another one
+    def compare(self, base: str, commit: str) -> Change: ...
+    def entries(self, commit: str, folder: str) -> dict[str, Entry]: ...  # {} if it has none
+    def blob(self, id: str) -> str: ...  # the text of a file, or where a link leads
 
 
 class Api(Protocol):
@@ -492,6 +528,41 @@ class GitHub:
         what = {"repositoryId": self.api.call("GET", self.repo)["node_id"], "refUpdates": [update]}
         self._graphql(GITHUB_UPDATE, input=what)
         return True
+
+    FILES = 300  # that a comparison shows at most
+
+    def compare(self, base: str, commit: str) -> Change:
+        said = self.api.call("GET", f"{self.repo}/compare/{quote(base, safe='')}...{commit}")
+        states = {"added": "A", "removed": "D", "renamed": "R", "copied": "A"}
+        files = []
+        try:
+            for f in said.get("files") or []:
+                patch = f.get("patch")
+                # Without a patch it is binary, large or only renamed. The same content is the same
+                # change.
+                shown = [f"is {f['sha']}"] if patch is None else _patch_lines(patch)
+                name, old = f["filename"], f.get("previous_filename") or f["filename"]
+                state = states.get(f["status"], "M")
+                files.append(Changed(name, old, state, f["additions"], f["deletions"], shown))
+            return Change(said["ahead_by"], files, len(files) < self.FILES)
+        except UNREADABLE as e:
+            raise CabanaError(f"GitHub: cannot read the change of {commit[:7]}.") from e
+
+    def entries(self, commit: str, folder: str) -> dict[str, Entry]:
+        try:
+            found = self.api.call("GET", f"{self.repo}/contents/{quote(folder)}?ref={commit}")
+        except CabanaError as e:
+            if "HTTP 404" in str(e):
+                return {}
+            raise
+        if not isinstance(found, list):  # a file
+            return {}
+        kinds = {"file": "file", "dir": "folder", "symlink": "link"}
+        return {e["name"]: Entry(kinds.get(e["type"], e["type"]), e["sha"]) for e in found}
+
+    def blob(self, id: str) -> str:
+        said = self.api.call("GET", f"{self.repo}/git/blobs/{id}")
+        return base64.b64decode(said["content"]).decode(errors="replace")
 
 
 class GitLab:
@@ -644,6 +715,54 @@ class GitLab:
         self.api.call("DELETE", self._branch(branch))
         return True
 
+    def compare(self, base: str, commit: str) -> Change:
+        ask = f"from={quote(base, safe='')}&to={commit}&straight=false"
+        said = self._get(f"{self.repo}/repository/compare?{ask}")
+        files, complete = [], True
+        try:
+            for f in said["diffs"]:
+                hidden = f.get("too_large") or f.get("collapsed")
+                complete = complete and not hidden
+                diff = f["diff"]
+                lines = _patch_lines(diff)
+                added = sum(x.startswith("+") for x in lines)
+                state = "A" if f["new_file"] else "D" if f["deleted_file"] else "M"
+                state = "R" if f["renamed_file"] else state
+                shown = [f"mode {f.get('a_mode')} {f.get('b_mode')}", *lines]
+                if hidden or diff.startswith("Binary files"):
+                    shown = None
+                counts = added, len(lines) - added
+                files.append(Changed(f["new_path"], f["old_path"], state, *counts, shown))
+            return Change(len(said["commits"]), files, complete and not said["compare_timeout"])
+        except UNREADABLE as e:
+            raise CabanaError(f"GitLab: cannot read the change of {commit[:7]}.") from e
+
+    PAGE = 100
+
+    def entries(self, commit: str, folder: str) -> dict[str, Entry]:
+        ask = f"ref={commit}&path={quote(folder, safe='')}&per_page={self.PAGE}"
+        found, page = [], 1
+        while len(found) == self.PAGE * (page - 1):
+            try:
+                found += self._get(f"{self.repo}/repository/tree?{ask}&page={page}")
+            except CabanaError as e:
+                if "HTTP 404" in str(e):
+                    return {}
+                raise
+            page += 1
+        kinds = {"040000": "folder", "120000": "link", "160000": "repository"}
+        return {e["name"]: Entry(kinds.get(e["mode"], "file"), e["id"]) for e in found}
+
+    def blob(self, id: str) -> str:
+        return self.api.text(f"{self.repo}/repository/blobs/{id}/raw")
+
+
+# Sends the requests for a project that is not on this computer. A hosted `cabana` sets it.
+away: Callable[[Project], Api] | None = None
+
 
 def forge_for(project: Project) -> Forge:
-    return {"github": GitHub, "gitlab": GitLab}[project.forge](project)
+    if project.repo and not away:
+        raise CabanaError(f"{project.name} is not on this computer, and nothing can reach it.")
+    api = away(project) if project.repo else None
+    return {"github": GitHub, "gitlab": GitLab}[project.forge](project, api)

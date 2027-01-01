@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from cabana import forge
+from cabana import config, forge
 from cabana.config import CabanaError, Project
 from cabana.forge_http import Http, RateLimited, TokenRefused, Unreachable, _address
 
@@ -247,3 +247,103 @@ def test_offline(server):
     with pytest.raises(Unreachable, match="could not be reached") as e:
         host(server, "gitlab", "http://127.0.0.1:1").check()
     assert TOKEN not in str(e.value)
+
+
+def test_a_change_on_github(server):
+    def file(name, status, patch, **kw):
+        said = {"filename": name, "status": status, "additions": 1, "deletions": 0, "sha": "s"}
+        return said | ({} if patch is None else {"patch": patch}) | kw
+
+    files = [
+        file(
+            "a.py",
+            "modified",
+            "@@ -1,2 +1,2 @@ def a\n same\n-old\n+new\n\\ No newline at end of file",
+        ),
+        file("b.png", "added", None),
+        file("c.py", "renamed", None, previous_filename="old.py"),
+    ]
+    at = f"GET {GH}/compare/rel%2F1...{A}"
+    server.answers = {
+        at: [(200, {"ahead_by": 2, "files": files}), (200, {"ahead_by": 1, "files": files * 100})]
+    }
+    change = host(server, "github").compare("rel/1", A)
+    assert change.commits == 2 and change.complete
+    assert [(f.state, f.old, f.lines) for f in change.files] == [
+        ("M", "a.py", ["-old", "+new"]),
+        ("A", "b.png", ["is s"]),
+        ("R", "old.py", ["is s"]),
+    ]
+    assert not host(server, "github").compare("rel/1", A).complete
+
+
+def test_a_change_on_gitlab(server):
+    def file(diff, **kw):
+        flags = dict.fromkeys(
+            ("new_file", "deleted_file", "renamed_file", "too_large", "collapsed")
+        )
+        names = {"new_path": "a", "old_path": "a", "a_mode": "100644", "b_mode": "100644"}
+        return {"diff": diff, **flags, **names, **kw}
+
+    diffs = [
+        file("@@ -1 +1,2 @@\n same\n-old\n+new\n+more\n"),
+        file("Binary files a/a and b/a differ\n", new_file=True),
+    ]
+    said = {"commits": [1, 2], "diffs": diffs, "compare_timeout": False}
+    at = f"GET {GL}/repository/compare?from=main&to={A}&straight=false"
+    large = said | {"diffs": [file("", too_large=True)]}
+    server.answers = {at: [(200, said), (200, large), (200, said | {"compare_timeout": True})]}
+    change = host(server, "gitlab").compare("main", A)
+    assert change.commits == 2 and change.complete
+    text, binary = change.files
+    assert (text.state, text.added, text.removed) == ("M", 2, 1)
+    assert text.lines == ["mode 100644 100644", "-old", "+new", "+more"]
+    assert binary.state == "A" and binary.lines is None
+    assert not host(server, "gitlab").compare("main", A).complete
+    assert not host(server, "gitlab").compare("main", A).complete
+
+
+def test_files_on_github(server):
+    found = [
+        {"name": n, "type": t, "sha": n} for n, t in (("a", "dir"), ("b", "symlink"), ("c", "file"))
+    ]
+    server.answers = {
+        f"GET {GH}/contents/.claude/skills?ref={A}": (200, found),
+        f"GET {GH}/contents/README.md?ref={A}": (200, {"type": "file"}),
+        f"GET {GH}/git/blobs/c": (200, {"content": "aGkK\n", "encoding": "base64"}),
+    }
+    at = host(server, "github")
+    entries = at.entries(A, ".claude/skills")
+    assert [e.kind for e in entries.values()] == ["folder", "link", "file"]
+    assert at.blob(entries["c"].id) == "hi\n"
+    assert at.entries(A, "README.md") == at.entries(A, "gone") == {}
+
+
+def test_files_on_gitlab(server):
+    def page(n, *names):
+        ask = f"ref={A}&path=.claude%2Fskills&per_page=100&page={n}"
+        said = [{"name": x, "mode": m, "id": x} for x, m in names]
+        return {f"GET {GL}/repository/tree?{ask}": (200, said)}
+
+    many = [(f"s{n}", "040000") for n in range(100)]
+    server.answers = page(1, *many) | page(2, ("link", "120000"), ("file", "100755"))
+    server.answers[f"GET {GL}/repository/blobs/file/raw"] = (200, "hi")
+    at = host(server, "gitlab")
+    entries = at.entries(A, ".claude/skills")
+    assert len(entries) == 102 and entries["link"].kind == "link"
+    assert at.blob(entries["file"].id) == "hi"
+    assert at.entries(A, "gone") == {}
+
+
+def test_a_project_that_is_only_on_the_server(server, monkeypatch):
+    models = "[models]\n" + "".join(f'{x} = "m"\n' for x in ("lead", "cheap", "strong", "review"))
+    home = config.parse(Path("/x"), f'{models}[projects.app]\nrepo = "me/app"\n')
+    project = home.now.project("app")
+    assert project.path == config.NOWHERE
+    assert forge.repo_url(project) == "https://github.com/me/app"
+    with pytest.raises(CabanaError, match="nothing can reach it"):
+        forge.forge_for(project)
+    monkeypatch.setattr(forge, "away", lambda p: Http("github", "x", p.repo, TOKEN, server.url))
+    assert forge.forge_for(project).api.repo == "me/app"
+    with pytest.raises(CabanaError, match="either a path or a repo"):
+        config.parse(Path("/x"), f'{models}[projects.app]\nrepo = "me/app"\npath = "/y"\n')

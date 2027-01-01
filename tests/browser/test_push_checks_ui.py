@@ -28,6 +28,14 @@ def test_a_project_without_tests_but_with_a_check(w, ui):  # noqa: F811
     expect(main.get_by_text("a b.spec.ts")).to_be_visible()
 
 
+def test_a_changed_pipeline_and_a_change_that_is_not_shown_in_full(w, ui):  # noqa: F811
+    w.request_push(w.task(), pipeline_changed=[".gitlab-ci.yml"], partial=True)
+    main = ui().get_by_role("main")
+    expect(main.get_by_text("Changes the pipeline that checks it")).to_be_visible()
+    expect(main.get_by_text(".gitlab-ci.yml")).to_be_visible()
+    expect(main.get_by_text("At least")).to_be_visible()
+
+
 def test_an_older_card_shows_as_before(w, ui):  # noqa: F811
     w.request_push(w.task(), checks=[])
     main = ui().get_by_role("main")
