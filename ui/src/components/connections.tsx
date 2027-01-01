@@ -3,7 +3,7 @@ import { get, type SetupState } from '@/api';
 import { Icon } from '@/components/icons';
 import { AgentLogo } from '@/components/model-name';
 import { Done, Item } from '@/components/setup-page';
-import { useUi } from '@/state';
+import { goTo, set, useUi } from '@/state';
 
 const AGENT = { ready: 'Logged in', login: 'Not logged in', missing: 'Not installed' };
 
@@ -36,7 +36,20 @@ export function Connections() {
   }, []);
   return (
     <>
-      <p className="text-sm text-muted-foreground">The logins on this computer that Cabana uses. To add one, type /setup in the bar.</p>
+      <p className="text-sm text-muted-foreground">
+        The logins on this computer that Cabana uses. To add one, open the{' '}
+        <button
+          type="button"
+          className="underline underline-offset-3"
+          onClick={() => {
+            set({ dialog: null });
+            goTo('setup');
+          }}
+        >
+          setup page
+        </button>
+        .
+      </p>
       {error && <p role="alert" className="text-sm text-bad wrap-anywhere">{error}</p>}
       {!now && !error && <p role="status" className="text-sm text-muted-foreground">Checking this computer</p>}
       {now && (

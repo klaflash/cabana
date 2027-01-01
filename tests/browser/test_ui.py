@@ -5318,6 +5318,25 @@ def test_setup_logins_can_fail_or_be_cancelled(fresh):
     )
 
 
+def test_a_second_gitlab_server(fresh):
+    page, _, _ = fresh
+    row = page.get_by_role("group", name="GitLab", exact=True)
+    button(page, "Connect: GitLab").click()
+    for host, servers in (
+        ("git.example.com", "git.example.com"),
+        ("code.example.com", "code.example.com, git.example.com"),
+    ):
+        page.get_by_label("GitLab server").fill(host)
+        page.get_by_label("Access token").fill("good")
+        button(row, "Connect").click()
+        expect(row.get_by_text(servers, exact=True)).to_be_visible(timeout=8000)
+        expect(page.get_by_label("GitLab server")).to_have_count(0)
+        button(page, "Add server: GitLab").click()
+        expect(page.get_by_label("GitLab server")).to_have_value("")
+    button(page, "Cancel: GitLab").click()
+    expect(row.get_by_text(servers, exact=True)).to_be_visible()
+
+
 def test_settings_show_the_logins_of_this_computer(fresh):
     page, _, folder = fresh
     (folder / "go").touch()
@@ -5339,8 +5358,14 @@ def test_settings_show_the_logins_of_this_computer(fresh):
     ):
         row = panel.get_by_role("group", name=name, exact=True)
         expect(row.get_by_text(status, exact=True)).to_be_visible()
-    expect(panel.get_by_role("button")).to_have_count(0)
     expect(panel.get_by_text("Cloud agents")).to_have_count(0)
+    press(page, "Escape")
+    page.goto(f"{page.url.partition('#')[0]}#completed")
+    button(side(page), "Settings").press("Enter")
+    button(dialog, "Connections").click()
+    button(panel, "setup page").click()
+    expect(dialog).to_have_count(0)
+    expect(heading(page, "Set up Cabana")).to_be_visible()
 
 
 def test_setup_opens_again_from_the_bar(fresh, w, page):

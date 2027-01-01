@@ -88,8 +88,8 @@ echo "The account has no plan" >&2; exit 1""",
   git -C "$4" remote add origin "https://github.com/$3.git" ;;
 esac""",
     "glab": """case "$1 $2" in
-"auth status") [ ! -e "$FAKES/glab" ] || echo "Logged in to $(cat "$FAKES/glab") as sam" ;;
-"auth login") read -r token; [ "$token" != good ] || echo "$4" >"$FAKES/glab" ;;
+"auth status") [ ! -e "$FAKES/glab" ] || sed "s/.*/Logged in to & as sam/" "$FAKES/glab" ;;
+"auth login") read -r token; [ "$token" != good ] || echo "$4" >>"$FAKES/glab" ;;
 "api --hostname") echo '[{"path_with_namespace": "kitchen/menu"}]' ;;
 esac""",
 }

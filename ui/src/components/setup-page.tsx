@@ -100,8 +100,8 @@ const Field = ({ label, children }: { label: string; children: ReactNode }) => (
 );
 
 /** gitlab.com logs in through the browser. Any other server needs a token. */
-function GitLabForm({ onSend }: { onSend: (data: { host: string; token: string }) => void }) {
-  const [host, setHost] = useState('gitlab.com');
+function GitLabForm({ another, onSend }: { another: boolean; onSend: (data: { host: string; token: string }) => void }) {
+  const [host, setHost] = useState(another ? '' : 'gitlab.com');
   const [token, setToken] = useState('');
   const server = host.trim().toLowerCase();
   const own = server !== 'gitlab.com';
@@ -425,6 +425,7 @@ export function SetupPage({ state }: { state: ServerState }) {
       if (!jobs) return;
       setNow((all) => {
         // Whatever ended has changed what is left.
+        if (all?.jobs.gitlab?.running && !jobs.gitlab?.running && !jobs.gitlab?.error) setGitlab(false);
         if (all && Object.entries(all.jobs).some(([step, j]) => j?.running && !jobs[step]?.running)) void load();
         return all && { ...all, jobs };
       });
@@ -573,19 +574,22 @@ export function SetupPage({ state }: { state: ServerState }) {
                   name="GitLab"
                   {...row('gitlab')}
                   action={
-                    now.gitlab.length ? (
-                      <Done>{now.gitlab.join(', ')}</Done>
-                    ) : gitlab ? (
+                    gitlab ? (
                       <Button variant="ghost" aria-label="Cancel: GitLab" onClick={() => setGitlab(false)}>
                         Cancel
                       </Button>
+                    ) : now.gitlab.length ? (
+                      <span className="flex flex-wrap items-center gap-2">
+                        <Done>{now.gitlab.join(', ')}</Done>
+                        {button('Add server', 'GitLab', () => setGitlab(true))}
+                      </span>
                     ) : (
                       button('Connect', 'GitLab', () => setGitlab(true))
                     )
                   }
                 >
-                  {gitlab && !now.gitlab.length && !now.jobs.gitlab?.running && (
-                    <GitLabForm onSend={(data) => void send('gitlab', data)} />
+                  {gitlab && !now.jobs.gitlab?.running && (
+                    <GitLabForm another={now.gitlab.length > 0} onSend={(data) => void send('gitlab', data)} />
                   )}
                 </Item>
               </Group>
