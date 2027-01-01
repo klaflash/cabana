@@ -71,7 +71,7 @@ Answered wrong? Undo opens the card again until the agent's next one, and after 
 
 Until a task starts, its page lets you edit its description and pick its workflow. An agent can do it for you, for example if you ask in another chat: `cabana edit T12 --body "..." --workflow simple`. A workflow picked this way counts as your choice, so the lead cannot switch it. `--workflow auto` lets the lead choose again.
 
-It can also wait for another task: pick that one under "Start after" on its page, or use `cabana new "..." --after T12` or `cabana edit T12 --after T11`. It then starts by itself once the other one is done, which includes its merge and the pipeline after it. If the other one is cancelled, deleted or ends without merging its pull request, a card asks you whether to start it anyway. `--after none` ends the wait.
+It can also wait for another task: type `/after T12` in the bar when you create it, pick that one under "Start after" on its page, or use `cabana new "..." --after T12` or `cabana edit T12 --after T11`. It then starts by itself once the other one is done, which includes its merge and the pipeline after it. If the other one is cancelled, deleted or ends without merging its pull request, a card asks you whether to start it anyway. `--after none` ends the wait.
 
 ## Your own workflows
 

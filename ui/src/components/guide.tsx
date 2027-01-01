@@ -61,6 +61,7 @@ export function Guide({ toModels }: { toModels: () => void }) {
             Save a task for later
             <small className="block font-sans text-2xs text-muted-foreground">Without /save, the task starts immediately.</small>
           </Command>
+          <Command name="/after T12">Start once another task is done</Command>
           <Command name="/name">Name a task</Command>
           <Command name="/mockup">Preview a design first</Command>
           <Command name="/cloud">Run on Cursor’s servers</Command>

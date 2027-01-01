@@ -55,6 +55,7 @@ interface Ui {
     agent?: string; // replaces the project's agent
     lead?: Lead; // counts only while the task is on the same agent. "cloud" is one here
     save?: boolean;
+    after?: number; // it starts once this task is done
     completed?: boolean; // no new task: search only the finished ones
     spoken?: Spoken[]; // set by words in the text, which come back if you remove it
     ignore?: string[]; // words you put back
@@ -518,8 +519,9 @@ export const task = {
     const text = draftOf(`T${id}`);
     if (text && (await onTask(id, 'message', { text, now }, 'Saved'))) setDraft(`T${id}`, '');
   },
-  async create(data: object, start: boolean) {
-    const out = await post('new', '/api/tasks', data, start ? undefined : 'Saved for later');
+  async create(data: { after?: number }, start: boolean) {
+    const saved = data.after === undefined ? 'Saved for later' : `Starts after T${data.after}`;
+    const out = await post('new', '/api/tasks', data, start ? undefined : saved);
     if (!out?.created) return false;
     setDraft('new', '');
     const id = out.created;

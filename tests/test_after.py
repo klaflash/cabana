@@ -215,3 +215,12 @@ def test_the_commands(ops, run, task, capsys):
     with pytest.raises(CabanaError, match="No task"):
         run("new", "Lost", "-p", "app", "--after", "T99")
     assert len(ops.store.tasks()) == count  # all or nothing
+
+
+def test_a_new_task_can_wait(ops, web, task):
+    new = {"title": "Add logout", "project": "app", "after": task}
+    t = web.post("/api/tasks", json=new).json()["created"]
+    assert ops.store.task(t)["starts_after"] == task
+    count = len(ops.store.tasks())
+    assert web.post("/api/tasks", json=new | {"after": 99}).status_code == 409
+    assert len(ops.store.tasks()) == count  # all or nothing

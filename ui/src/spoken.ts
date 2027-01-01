@@ -1,4 +1,5 @@
-import type { Lead } from '@/api';
+import type { Lead, Task } from '@/api';
+import { isOver, matches } from '@/format';
 import { type Choice, mentions, ordered } from '@/models';
 
 /** Finds the project and options in plain words, such as "in cabana, fix the footer, make it simple".
@@ -10,6 +11,7 @@ export type Spoken = { at: number; words: string; phrase: string } & (
   | { kind: 'workflow'; value: string }
   | { kind: 'lead'; value: Lead }
   | { kind: 'agent'; value: string }
+  | { kind: 'after'; value: number }
   | { kind: 'merge'; value: 'auto' | 'ask' }
   | { kind: 'mockup' | 'save' | 'cloud'; value: true }
 );
@@ -70,6 +72,36 @@ function option(text: string, agents: string[], workflows: string[], ended: bool
   }
 }
 
+const AFTER = String.raw`(?:\/after|slash after|start (?:it|this) after)`;
+
+/** "/after T12": a whole task number, so it needs no pick from the list. */
+function after(text: string, tasks: number[], ended: boolean, ignore: string[]) {
+  for (const m of text.matchAll(new RegExp(String.raw`${START}${AFTER}\s+t ?(\d+)(?:(?=\s)|${stop(ended)})`, 'gi'))) {
+    const id = Number(m[1]);
+    if (tasks.includes(id) && !ignore.includes(keyOf(m[0]))) return cut(text, m.index, m[0].length, { kind: 'after', value: id });
+  }
+}
+
+/** After /after: the unfinished tasks that the longest run of words matches. */
+export function afterAt(tasks: Task[], text: string, caret: number) {
+  const m = [...text.slice(0, caret).matchAll(/(?<=^|\s)\/after\s+/gi)].at(-1);
+  if (!m) return;
+  const open = tasks.filter((t) => !isOver(t));
+  const start = m.index + m[0].length;
+  if (caret === start) return { from: m.index, length: m[0].length, tasks: open };
+  const words = [...text.slice(start).split(/[\n,;:!?]/)[0].matchAll(/\S+/g)];
+  for (let n = words.length; n; n--) {
+    const end = start + words[n - 1].index + words[n - 1][0].length;
+    const said = text.slice(start, end);
+    const found = open.filter((t) => matches(said, `T${t.id} ${t.name} ${t.title}`));
+    const exact = (t: Task) => +(`t${t.id}` === said.toLowerCase());
+    if (found.length) return { from: m.index, length: end - m.index, tasks: found.sort((a, b) => exact(b) - exact(a)) };
+  }
+}
+
+/** There is an /after in the text that set nothing. */
+export const unsetAfter = (text: string) => /(?:^|\s)\/after(?:\s|$)/i.test(text);
+
 /** The task's agent, or "cloud", and the models it offers. */
 export type Offer = (project: string | undefined, agent: string | undefined, workflow: string | undefined) => { agent: string; choices: Choice[] };
 
@@ -112,13 +144,14 @@ function project(text: string, projects: string[], ended: boolean, ignore: strin
 export function hear(
   text: string,
   projects: string[],
-  { agents, agent, workflows, workflow, ended, set, ignore, chosen, offer }: { agents: string[]; agent?: string; workflows: string[]; workflow?: string; ended: boolean; set: Iterable<string>; ignore: string[]; chosen?: string; offer: Offer },
+  { tasks, agents, agent, workflows, workflow, ended, set, ignore, chosen, offer }: { tasks: number[]; agents: string[]; agent?: string; workflows: string[]; workflow?: string; ended: boolean; set: Iterable<string>; ignore: string[]; chosen?: string; offer: Offer },
 ) {
   const done = new Set(set);
   const found: Spoken[] = [];
   for (;;) {
     // The model comes last, because the project and the agent decide which ones there are.
     const next =
+      (done.has('after') ? undefined : after(text, tasks, ended, ignore)) ??
       option(text, agents, workflows, ended, done, ignore) ??
       (done.has('project') ? undefined : project(text, projects, ended, ignore)) ??
       (done.has('lead') ? undefined : lead(text, offer(chosen, agent, workflow), ended, ignore));

@@ -12,7 +12,7 @@ import { age, byNeed, isOver, labelOf, matches, projectOf, settingOf, standardsO
 import { cn } from '@/lib/utils';
 import { type Choice, choicesOf, command, effortName, effortsOf, type Hit, joined, search as findModels, split, suggested } from '@/models';
 import { lookOf, tabOf, TABS } from '@/sidebar';
-import { almost, commandOf, cut, hear, type Offer, type Spoken, unhear } from '@/spoken';
+import { afterAt, almost, commandOf, cut, hear, type Offer, type Spoken, unhear, unsetAfter } from '@/spoken';
 import { draftOf, getUi, loadModels, goTo, set, setDraft, task, useCompleted, useUi } from '@/state';
 
 interface Row {
@@ -26,7 +26,7 @@ interface Row {
 }
 
 /** The list under the text that a button opened. @ and / in the text open the first two as well. */
-type Menu = 'project' | 'options' | 'workflow' | 'agent' | 'model' | 'effort';
+type Menu = 'project' | 'options' | 'workflow' | 'agent' | 'model' | 'effort' | 'after';
 const HEADINGS: Record<Menu, string> = {
   project: 'Projects',
   options: 'Task options',
@@ -34,6 +34,7 @@ const HEADINGS: Record<Menu, string> = {
   agent: 'Agent',
   model: 'Lead model',
   effort: 'Reasoning effort',
+  after: 'Start after',
 };
 
 // One command per line. Without motion only the first line shows, so it has to work alone.
@@ -48,6 +49,7 @@ const taskHints = (agents: string[], workflows: string[]) => [
   'Describe the task, then press Enter to start it',
   'Type /mockup to see a design before it builds',
   'Type /save to keep it for later',
+  'Type /after to start it once another task is done',
   ...[
     ['quick', 'Type /quick for a small task, done as fast as possible'],
     ['simple', 'Type /simple to have the lead do it alone'],
@@ -138,6 +140,13 @@ function unquicken(fresh: Fresh): Fresh {
   return { ...fresh, workflow: undefined, agent: fresh.cloud ? undefined : agent, spoken: fresh.spoken?.filter((s) => s.kind !== 'workflow') };
 }
 
+/** A task either waits for another one or is saved for later, and without a project it can only be saved. */
+function timed(fresh: Fresh, next: Fresh): Fresh {
+  if (next.after !== undefined)
+    return { ...fresh, save: undefined, project: fresh.project || undefined, spoken: fresh.spoken?.filter((s) => s.kind !== 'save') };
+  return next.save || next.project === '' ? { ...fresh, after: undefined } : fresh;
+}
+
 /** The cloud has its own models, so it drops the agent and model picked before it, and picking an agent leaves it. */
 function placed(fresh: Fresh, next: Fresh): Fresh {
   if (next.cloud) {
@@ -173,7 +182,7 @@ function limit(old: Fresh, next: Fresh): Fresh {
 /** Sets options by hand. Removing one that came from the text puts its words back, and they stay text. */
 function change(next: Fresh) {
   const { fresh: old, drafts } = getUi();
-  const fresh = placed(quicken(old, next.workflow), next);
+  const fresh = timed(placed(quicken(old, next.workflow), next), next);
   const mine = (fresh.spoken ?? []).filter((s) => s.kind in next);
   const back = mine.filter((s) => !next[s.kind] && next[s.kind] !== ''); // '' is a choice too: no project
   const fitted = fit(
@@ -401,7 +410,8 @@ export function Bar({ state }: { state: ServerState }) {
   const none = fresh.project === ''; // "No project" was picked, so a new task can only be saved
   const within = none ? '' : chosen; // the project to search in, if any
   const scoped = within !== undefined;
-  const saving = none || !!fresh.save;
+  const waits = fresh.after !== undefined;
+  const saving = none || (!!fresh.save && !waits);
   const problemOf = (project?: string) => (project && state.cloud_checks[project]?.problem) || undefined; // in the cloud
   const blocked = fresh.cloud && !completed ? problemOf(chosen) : undefined;
   const warnings = (fresh.cloud && !completed && !blocked && chosen && state.cloud_checks[chosen]?.warnings) || [];
@@ -424,7 +434,19 @@ export function Bar({ state }: { state: ServerState }) {
   const effort = picked || (model?.standard ?? '');
   const efforts = effortsOf(model, effort);
   const asked = hidden || !open || menu || completed ? undefined : command(choices, text, caret);
-  const token = hidden || !open || menu || asked ? null : tokenAt(text, caret);
+  const wait = hidden || !open || menu || completed || asked ? undefined : afterAt(state.tasks, text, caret);
+  const waitRow = (t: Task, pick: () => void): Row => ({
+    key: `after-${t.id}`,
+    current: t.id === fresh.after,
+    show: (
+      <>
+        <StatusMark t={t} />
+        {option(t.name, `T${t.id} · ${projectOf(t)}`)}
+      </>
+    ),
+    pick,
+  });
+  const token = hidden || !open || menu || asked || wait ? null : tokenAt(text, caret);
   const modelRow = (hit: Hit, c: Choice, typed: boolean): Row => ({
     key: `model-${c.value}`,
     show: choiceRow(c.value === current, c.label, c.effort, logo),
@@ -438,6 +460,12 @@ export function Bar({ state }: { state: ServerState }) {
   const setLead = (to: string) => {
     change({ lead: to === standard.model ? undefined : { agent: standard.agent, model: to } });
     setCaret((getUi().drafts.new ?? '').length); // where the browser puts it if words came back
+  };
+  /** Puts a command that needs a word after it back into the text, where it was typed. */
+  const ask = (command: string) => {
+    const { drafts: now } = getUi();
+    setDraft('new', `${text.slice(0, token!.start)}${command}${(now.new ?? '').slice(token!.start)}`);
+    setCaret(token!.start + command.length);
   };
   const lists: Record<Menu, () => Row[]> = {
     project: () => [
@@ -497,9 +525,7 @@ export function Bar({ state }: { state: ServerState }) {
         show: commandRow('cube', '/model', 'Choose a model'),
         pick: () => {
           if (!token) return openMenu('model');
-          const { drafts: now } = getUi();
-          setDraft('new', `${text.slice(0, token.start)}/model ${(now.new ?? '').slice(token.start)}`);
-          setCaret(token.start + '/model '.length);
+          ask('/model ');
         },
       },
       ...agentKeys.map((a) => ({
@@ -541,6 +567,15 @@ export function Bar({ state }: { state: ServerState }) {
         key: 'save',
         show: commandRow('save', '/save', fresh.save && !none ? 'Start it right away' : 'Save for later'),
         pick: () => change({ save: none || !fresh.save }),
+      },
+      {
+        key: 'after',
+        off: state.tasks.every(isOver),
+        show: commandRow('clock', '/after', state.tasks.every(isOver) ? 'No unfinished tasks' : 'Start once another task is done'),
+        pick: () => {
+          if (!token) return openMenu('after');
+          ask('/after ');
+        },
       },
       {
         key: 'done',
@@ -586,6 +621,7 @@ export function Bar({ state }: { state: ServerState }) {
         show: choiceRow(split(c.value)[0] === currentId, c.label, undefined, logo),
         pick: () => setLead(c.value),
       })),
+    after: () => state.tasks.filter((t) => !isOver(t)).sort(byNeed(state.items)).map((t) => waitRow(t, () => change({ after: t.id }))),
     effort: () =>
       efforts.map((e) => ({
         key: e || 'default',
@@ -611,12 +647,20 @@ export function Bar({ state }: { state: ServerState }) {
       ? // Nothing typed yet: the current one first, so Enter changes nothing.
         (asked.blank ? asked.rows.toSorted((a, b) => +(b.value === current) - +(a.value === current)) : asked.rows)
           .slice(0, MANY).map((c) => modelRow(asked, c, false))
+      : wait
+        ? wait.tasks.slice(0, MANY).map((t) =>
+            waitRow(t, () => {
+              const done = cut(text, wait.from, wait.length, { kind: 'after', value: t.id });
+              tag(done.text, [done.found], false, false);
+              box.current?.focus();
+            }),
+          )
       : typedRows;
   const choosing = !!menu || tagRows.length > 0;
   const hint = hidden || !open || tagRows.length || completed ? undefined : suggested(choices, text, caret);
   const modelRows = hint?.rows.slice(0, FEW).map((c) => modelRow(hint, c, true)) ?? [];
   // Several lines, a link or an option can only mean a new task.
-  const optioned = fresh.mockup || fresh.cloud || fresh.merge || fresh.workflow || fresh.save || lead || switched || named;
+  const optioned = fresh.mockup || fresh.cloud || fresh.merge || fresh.workflow || fresh.save || waits || lead || switched || named;
   const typed = text.trim();
   const forced = !completed && !!(typed.includes('\n') || links.length || optioned || making);
   const hits = forced
@@ -701,7 +745,7 @@ export function Bar({ state }: { state: ServerState }) {
   const at = Math.min(active ?? Math.max(least, usable), rows.length - 1);
   const creating = forced || (!completed && !choosing && !hits.length && !linkHits.length && !!(typed || scoped));
   // Enter, a click on "Start new task" or the button's menu can start one.
-  const starts = open && (!saving || (!none && !!acting)) && !choosing && (creating || (!!chosen && rows.at(-1)?.key === NEW));
+  const starts = open && !waits && (!saving || (!none && !!acting)) && !choosing && (creating || (!!chosen && rows.at(-1)?.key === NEW));
   const near = open && !completed && !scoped && !choosing ? almost(text, state.projects, fresh.ignore ?? []) : undefined;
   const unknown = open && !completed && !asked && choices.length > 0 && /(?:^|\s)\/model\s+\S/i.test(text);
 
@@ -709,6 +753,8 @@ export function Bar({ state }: { state: ServerState }) {
     ? HEADINGS[menu]
     : asked
       ? HEADINGS.model
+      : wait && choosing
+        ? HEADINGS.after
       : choosing
         ? HEADINGS[typedMenu!]
         : groups[0]?.name;
@@ -716,6 +762,7 @@ export function Bar({ state }: { state: ServerState }) {
   const listName = !choosing && groups[0] && taskGroups.includes(groups[0]) && (typed || scoped) && !completed ? `Matching tasks · ${hits.length}` : heading;
 
   // What Enter does, on the button.
+  const startLabel = waits ? `Start after T${fresh.after}` : 'Start task';
   const adding = creating || rows[at]?.key === NEW;
   const label = choosing || rows[at]?.key.startsWith('model-')
     ? 'Select'
@@ -728,10 +775,10 @@ export function Bar({ state }: { state: ServerState }) {
           ? 'Choose project'
           : sending
             ? 'Starting'
-            : 'Start task'
+            : startLabel
       : rows[at]?.key === NEW
         ? chosen
-          ? 'Start task'
+          ? startLabel
           : none
             ? 'Save for later'
             : 'New task'
@@ -744,8 +791,10 @@ export function Bar({ state }: { state: ServerState }) {
             : typed || !rows.length
               ? 'Search'
               : 'Open';
-  const splits = !none && !choosing && adding && label !== 'New task' && label !== 'Select';
-  const idle = sending || (choosing ? !rows.length || !!rows[at]?.off : !!blocked || (at < 0 && (!typed || completed)));
+  const splits = !none && !waits && !choosing && adding && label !== 'New task' && label !== 'Select';
+  // Else a task that should wait would start at once.
+  const unset = open && !completed && !choosing && unsetAfter(text);
+  const idle = unset || sending || (choosing ? !rows.length || !!rows[at]?.off : !!blocked || (at < 0 && (!typed || completed)));
 
   function close(back = false) {
     if (getUi().dialog?.kind !== 'bar') return;
@@ -852,7 +901,7 @@ export function Bar({ state }: { state: ServerState }) {
     });
     if (getUi().dialog?.kind !== 'bar' || (token.kind === '/' && row.key === 'name')) return; // the cursor is in the dialog or the name's own field
     box.current?.focus();
-    const to = token.kind === '/' && row.key === 'model' ? kept.length + '/model '.length : kept.length;
+    const to = kept.length + (token.kind === '/' && ['model', 'after'].includes(row.key) ? `/${row.key} `.length : 0);
     box.current?.setSelectionRange(to, to);
   }
 
@@ -862,13 +911,13 @@ export function Bar({ state }: { state: ServerState }) {
     for (const { at, words } of found) if (cursor > at) cursor = Math.max(at, cursor - words.length);
     const { fresh: before, drafts: all } = getUi();
     const options: Fresh = Object.fromEntries(found.map((s) => [s.kind, s.value]));
-    const old = placed(quicken(before, options.workflow), options);
+    const old = timed(placed(quicken(before, options.workflow), options), options);
     const kept = (old.spoken ?? []).filter((s) => s.kind !== 'lead' || !options.lead);
     const fitted = fit(
       limit(before, {
         ...old,
         ...options,
-        spoken: typed ? [...kept, ...found] : kept,
+        spoken: typed ? [...kept, ...found.filter((s) => s.kind !== 'after')] : kept, // a command
         unsure: options.project ? unsure : old.unsure,
       }),
       to,
@@ -893,6 +942,7 @@ export function Bar({ state }: { state: ServerState }) {
       ...(now.cloud ? ['agent'] : []),
     ];
     const heard = hear(said, state.projects, {
+      tasks: state.tasks.filter((t) => !isOver(t)).map((t) => t.id),
       ended,
       set: scoped ? ['project', ...isSet] : isSet,
       ignore: now.ignore ?? [],
@@ -983,6 +1033,14 @@ export function Bar({ state }: { state: ServerState }) {
     const remove = () => change({ save: false });
     tags.push({ key: 'save', tone: 'ok', icon: 'save', label: 'Save for later', onOpen: remove, onRemove: remove });
   }
+  if (waits) {
+    const first = state.tasks.find((t) => t.id === fresh.after);
+    tags.push({
+      key: 'after', tone: 'ok', icon: 'clock', label: `After T${fresh.after}${first ? `, ${first.name}` : ''}`,
+      onOpen: () => toggle('after'),
+      onRemove: () => change({ after: undefined }),
+    });
+  }
   const untag = (t: (typeof tags)[number]) => {
     t.onRemove();
     openMenu();
@@ -1018,11 +1076,11 @@ export function Bar({ state }: { state: ServerState }) {
 
   /** Without a project it can only be saved. */
   async function send(save = saving) {
-    if (completed || !draftOf('new') || (!chosen && !save) || blocked || sending) return;
-    const { workflow, mockup, cloud, merge } = fresh;
+    if (completed || !draftOf('new') || (!chosen && !save) || blocked || unset || sending) return;
+    const { workflow, mockup, cloud, merge, after } = fresh;
     const own = lead ?? (switched ? standard : undefined);
-    const data = { title: text, project: chosen ?? '', name: (fresh.name ?? '').trim(), mockup: !!mockup, cloud: !!cloud, automerge: merge && merge === 'auto', workflow, lead: own && cloud ? { ...own, agent: 'cursor' } : own, links };
-    if (await task.create(data, !save)) close();
+    const data = { title: text, project: chosen ?? '', name: (fresh.name ?? '').trim(), mockup: !!mockup, cloud: !!cloud, automerge: merge && merge === 'auto', workflow, lead: own && cloud ? { ...own, agent: 'cursor' } : own, links, after };
+    if (await task.create(data, !save && !waits)) close();
     else box.current?.focus(); // the disabled button lost it
   }
 
@@ -1348,6 +1406,11 @@ export function Bar({ state }: { state: ServerState }) {
           {dropped && !choosing && (
             <p role="status" className={cn(panel, 'px-4 py-3 text-xs text-muted-foreground')}>
               {dropped.label} is {onlyFor(dropped).replace('O', 'o')}, so the lead chooses the workflow.
+            </p>
+          )}
+          {unset && (
+            <p role="status" className={cn(panel, 'px-4 py-3 text-xs text-need')}>
+              Pick an unfinished task after /after, such as /after T12, or remove it.
             </p>
           )}
           {unknown && (

@@ -775,6 +775,7 @@ class NewTask(BaseModel):
     cloud: bool = False  # on Cursor's servers
     automerge: bool | None = None  # None: as the settings say
     workflow: str | None = None  # None: the lead chooses
+    after: int | None = None  # it starts once this task is done
     lead: Lead | None = None  # None: the standard model
 
 
@@ -1095,6 +1096,8 @@ def create_app(supervisor: Supervisor) -> FastAPI:
                 if body.lead:
                     ops.pick_lead(task_id, body.lead.agent, body.lead.model)
                 ops.check_skills(task_id)
+                if body.after is not None:
+                    after.choose(ops, task_id, body.after)
             return shown(ops, task) | {"created": task_id}
 
     @app.post("/api/tasks/{task_id}/lead")

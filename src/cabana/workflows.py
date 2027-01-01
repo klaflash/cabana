@@ -20,7 +20,8 @@ AUTOMERGE = "automerge.md"  # copied like them (automerge.py)
 ORDER = ("quick", "simple", "verified", "complex", "epic")  # then your own, by name
 # Other commands in the bar, and "auto", which means that the lead chooses.
 TAKEN = {
-    *("auto", "automerge", "ask", "cloud", "mockup", "model", "name", "save", "done", "guide"),
+    *("auto", "automerge", "ask", "cloud", "mockup", "model", "name", "save", "after", "done"),
+    "guide",
     *("claude", "cursor", "codex", "completed"),
 }
 MARKS = ("ask", "optional", "parts")  # what a step can have besides its role
