@@ -1,7 +1,7 @@
 """Changing a task that has not started, in a real browser."""
 
 from playwright.sync_api import expect
-from test_ui import button, heading, task_workflow, ui, w  # noqa: F401
+from test_ui import button, heading, task_menu, task_workflow, ui, w  # noqa: F401
 
 
 def saved(w, **kw):  # noqa: F811
@@ -68,7 +68,12 @@ def test_pick_the_workflow(w, ui):  # noqa: F811
     expect(row).to_contain_text("Only for website")
     page.get_by_role("option", name="Simple Lead").click()
     expect(menu).to_have_text("Simple")
-    expect(task_workflow(page)).to_have_text("Simple, your choice")
+    expect(task_workflow(page)).to_have_count(0)
+    expect(menu).to_have_attribute("title", "Simple, your choice")
+    task_menu(page).get_by_role("menuitem", name="View workflow steps").click()
+    dialog = page.get_by_role("dialog", name="Settings", exact=True)
+    expect(dialog.get_by_role("list", name="Steps of Simple")).to_be_in_viewport()
+    button(dialog, "Close").click()
     assert w.store.task(t)["workflow_by"] == "user"
     menu.click()
     page.get_by_role("option", name="Auto").click()

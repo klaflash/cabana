@@ -285,6 +285,10 @@ def test_arrows_move_through_the_sidebar(w, ui):
     focused(page, button(page, "More task actions"))
     press(page, "ArrowDown")
     focused(page, button(page, "Start"))
+    main = page.get_by_role("main")
+    for label in ("Lead model", "Agent for this task", "Workflow", "Schedule"):
+        press(page, "ArrowLeft")
+        focused(page, main.get_by_label(label, exact=True))
     press(page, "ArrowLeft")
     focused(page, bar.get_by_role("link", name="Later, not started"))
 
@@ -2590,9 +2594,10 @@ def test_another_agent_ends_quick_on_a_saved_task(w, ui):
     t = w.store.new_task("Fix it", "app", name="Fix it", workflow="quick")
     page = ui(f"#task/{t}")
     main = page.get_by_role("main")
-    expect(task_workflow(page)).to_have_text("Quick, your choice")
+    workflow = main.get_by_role("combobox", name="Workflow")
+    expect(workflow).to_have_text("Quick")
     pick_agent(page, main, "Claude Code")
-    expect(task_workflow(page)).to_have_count(0)
+    expect(workflow).to_have_text("Auto")
 
 
 def test_pick_the_model_of_quick_tasks(w, ui):

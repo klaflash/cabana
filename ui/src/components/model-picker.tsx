@@ -80,7 +80,7 @@ export function ModelPicker({
       </Combobox>
       {efforts.length > 0 && (
         <Select modal={false} disabled={disabled} value={effort} onValueChange={(e) => onChange(joined(id, e ?? ''))}>
-          <SelectTrigger aria-label={`${role} effort`}>
+          <SelectTrigger data-effort aria-label={`${role} effort`}>
             <SelectValue className="flex-1 truncate text-left">{effortName}</SelectValue>
           </SelectTrigger>
           <SelectContent className={menuClassName} finalFocus={finalFocus}>

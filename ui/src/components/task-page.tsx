@@ -22,6 +22,7 @@ import { WorkflowName } from '@/components/workflow-name';
 import { age, agentLineOf, clockTime, doingLine, dollars, grouped, isOver, labelOf, lineOf, partCount, projectOf, roundsOf, standardsOf, stateOf, STATUS, stepCount, stepLine, stepTime, totalOf, worked } from '@/format';
 import { cn } from '@/lib/utils';
 import { byId, endHandoff, getUi, set, setEdit, task, toggled, useUi } from '@/state';
+import { whenText } from '@/when';
 
 // Lines a task shows while its pull request is what is left.
 const PR_LINES = [
@@ -82,13 +83,13 @@ const closeChat = (t: Task, d: Detail) => set({ dialog: { kind: 'close', task: t
 const cancelTask = (t: Task, d: Detail) =>
   set({ dialog: { kind: 'cancel', task: t.id, working: d.working, pr: !!d.pr_url } });
 
-function TaskMenu({ t, d, commit, pr }: { t: Task; d: Detail; commit?: string; pr?: string }) {
+function TaskMenu({ t, d, commit, pr, workflow }: { t: Task; d: Detail; commit?: string; pr?: string; workflow?: string }) {
   const { copied, copy } = useCopy();
   const off = useUi().busy.has(`T${t.id}`) || t.line === 'Starting';
   const done = isOver(t);
   const cancel = !done && d.chat && !d.merged;
   const remove = !done && !d.chat;
-  const actions = d.chat_url || d.chat_path || pr || d.chat === 'open';
+  const actions = workflow || d.chat_url || d.chat_path || pr || d.chat === 'open';
   const destructive = cancel || remove || d.can_revert;
   if (!actions && !destructive && !commit) return null;
   const item = cn(ITEM, 'focus-visible:outline-solid focus-visible:-outline-offset-2');
@@ -108,6 +109,11 @@ function TaskMenu({ t, d, commit, pr }: { t: Task; d: Detail; commit?: string; p
           <Menu.Popup className={cn(POPUP, 'max-h-(--available-height) w-64 max-w-(--available-width) overflow-y-auto')}>
             {commit && <Sub className="px-2.5 py-2 text-sm">Commit {commit}</Sub>}
             {commit && actions && <Menu.Separator className="m-1 border-t" />}
+            {workflow && (
+              <Menu.Item className={item} onClick={() => set({ dialog: { kind: 'settings', at: 'Workflows', workflow } })}>
+                View workflow steps
+              </Menu.Item>
+            )}
             {d.chat_url && (
               <Menu.LinkItem className={item} href={d.chat_url} target={t.cloud ? '_blank' : undefined} rel="noreferrer" closeOnClick>
                 {t.cloud ? 'Open in Cursor' : 'Open in Orchestrator'}
@@ -157,7 +163,11 @@ function WorkflowPicker({ t, d, state, disabled }: { t: Task; d: Detail; state: 
       value={d.workflow ?? auto}
       onValueChange={(w) => w && void task.workflow(t.id, w === auto ? null : w)}
     >
-      <SelectTrigger aria-label="Workflow" className="max-w-52 pl-2.5">
+      <SelectTrigger
+        aria-label="Workflow"
+        title={d.workflow ? `${labelOf(state, d.workflow)}, ${d.workflow_by === 'user' ? 'your choice' : 'lead’s choice'}` : undefined}
+        className="max-w-52 pl-2.5"
+      >
         <Icon name="models" className="size-4" />
         <SelectValue className="truncate">{(w: string) => (w === auto ? 'Auto' : labelOf(state, w))}</SelectValue>
       </SelectTrigger>
@@ -177,28 +187,46 @@ function WorkflowPicker({ t, d, state, disabled }: { t: Task; d: Detail; state: 
   );
 }
 
-/** Which task has to be done before this one starts by itself. */
-function AfterPicker({ t, state, disabled }: { t: Task; state: ServerState; disabled: boolean }) {
+/** A task can wait for a time or for another task, never both. */
+function SchedulePicker({ t, state, disabled }: { t: Task; state: ServerState; disabled: boolean }) {
   const waitsFor = (x?: Task): boolean => !!x && (x.after === t.id || waitsFor(state.tasks.find((y) => y.id === x.after)));
   const others = state.tasks.filter((x) => x.id === t.after || (x.id !== t.id && !isOver(x) && !waitsFor(x)));
-  if (!others.length) return null;
-  const none = 'none';
+  const time = t.at && whenText({ at: t.at, repeats: t.repeats });
+  const label = time ? `Starts ${time}` : t.after ? `Starts after T${t.after}` : 'Schedule';
   return (
     <Select
       modal={false}
       disabled={disabled}
-      value={t.after === null ? none : `${t.after}`}
-      onValueChange={(x) => x && void task.after(t.id, x === none ? null : Number(x))}
+      value={t.at ? null : String(t.after ?? 'none')}
+      onValueChange={(value: string | null) => {
+        if (value === 'time') set({ dialog: { kind: 'at', task: t.id, at: t.at, repeats: t.repeats } });
+        else if (value === 'none') void (t.at ? task.at(t.id, null) : task.after(t.id, null));
+        else if (value) void task.after(t.id, Number(value));
+      }}
     >
-      <SelectTrigger aria-label="Start after" className="max-w-52 pl-2.5">
-        <Mark name="clock" className="size-4" />
-        <SelectValue className="truncate">{(x: string) => (x === none ? 'Start after' : `After T${x}`)}</SelectValue>
+      <SelectTrigger
+        aria-label="Schedule"
+        title={label}
+        className="min-h-9.5 max-w-full justify-self-start border-button-border pl-2.75 text-left data-placeholder:text-foreground"
+      >
+        {t.after ? <Mark name="clock" /> : <Icon name="calendar" className="size-4" />}
+        <span>{label}</span>
       </SelectTrigger>
-      <SelectContent className="max-w-90">
-        <SelectItem value={none} className="py-1.5">
-          No other task
-          <ItemNote>You start it yourself</ItemNote>
+      <SelectContent className="w-76 max-w-(--available-width)">
+        <SelectItem value="none">
+          <span className="flex h-9 items-center gap-2.5">
+            <Icon name="clock" className="size-4" />
+            No schedule
+          </span>
         </SelectItem>
+        <SelectItem value="time">
+          <span className="flex h-9 items-center gap-2.5">
+            <Icon name="calendar" className="size-4" />
+            {time ? 'Change time…' : 'Start at a set time…'}
+          </span>
+          {time && <ItemNote>{time}</ItemNote>}
+        </SelectItem>
+        {others.length > 0 && <Sub className="mt-1 border-t px-2.5 pt-2.5 pb-0.5 font-label">Start after</Sub>}
         {others.map((x) => (
           <SelectItem key={x.id} value={`${x.id}`} className="py-1.5">
             {x.name}
@@ -292,7 +320,15 @@ function Acts({ t, d, items, state }: { t: Task; d: Detail; items: Item[]; state
   const under = items.length > 0;
   const variant = under ? 'quiet' : 'outline';
   return (
-    <div data-row className={cn('flex flex-wrap items-center', under ? 'ml-auto gap-x-4 empty:hidden' : 'mt-4 mb-6.5 gap-2 empty:mt-0')}>
+    <div
+      data-row
+      className={cn(
+        'flex flex-wrap items-center',
+        under ? 'ml-auto gap-x-4 empty:hidden' : 'mt-4 mb-6.5 gap-2 empty:mt-0',
+        d.text !== null && t.project && !under && 'task-start',
+      )}
+      data-timed={t.at ? '' : undefined}
+    >
       {d.busy && !done && (
         <Button variant={variant} disabled={off} onClick={() => task.stop(t.id)}>
           Stop
@@ -322,9 +358,18 @@ function Acts({ t, d, items, state }: { t: Task; d: Detail; items: Item[]; state
           </SelectContent>
         </Select>
       )}
+      {d.text !== null && t.project && <SchedulePicker t={t} state={state} disabled={off} />}
+      {d.text !== null && (
+        <div className="task-pickers">
+          <WorkflowPicker t={t} d={d} state={state} disabled={off} />
+          {d.lead && <LeadPicker cloud={t.cloud} lead={d.lead} standards={standards} disabled={off} onChange={(lead) => void task.lead(t.id, lead)} />}
+        </div>
+      )}
       {t.project && !d.chat && !done && (
         // While you edit, Save is the main button. What you changed must not be left out of the start.
         <Button
+          data-main
+          className="ml-auto h-9.5"
           variant={edit === undefined && !waits ? 'default' : 'outline'}
           disabled={off || (changed && !edit.trim())}
           onClick={async () => {
@@ -336,15 +381,6 @@ function Acts({ t, d, items, state }: { t: Task; d: Detail; items: Item[]; state
           {starting ? 'Starting' : changed ? 'Save and start' : waits ? 'Start now' : 'Start'}
         </Button>
       )}
-      {d.text !== null && <WorkflowPicker t={t} d={d} state={state} disabled={off} />}
-      {d.text !== null && t.project && <AfterPicker t={t} state={state} disabled={off} />}
-      {d.text !== null && t.project && (
-        <Button variant="outline" disabled={off} aria-haspopup="dialog" onClick={() => set({ dialog: { kind: 'at', task: t.id, at: t.at, repeats: t.repeats } })}>
-          <Icon name="calendar" className="size-4" />
-          {t.at ? 'Change time' : 'Start at'}
-        </Button>
-      )}
-      {d.lead && <LeadPicker cloud={t.cloud} lead={d.lead} standards={standards} disabled={off} onChange={(lead) => void task.lead(t.id, lead)} />}
       {canResume && !done && (
         <Button variant={variant} disabled={off} onClick={() => task.resume(t.id)}>
           Resume chat
@@ -480,7 +516,10 @@ export function TaskPage({ id, state }: { id: number; state: ServerState }) {
   const review = items.find((i) => i.push)?.push;
   const pr = d.pr_url ?? items.find((i) => i.ready)?.ready;
   const inlinePr = pr && items.some((i) => i.conflict === pr || i.approval === pr);
-  const menu = <TaskMenu t={t} d={d} commit={review?.commit} pr={pr && !inlinePr ? pr : undefined} />;
+  const setup = d.text !== null && !!t.project && !items.length;
+  const scheduled = setup && t.status === 'waiting' && (t.after !== null || t.at !== null);
+  const workflow = setup ? state.workflows.find((w) => w.name === d.workflow)?.name : undefined;
+  const menu = <TaskMenu t={t} d={d} commit={review?.commit} pr={pr && !inlinePr ? pr : undefined} workflow={workflow} />;
   const wrote = items.filter(
     (i, n) => i.model && items.findIndex((x) => x.model === i.model && x.agent === i.agent) === n,
   );
@@ -503,7 +542,7 @@ export function TaskPage({ id, state }: { id: number; state: ServerState }) {
   // A sub-agent's line starts with its role, and the lead's with its step.
   const step = d.steps.find((s) => s.state === 'now' && !s.agent && s.name !== 'Your approval')?.name;
   return (
-    <Column>
+    <Column className="@container">
       {items.map((i, index) => (
         <Card key={i.id} item={i} page menu={index === 0 && menu} />
       ))}
@@ -522,7 +561,7 @@ export function TaskPage({ id, state }: { id: number; state: ServerState }) {
         onOpenChange={() => set({ flippedSections: toggled(getUi().flippedSections, 'Doing') })}
         className={cn(
           'flex flex-wrap items-center gap-x-3.5 gap-y-1 text-sm/5',
-          items.length ? 'mt-5 border-t py-3.5' : 'mt-2.25',
+          items.length ? 'mt-5 border-t py-3.5' : 'mt-2.25 empty:hidden',
         )}
       >
         {works ? (
@@ -542,7 +581,7 @@ export function TaskPage({ id, state }: { id: number; state: ServerState }) {
             <Working>{agentLineOf(t) ?? lineOf(t)}</Working>
           </span>
         ) : (
-          !items.length && (
+          !items.length && !scheduled && (
             <Tag tone={tone} icon={icon}>
               {lineOf(t)}
             </Tag>
@@ -579,7 +618,7 @@ export function TaskPage({ id, state }: { id: number; state: ServerState }) {
           </Mute>
         )}
         {d.chat && !items.length && <Mute>Chat {d.chat}</Mute>}
-        {d.workflow && (
+        {d.workflow && !setup && (
           <Mute>
             <WorkflowName name={d.workflow} by={d.workflow_by} />
           </Mute>

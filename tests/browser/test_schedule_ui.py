@@ -72,7 +72,10 @@ def test_say_it(w, ui):  # noqa: F811
 def test_change_and_end_it_on_the_page(w, ui):  # noqa: F811
     t = w.task("Add logout", "Logout", start=False)
     page = ui(f"#task/{t}")
-    button(page, "Start at").click()
+    menu = page.get_by_role("combobox", name="Schedule")
+    menu.click()
+    expect(page.get_by_text("Start after", exact=True)).to_have_count(0)
+    page.get_by_role("option", name="Start at a set time").click()
     dialog = page.get_by_role("dialog")
     expect(dialog.get_by_role("radio", name="Do not start by itself")).to_have_count(0)
     dialog.get_by_role("radio", name="Every day").click()
@@ -81,11 +84,40 @@ def test_change_and_end_it_on_the_page(w, ui):  # noqa: F811
     expect(page.get_by_role("main").get_by_text("every day")).to_be_visible()
     expect(button(page, "Start now")).to_be_visible()
     assert starts(w, t) == (tomorrow(9), "daily 09:00")
-    button(page, "Change time").click()
+    menu.click()
+    page.get_by_role("option", name="Change time").click()
     dialog.get_by_role("radio", name="Do not start by itself").click()
     button(dialog, "Save").click()
-    expect(button(page, "Start at")).to_be_visible()
+    expect(menu).to_have_text("Schedule")
     assert starts(w, t) == (None, None)
+
+
+def test_switch_and_clear_the_schedule(w, ui):  # noqa: F811
+    first = w.task("Add login", "Login")
+    t = w.task("Add logout", "Logout", start=False)
+    with w.store.tx():
+        after.choose(w.ops, t, first)
+    page = ui(f"#task/{t}")
+    menu = page.get_by_role("combobox", name="Schedule")
+    menu.click()
+    page.get_by_role("option", name="Start at a set time").click()
+    dialog = page.get_by_role("dialog")
+    button(dialog, "Cancel").click()
+    expect(menu).to_have_text(f"Starts after T{first}")
+    menu.click()
+    page.get_by_role("option", name="Start at a set time").click()
+    button(dialog, "Save").click()
+    expect(menu).to_contain_text("9:00 AM")
+    assert w.store.task(t)["starts_after"] is None
+    menu.click()
+    page.get_by_role("option", name="Login").click()
+    expect(menu).to_have_text(f"Starts after T{first}")
+    assert starts(w, t) == (None, None)
+    menu.click()
+    page.get_by_role("option", name="No schedule").click()
+    expect(menu).to_have_text("Schedule")
+    assert w.store.task(t)["starts_after"] is None
+    assert not w.store.session(t)
 
 
 def test_a_missed_one_waits_in_the_queue(w, ui, monkeypatch):  # noqa: F811

@@ -518,3 +518,42 @@
     }
   }
 }
+
+/* Keep Start beside the schedule when the configuration needs a row of its own. */
+.task-start {
+  @apply mt-5 grid grid-cols-[minmax(0,1fr)_auto] gap-3;
+  .task-pickers { @apply order-last col-span-full; }
+
+  @container (width >= 650px) {
+    &:not([data-timed], :has([data-effort])) {
+      @apply grid-cols-[auto_minmax(0,1fr)_auto];
+      .task-pickers { @apply order-none col-auto; }
+    }
+  }
+}
+
+.task-pickers {
+  @apply flex max-w-full justify-self-start rounded-lg border bg-card;
+
+  [data-row] { display: contents; }
+  button {
+    @apply relative h-9 rounded-none border-0 bg-transparent hover:bg-accent data-popup-open:bg-accent;
+    @container (width < 460px) { @apply gap-1 px-1.75; }
+  }
+  > button { @apply rounded-l-lg; }
+  [data-row] button::before {
+    @apply absolute inset-y-2 left-0 w-px bg-border content-[''];
+  }
+  [data-row] button:last-of-type { @apply rounded-r-lg; }
+  [data-effort] { @apply shrink-0; }
+
+  @container (width < 360px) {
+    &:has([data-effort]) {
+      @apply grid grid-cols-[minmax(0,1fr)_auto];
+      button { @apply justify-between; }
+      &:not(:has(> [data-row] > button)) > button { @apply col-span-full; }
+      [data-slot="combobox-trigger"], [data-effort] { @apply border-t; }
+      [data-slot="combobox-trigger"]::before { display: none; }
+    }
+  }
+}

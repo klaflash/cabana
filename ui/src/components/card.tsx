@@ -226,7 +226,12 @@ function Together({ item: i }: { item: Item }) {
     <div data-row className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2.5 border-t pt-4">
       <Pager at={shownOf(i).n! - 1} count={parts.length} onTurn={(to) => turn(i.id, to)} />
       {left > 0 && (
-        <Button variant="quiet" title="Go to the next one" onClick={() => act.next(i.id)}>
+        <Button
+          variant="quiet"
+          className="text-status-bad hover:text-bad"
+          title="Go to the next one"
+          onClick={() => act.next(i.id)}
+        >
           {left} left to answer
         </Button>
       )}
