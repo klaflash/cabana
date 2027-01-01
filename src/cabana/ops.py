@@ -43,7 +43,7 @@ from cabana.runner.base import (
 )
 from cabana.runner.cursor_cloud import CursorCloud
 from cabana.skills import Skill
-from cabana.store import Store, automatic, now, older_than
+from cabana.store import Store, automatic, now, older_than, testing
 from cabana.visuals import chat_page
 from cabana.workflows import Catalog, Step, Workflow, listed
 from cabana.worktree import block_push, git, keep_fast, worktree_for
@@ -1381,6 +1381,9 @@ class Ops:
         item = self._open_item(item_id)
         if item["kind"] != "push":
             raise CabanaError(f"Q{item_id} is a {item['kind']} item. There is nothing to push.")
+        if self._approve_early(item_id):
+            return ""
+        item = self._open_item(item_id)  # its tests may have ended in between
         task_id, p = item["task_id"], json.loads(item["payload"])
         t = self.store.task(task_id)
         project, branch = self._pushed_to(t, p)
@@ -1452,10 +1455,21 @@ class Ops:
             self.store.event(task_id, "chat", f"Not closed after the push: {e}")
         return url
 
+    def _approve_early(self, item_id: int) -> bool:
+        """Note your approval if the tests still run. `approve_routine` goes on once they pass."""
+        with self.store.tx():
+            item = self._open_item(item_id)
+            if not testing(item):
+                return False
+            p = json.loads(item["payload"]) | {"approved": True}
+            self.store.set("item", item_id, payload=json.dumps(p))
+        return True
+
     def approve_routine(self) -> None:
-        """Approve the push requests that need no look from you. One that fails becomes a card."""
+        """Go on with the push requests that no longer wait for you, once their tests have passed.
+        One that fails becomes a card."""
         for i in self.store.open_items():
-            if not automatic(i):
+            if not automatic(i) or testing(i):
                 continue
             try:
                 with locked(self.cfg.home, "work", shared=True):  # an update waits for it
@@ -1466,6 +1480,7 @@ class Ops:
                     if item["state"] == "open":
                         p = json.loads(item["payload"])
                         p.pop("automatic", None)
+                        p.pop("approved", None)
                         p.setdefault("error", str(e))
                         self.store.set("item", i["id"], payload=json.dumps(p))
                 if not isinstance(e, CabanaError):
@@ -1891,6 +1906,10 @@ class Ops:
         message's ID."""
         if not text.strip():
             raise CabanaError("The message is empty.")
+        for i in self.store.open_items(task_id):
+            if automatic(i) and testing(i):  # its card is gone, so this is how you change your mind
+                self.answer(i["id"], text.strip())
+                return self.store.pending(task_id)[-1]["id"]
         with self.store.tx():
             if self.store.task(task_id)["state"] == "done":
                 raise CabanaError(f"T{task_id} is done.")
@@ -2486,7 +2505,6 @@ class Ops:
                     "Push request rejected: the branch changes nothing. Use `cabana done-step`."
                 )
             proven = self._proof(t, name, commit)
-            checks = [("Tests", c) for c in project.test] + [("Lint", c) for c in project.lint]
             folders, commits = {name: tree}, {name: commit}
             gated = self._gated(t)
             if gated and not t["cloud"]:
@@ -2494,17 +2512,17 @@ class Ops:
                 commits = self._commits(t, "Commit or remove it, then retry", REJECTED)
             due = [s for s in gated if not gate.settled(self.store, task_id, s, commits)]
             session = self.store.session(task_id)
-            if session and (checks or due):
+            if session and (project.lint or due):
                 self.store.set("session", session["id"], checks_pid=os.getpid())  # shown as a step
                 self.store.stage(task_id, self.checks_step(t) or "")  # may end before the next tick
             try:
-                if t["cloud"]:  # the folder is new
+                if t["cloud"] and (project.lint or due):  # the folder is new
                     for command in project.setup:
                         run_check(tree, command)
                 env = repos.variables(project, self._folders(t)) if several else None
-                for _, command in checks:
+                for command in project.lint:
                     run_check(tree, command, env)
-                left = "The test or lint commands left it"
+                left = "The lint commands left it"
                 self._unchanged({name: tree}, {name: commit}, left, REJECTED)
                 for s in due:
                     what = f"Push request rejected: {s.name}"
@@ -2515,10 +2533,12 @@ class Ops:
                     self.store.set("session", session["id"], checks_pid=None)
             payload = {
                 "commit": commit,
-                "checks": list(dict.fromkeys(n for n, _ in checks)),
+                "checks": ["Lint"] if project.lint else [],
                 **size,
             }
             payload |= {"try_it": try_it.strip(), "before_merge": before_merge.strip()}
+            if project.test:  # they run while you look at the card (suite.py)
+                payload["tests"] = {"state": "waiting"}
             if extra.strip():
                 payload["description_extra"] = extra.strip()
             if gated:
@@ -2581,10 +2601,11 @@ class Ops:
         return True
 
     @contextmanager
-    def _tree(self, t, q: dict) -> Iterator[Path]:
-        """The folder with the committed work: the agent's own, or a new one if it works elsewhere."""
+    def _tree(self, t, q: dict, name: str = "checks") -> Iterator[Path]:
+        """The folder with the committed work: the agent's own, or a new one with this name if it
+        works elsewhere."""
         if t["cloud"]:
-            with cloud.tree(self, t, q["commit"]) as tree:
+            with cloud.tree(self, t, q["commit"], name) as tree:
                 yield tree
             return
         project, branch = self._pushed_to(t, {"repo": q.get("repo")})
@@ -2623,7 +2644,7 @@ class Ops:
         for name, tree in folders.items():
             self._clean(tree, left, what)
             if self._head(tree) != commits[name]:
-                raise CabanaError(f"{what}The branch moved during the tests. Retry.")
+                raise CabanaError(f"{what}The branch moved during the checks. Retry.")
 
     def _agent_task(self, task_id: int):
         t = self.store.task(task_id)

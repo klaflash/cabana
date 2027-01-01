@@ -104,17 +104,30 @@ def next_run(store: Store, task_id: int, folder: Path, commits: dict) -> tuple[d
 def of_push(
     store: Store, t, folder: Path, project: str, commit: str, role: Role, busy: bool
 ) -> dict:
-    """What the push card shows. Raises if the lead must have this commit checked first."""
-    here = [r for r in runs(store, t["id"]) if r["commits"].get(project) == commit]
+    """What the push card shows. Raises if the lead must have its work checked first. One check is
+    enough for a task, plus one of what it found wrong. `checked` is the commit that was tested, if
+    it is an older one."""
+    ran = [r for r in runs(store, t["id"]) if project in r["commits"]]
+    here = [r for r in ran if r["commits"][project] == commit]
+
+    def shown(items: list[dict]) -> dict:
+        return {"items": sorted(items, key=lambda i: RESULTS.index(i["result"]))}
+
     if last := last_valid(folder, here):
-        return {"items": sorted(last[1], key=lambda i: RESULTS.index(i["result"]))}
+        return shown(last[1])
     if busy:
         raise CabanaError(f"The {role.name} is still running. End your turn and wait for it.")
+    if last := last_valid(folder, ran):
+        run, items = last
+        # A fix of what failed is checked once more. Nothing else is.
+        if run["kind"] == "recheck" or all(i["result"] != "fail" for i in items):
+            return shown(items) | {"checked": run["commits"][project]}
     if len(here) >= TRIES:
         return {"items": [], "problem": UNFINISHED}
-    why = "left no usable result" if here else "has not checked this commit"
+    why = "left no usable result" if here else "has not checked your fix" if last else ""
     raise CabanaError(
-        f"Push request rejected: the {role.name} {why}. Start it with `cabana subagent T{t['id']} "
+        f"Push request rejected: the {role.name} {why or 'has not checked this work'}. Start it with "
+        f"`cabana subagent T{t['id']} "
         f'{role.name} "checking the result"` and how to reach the change on stdin, then end your turn.'
     )
 
@@ -125,6 +138,9 @@ def unconfirmed(proof: dict | None) -> str | None:
         return None
     if proof.get("problem"):
         return f"{proof['problem']}."
-    n = sum(i["result"] != "pass" for i in proof["items"])
-    are = "is" if n == 1 else "are"
-    return f"{n} of {len(proof['items'])} items {are} not confirmed." if n else None
+    if n := sum(i["result"] != "pass" for i in proof["items"]):
+        are = "is" if n == 1 else "are"
+        return f"{n} of {len(proof['items'])} items {are} not confirmed."
+    if proof.get("checked"):
+        return f"The work changed after it was checked at {proof['checked'][:7]}."
+    return None

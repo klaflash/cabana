@@ -98,6 +98,14 @@ export function dayOf(stamp: string): string {
   return `${part({ weekday: 'long' })}, ${at.getDate()} ${part({ month: 'long' })}${year}`;
 }
 
+/** A coming time in your time zone: "at 5:13 PM", or like "on Jan 3 at 5:13 PM" on another day. */
+export function timeOf(stamp: string): string {
+  const at = new Date(stamp);
+  const time = `at ${at.toLocaleTimeString('en', { hour: 'numeric', minute: '2-digit' })}`;
+  if (at.toDateString() === new Date().toDateString()) return time;
+  return `on ${at.toLocaleDateString('en', { month: 'short', day: 'numeric' })} ${time}`;
+}
+
 /** True if every word of `search` is somewhere in `about`. */
 export function matches(search: string, about: string): boolean {
   const text = about.toLowerCase();

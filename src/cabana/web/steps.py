@@ -12,11 +12,12 @@ from itertools import zip_longest
 
 from cabana import gate, revert
 from cabana.ops import Ops
-from cabana.store import Store, automatic
+from cabana.store import Store, testing
 from cabana.workflows import Catalog, Step
 
 UNSIZED = (Step("Build", "builder"),)  # until the workflow is known, or if its file is gone
 YOURS = "Your approval"
+TESTED = "Run tests"  # after the card appeared
 BY_ITSELF = "Automatic approval"  # of a routine push
 CHANGES = ("Make changes", "Next part")  # after a push request
 # Seconds. A shorter return to a step gets no row: the lead only passed on a result, like starting
@@ -85,7 +86,9 @@ def _reached(store: Store, t, steps: tuple[Step, ...], agents: list[dict]) -> in
 def stage_of(steps: list[dict], line: str) -> str:
     """The step whose time runs now: the lead's while it works, or yours while a push waits. Empty
     while a sub-agent works, which has its own times, or while nobody does."""
-    now = next((s["name"] for s in steps if s["state"] == "now" and not s["agent"]), "")
+    here = [s["name"] for s in steps if s["state"] == "now" and not s["agent"]]
+    # The tests run meanwhile, and have times of their own.
+    now = YOURS if YOURS in here else here[0] if here else ""
     return now if now == YOURS or line == "Working" else ""
 
 
@@ -134,7 +137,9 @@ def in_order(rows: list[dict], log: list[tuple[str, str, dict]], past) -> list[d
     at = ""  # a row whose time is not known follows the one before it
     for r in rows:
         name = r["name"]
-        if name in begun:
+        if r.get("at"):
+            at = r.pop("at")
+        elif name in begun:
             at = first.get(name) or at
         elif r["state"] == "next":
             to_come.append(r)
@@ -161,10 +166,45 @@ def in_order(rows: list[dict], log: list[tuple[str, str, dict]], past) -> list[d
         if same and (same[-1] is out[-1] or (brief and r["state"] == "done")):
             same[-1]["time"] = added(same[-1]["time"], time)
             if same[-1] is out[-1]:
-                same[-1]["state"] = r["state"]
+                same[-1] |= {"state": r["state"], "note": r["note"] or same[-1]["note"]}
         else:
             out.append(r)
     return out + to_come
+
+
+def tested_pushes(store: Store, task_id: int, shipped) -> list:
+    """The push requests whose tests cabana ran, or will, after their card appeared."""
+    found = store.all("SELECT * FROM item WHERE task_id = ? AND kind = 'push' ORDER BY id", task_id)
+    return [
+        i
+        for i in found
+        if (tests := json.loads(i["payload"] or "{}").get("tests"))
+        and (i["state"] == "open" or tests.get("started_at"))
+        and (not shipped or i["id"] <= shipped["id"])
+    ]
+
+
+def test_row(item, step) -> dict:
+    """The test run of one push request, as a row that has a place in time."""
+    p = json.loads(item["payload"])["tests"]
+    states = {"passed": "done", "failed": "failed", "stopped": "cancelled"}
+    state = (
+        "now" if item["state"] == "open" and testing(item) else states.get(p["state"], "cancelled")
+    )
+    note, time = None, None
+    if p["state"] == "waiting":
+        note = "waits for its turn"
+    elif p.get("before"):
+        note = "what failed also fails without this change"
+    elif p.get("flaky"):
+        note = "passed on the second try"
+    if (began := p.get("started_at")) and (ended := p.get("ended_at")):
+        took = datetime.fromisoformat(ended) - datetime.fromisoformat(began)
+        time = {"spent": took.total_seconds(), "since": None}
+    elif began and state == "now":
+        time = {"spent": 0, "since": began}
+    row = step(TESTED, state)
+    return row | {"time": time, "note": note, "at": item["created_at"]}
 
 
 def note_of(store: Store, task_id: int, step: Step, at: bool) -> str | None:
@@ -205,7 +245,7 @@ def steps_of(ops: Ops, t, agents: list[dict], line: str) -> list[dict]:
     def step(name: str, state: str, agent: dict | None = None) -> dict:
         time = None if agent or state == "next" else timed.get(name)
         # What the lead ran on. cabana runs the tests, and the approval is yours or automatic.
-        leads = not agent and state != "next" and name not in (YOURS, BY_ITSELF, tests)
+        leads = not agent and state != "next" and name not in (YOURS, BY_ITSELF, TESTED, tests)
         out = {"name": name, "state": state, "agent": agent, "time": time}
         return out | {"model": session["model"] if leads else None, "part": None, "note": None}
 
@@ -219,6 +259,7 @@ def steps_of(ops: Ops, t, agents: list[dict], line: str) -> list[dict]:
     if finished and not shipped:
         return [of_agent(a) for a in agents]  # without a push, others may not have run
 
+    tested = tested_pushes(store, t["id"], shipped)
     pushes = [i for i in store.answered(t["id"]) if i["kind"] == "push"]
     if shipped:  # a later request never shipped
         pushes = [i for i in pushes if i["id"] <= shipped["id"]]
@@ -235,8 +276,9 @@ def steps_of(ops: Ops, t, agents: list[dict], line: str) -> list[dict]:
     changing = len(pushes) > over
     if over:
         at = end + OVER
-    elif any(i["kind"] == "push" for i in items):
-        at = end + APPROVAL
+    elif waiting := [i for i in items if i["kind"] == "push"]:
+        early = json.loads(waiting[-1]["payload"] or "{}").get("approved")
+        at = end + (OVER if early else APPROVAL)
     elif checking:
         at = end + TESTS
     elif changing:
@@ -302,8 +344,11 @@ def steps_of(ops: Ops, t, agents: list[dict], line: str) -> list[dict]:
         landed = json.loads(pushes[-1]["payload"] or "{}").get("over")
         out.append(by_lead(end + FIX, CHANGES[bool(landed)]))
     if tests:
-        out.append(by_lead(end + TESTS, tests))
-    alone = any(automatic(i) for i in items) or (over and pushes and automatic(pushes[-1]))
+        out += [test_row(i, step) for i in tested]
+        if not tested or at <= end + TESTS:
+            out.append(by_lead(end + TESTS, tests))
+    asked = [i for i in items if i["kind"] == "push"] or (pushes[-1:] if over else [])
+    alone = any(json.loads(i["payload"] or "{}").get("automatic") for i in asked)
     out.append(by_lead(end + APPROVAL, BY_ITSELF if alone else YOURS))
     out = in_order(out, log, lambda name, time: step(name, "done") | {"time": time})
     for name, note in notes.items():

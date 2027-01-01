@@ -6,7 +6,7 @@ Numbers are permanent. Never renumber or reuse them.
 
 - **RQ13** A light, quick orchestrator picks the model for each task and decides when sub-agents are needed.
 - **RQ14** Sub-agents can run on different models.
-- **RQ15** Fast and light on tokens: few stages, no repeated AI reviews except one recheck of what failed, commands run again only up to a limit, no long waits after a network error.
+- **RQ15** Fast and light on tokens: few stages, one AI review per task at most, plus one recheck of what failed, one test run at a time, a card before the long tests, commands run again only up to a limit, no long waits after a network error.
 - **RQ16** Runs on Cursor, including the orchestrator, with no other paid provider and no local model. Swapping in Claude or Codex is a bonus.
 
 ## Workflow

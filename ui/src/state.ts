@@ -367,8 +367,10 @@ export const act = {
     if (await post(i.id, `/api/items/${i.id}/answer`, { text: draftOf(i.id) })) say('Changes requested', undoOf(i.id));
   },
   async approve(i: Item) {
-    const { local, more, before_merge } = i.push!;
+    const { local, more, before_merge, testing } = i.push!;
     if (!(await post(i.id, `/api/items/${i.id}/approve`, {}))) return;
+    // The page can be a moment behind, and the message is then only less exact.
+    if (testing) return say('Approved, goes on once the tests pass');
     // A local merge is done at once, so there is nothing to undo.
     if (local) say(`Merged into ${local}, ${more ? 'the agent goes on' : 'task done'}`);
     else say(before_merge ? 'Pushed, PR open' : 'Pushed, merges when checks pass', undoOf(i.id));

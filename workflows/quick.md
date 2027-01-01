@@ -24,7 +24,7 @@ The time goes into turns and test runs, so save those, not care.
   same kind of thing.
 - Update documentation that describes what you change.
 - In one call, run the related tests and the lint and print your diff. Read the diff once for mistakes and
-  missed cases, and fix what is wrong. Do not run the whole test suite: `cabana request-push` does.
+  missed cases, and fix what is wrong. Do not run the whole test suite: `cabana` does after `cabana request-push`.
 - Then commit in the project's style and request the push, both in one call. Never push yourself.
 
 ```sh

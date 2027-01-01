@@ -7,7 +7,7 @@ import pytest
 from test_cabana import question
 from test_push import configure
 
-from cabana import prompts
+from cabana import prompts, store
 from cabana.config import CabanaError
 from cabana.runner.base import SessionStatus, Subagent
 from cabana.supervisor import Supervisor
@@ -447,6 +447,48 @@ def test_what_the_lead_did_before_a_failed_sub_agent_has_no_row(ops, task, timel
     stages = [(0, "Build"), (1, ""), (9, "Build")]
     rows = timeline(stages, [(1, "Builder", "failed")])
     assert rows[:3] == [("Build", "failed", None), ("Build", "now", 0), ("Review", "next", None)]
+
+
+def test_the_tests_run_beside_your_approval(ops, sup, task, clock, seen):
+    begin(ops, task, "simple")
+    clock(8)
+    q = push(ops, task)
+    ops.store.set("item", q, created_at="2026-12-28T00:07:59+00:00")  # the clock stands still
+
+    def tests(**values):
+        p = json.loads(ops.store.item(q)["payload"])
+        p["tests"] = p.get("tests", {}) | values
+        ops.store.set("item", q, payload=json.dumps(p))
+
+    def rows():
+        steps = view(ops, sup, task)["detail"]["steps"]
+        return [(s["name"], s["state"], s["time"] and s["time"]["spent"] / 60) for s in steps]
+
+    tests(state="waiting")
+    assert seen() == "+Build, >Run tests, >Your approval"
+    started = store.now()
+    tests(state="running", started_at=started)
+    clock(3)
+    p = json.loads(ops.store.item(q)["payload"])
+    ops.store.set("item", q, payload=json.dumps(p | {"approved": True}))
+    assert seen() == "+Build, >Run tests, +Your approval"
+    clock(2)
+    tests(state="passed", ended_at=store.now())
+    assert rows() == [
+        ("Build", "done", 8),
+        ("Run tests", "done", 5),
+        ("Your approval", "done", 3),
+    ]
+
+
+def test_a_failed_test_run_keeps_its_row(ops, task, seen):
+    begin(ops, task, "simple")
+    q = push(ops, task)
+    p = json.loads(ops.store.item(q)["payload"])
+    tests = {"state": "failed", "started_at": store.now(), "ended_at": store.now()}
+    ops.store.set("item", q, state="withdrawn", payload=json.dumps(p | {"tests": tests}))
+    ops.store.open_turn(1)
+    assert seen() == "!Run tests, >Build, -Run tests, -Your approval"
 
 
 # Steps with a check

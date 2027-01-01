@@ -42,7 +42,7 @@ function Item({ item: i }: { item: ProofItem }) {
 }
 
 /** What a second agent found when it tested each thing you asked for. What passed is folded into the count. */
-export function Proof({ proof: { problem, items } }: { proof: Checked }) {
+export function Proof({ proof: { problem, items, checked } }: { proof: Checked }) {
   const passed = items.filter((i) => i.result === 'pass');
   const rest = items.filter((i) => i.result !== 'pass');
   const all = !problem && !rest.length;
@@ -55,6 +55,7 @@ export function Proof({ proof: { problem, items } }: { proof: Checked }) {
   return (
     <div className="mt-8">
       <Sub className="mb-1.5 text-sm/5 font-label">Tested against your request</Sub>
+      {checked && <p className="mb-1.5 max-w-reading text-sm/5">Checked at {checked}, before the last changes</p>}
       {passed.length ? (
         <Collapsible className="max-w-reading">
           <CollapsibleTrigger className="group flex items-start gap-2 rounded-lg text-left text-sm/5">

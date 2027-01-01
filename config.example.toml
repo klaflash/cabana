@@ -44,6 +44,11 @@ automerge = false
 # What runs its agents. "acp" runs Cursor without Orchestrator, which is new. A started task keeps what it began with.
 # Change it under "Models" in the app, or set it for a new project with `cabana project add --runner acp`.
 # runner = "ao"
+# With both of these, one failed test is tried again before it counts (README, "Tests before a push").
+#
+# retest = "uv run pytest {failed}"
+# failed = '^(?:FAILED|ERROR) (.+?)(?: - .*)?$'
+#
 # How this project finds another, for tasks that change both: an environment variable, or a hint. Agents add it.
 #
 # finds = {api = "API_DIR"}

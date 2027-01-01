@@ -27,10 +27,10 @@ If the task is only research and no workflow is made for that, do it or send res
 
 ## Tests
 
-Run the tests related to the change. Do not run the whole test suite, unless the workflow tells you to: `cabana request-push` runs
-it once on the commit and shows you what failed. Fix that, run the failed tests, commit and request again. Run
+Run the tests related to the change. Do not run the whole test suite: `cabana` runs it once on the commit, after
+`cabana request-push`, and wakes you if something fails. Fix that, run the failed tests, commit and request again. Run
 the whole suite yourself only if the project has no test command in `cabana`, or if you cannot tell which tests are
-related.
+related. Then run it as `cabana alone COMMAND`, which waits until no other tests run on this computer.
 
 ## Changes the user asks for later
 

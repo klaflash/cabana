@@ -47,7 +47,7 @@ from cabana.config import (
 from cabana.ops import Ops
 from cabana.runner import chats
 from cabana.runner.base import FINISHED, RUNNING, SessionStatus, runner_of
-from cabana.store import Store, automatic, older_than
+from cabana.store import Store, automatic, older_than, testing
 from cabana.supervisor import Supervisor
 from cabana.visuals import framed
 from cabana.web.steps import stage_of, steps_of
@@ -142,6 +142,7 @@ def view_push(now: Settings, t, p: dict) -> dict:
     # Older requests recorded only the agent's ruling.
     if not reason and (rule := p.get("ruling")) and rule["says"] == "ask":
         reason = rule["why"]
+    tests = p.get("tests") or {}  # not in older requests, or if the project has none
     return {k: p[k] for k in ("checks", "files", "added", "removed")} | {
         "base": p.get("local") or (project.base if project else None),
         "automerge": enabled,
@@ -149,6 +150,9 @@ def view_push(now: Settings, t, p: dict) -> dict:
         "commit": p["commit"][:7],
         "pushed": p.get("pushed", False),
         "local": p.get("local"),
+        "testing": s if (s := tests.get("state")) in ("waiting", "running") else None,
+        "flaky": tests.get("flaky") or [],
+        "failed_before": tests.get("before") or [],
         "repo": p.get("repo"),
         "more": p.get("more", False),
         "automatic": p.get("automatic", False),
@@ -167,7 +171,12 @@ def view_proof(task_id: int, proof: dict | None) -> dict | None:
     if not proof:
         return None
     items = [i | {"screenshot": visual_url(task_id, i["screenshot"])} for i in proof["items"]]
-    return {"problem": proof.get("problem"), "items": items}
+    checked = proof.get("checked")
+    return {
+        "problem": proof.get("problem"),
+        "items": items,
+        "checked": checked[:7] if checked else None,
+    }
 
 
 def view_points(points: list[dict] | None) -> list[dict] | None:
@@ -455,8 +464,8 @@ def task_status(store: Store, t, items: list, starting: bool) -> tuple[str, str]
         return t["state"], t["state"].capitalize() + reason
     if starting:
         return "working", "Starting"
-    if any(automatic(i) for i in store.open_items(t["id"])):
-        return "working", "Pushing"
+    if going := [i for i in store.open_items(t["id"]) if automatic(i)]:
+        return "working", "Running tests" if testing(going[0]) else "Pushing"
     s = store.session(t["id"])
     if s is None:
         return "idle", "Not started"

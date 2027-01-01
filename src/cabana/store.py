@@ -122,9 +122,10 @@ CREATE TABLE plan_limit (
   agent TEXT NOT NULL,
   model TEXT NOT NULL,
   since TEXT NOT NULL,
+  resets_at TEXT,
   PRIMARY KEY (agent, model)
 );
-PRAGMA user_version = 20;
+PRAGMA user_version = 21;
 """
 # One entry per version: MIGRATIONS[1] turns version 1 into 2.
 MIGRATIONS = {
@@ -219,10 +220,12 @@ MIGRATIONS = {
   PRIMARY KEY (agent, model)
 )"""
     ],
+    # When the plan has usage left again. Empty if the runner did not say.
+    19: ["ALTER TABLE plan_limit ADD COLUMN resets_at TEXT"],
     # Which question of its card a follow-up or reply is about, if the card has several.
-    19: ["ALTER TABLE message ADD COLUMN question INTEGER"],
+    20: ["ALTER TABLE message ADD COLUMN question INTEGER"],
 }
-VERSION = 20
+VERSION = 21
 BACKUPS = 3  # copies of the database to keep
 NAME_LIMIT = 28
 POINTS = {"risk": "R", "decided": "D"}  # event kinds that get a code on the cards
@@ -267,8 +270,16 @@ SHIPPED = (
 
 
 def automatic(item) -> bool:
-    """A push request that cabana approves by itself, so it never waits for you."""
-    return item["kind"] == "push" and bool(json.loads(item["payload"] or "{}").get("automatic"))
+    """A push request that no longer waits for you: a routine one, or one that you approved while
+    its tests still ran."""
+    p = json.loads(item["payload"] or "{}")
+    return item["kind"] == "push" and bool(p.get("automatic") or p.get("approved"))
+
+
+def testing(item) -> bool:
+    """A push request whose tests have not ended. It cannot be pushed or merged yet."""
+    tests = json.loads(item["payload"] or "{}").get("tests") or {}
+    return item["kind"] == "push" and tests.get("state") in ("waiting", "running")
 
 
 def check_merged(path: Path) -> None:
@@ -648,12 +659,20 @@ class Store:
         self.end_turn(task_id)
         if (s := self.session(task_id)) and s["agent"]:
             self.drop_limit(s["agent"], s["model"])
+            self.drop_limit(s["agent"], "")
 
     # plans without usage left
-    def add_limit(self, agent: str, model: str) -> None:
+    def add_limit(self, agent: str, model: str, resets: str = "") -> None:
+        """Without a model, it is for every model of the agent."""
+        at = resets and datetime.fromisoformat(resets).astimezone(UTC)
         self.db.execute(
-            "INSERT OR REPLACE INTO plan_limit (agent, model, since) VALUES (?, ?, ?)",
-            (agent, plan_model(model), now()),
+            "INSERT OR REPLACE INTO plan_limit (agent, model, since, resets_at) VALUES (?, ?, ?, ?)",
+            (
+                agent,
+                plan_model(model),
+                now(),
+                at.isoformat(timespec="microseconds") if at else None,
+            ),
         )
 
     def drop_limit(self, agent: str, model: str) -> None:
@@ -663,11 +682,17 @@ class Store:
         )
 
     def limits(self) -> list[sqlite3.Row]:
-        return self.all("SELECT * FROM plan_limit ORDER BY agent, model")
+        """Without those that have reset since."""
+        return self.all(
+            "SELECT * FROM plan_limit WHERE resets_at IS NULL OR resets_at > ? "
+            "ORDER BY agent, model",
+            now(),
+        )
 
     def limit_on(self, agent: str, model: str) -> sqlite3.Row | None:
-        return self.one(
-            "SELECT * FROM plan_limit WHERE agent = ? AND model = ?", agent, plan_model(model)
+        name = plan_model(model)
+        return next(
+            (x for x in self.limits() if x["agent"] == agent and x["model"] in ("", name)), None
         )
 
     # items

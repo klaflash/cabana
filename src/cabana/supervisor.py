@@ -8,7 +8,7 @@ import time
 from collections.abc import Callable
 from datetime import timedelta
 
-from cabana import cloud, forge, prompts, update
+from cabana import cloud, forge, prompts, suite, update
 from cabana.config import AGENTS, CabanaError, lock, locked
 from cabana.notify import notify
 from cabana.ops import Ops
@@ -29,6 +29,7 @@ FRESH_SECONDS = 2 * 60
 RUNNING_SECONDS = 15  # while its checks run for longer than that
 QUIET_SECONDS = 30  # while it waits for you
 CLOUD_SECONDS = 10
+TEST_SECONDS = 1  # between looks for a push request to test
 CHECK_SECONDS = 15  # between looks at which projects can run in the cloud
 PRUNE_SECONDS = 60 * 60  # between looks for old tool details to delete
 VERSION_SECONDS = 60 * 60  # between looks for a new version of cabana, with time asleep
@@ -137,8 +138,7 @@ class Supervisor:
                 return
             if polls < OFFLINE_POLLS and not self.runner.online(s["runner_id"]):
                 return  # keep the one retry until it can work
-            # Only Cursor's message is known so far. A retry would end the same way.
-            if s["agent"] == "cursor" and (tail := self._tail(s)).limit:
+            if (tail := self._tail(s)).limit:  # a retry would end the same way
                 self._gave_up(s, tail)
                 return
             with self.store.tx():
@@ -159,9 +159,11 @@ class Supervisor:
     def _gave_up(self, s, tail: Tail) -> None:
         agent = AGENTS.get(s["agent"], "The agent")
         title = NO_USAGE.format(agent) if tail.limit else "Stopped early twice"
-        self._stopped(s, title, tail.said, tail.error, tail.limit and s["agent"] == "cursor")
+        self._stopped(s, title, tail.said, tail.error, tail if tail.limit else None)
 
-    def _stopped(self, s, title: str, brief: str, problem: str = "", limit: bool = False) -> None:
+    def _stopped(
+        self, s, title: str, brief: str, problem: str = "", limit: Tail | None = None
+    ) -> None:
         with self.store.tx():
             current = self.store.session(s["task_id"])
             if current["id"] == s["id"] and current["turn_open"]:
@@ -169,7 +171,8 @@ class Supervisor:
                 self.store.add_item(s["task_id"], "stopped", title, brief, **extra)
                 self.store.end_turn(s["task_id"])
                 if limit:  # the page warns before the next start on this model
-                    self.store.add_limit(s["agent"], s["model"])
+                    model = "" if limit.every else s["model"]
+                    self.store.add_limit(s["agent"], model, limit.resets)
 
     def _deliver(self, statuses: Partial, turns: dict[int, tuple | None]) -> None:
         """`turns` are from before `statuses`, so a turn that began since is not taken as over."""
@@ -280,6 +283,22 @@ def watch_loop(ops: Ops) -> None:
         time.sleep(PR_SECONDS)
 
 
+def test_loop(ops: Ops) -> None:
+    """In its own thread, because a project's tests can take minutes."""
+    ops = Ops(ops.cfg, Store(ops.cfg.home / "cabana.db"), ops.runner, ops.cloud)
+    last = ""
+    while True:
+        wait = TEST_SECONDS
+        try:
+            while suite.test_next(ops):
+                last = ""
+        except Exception as e:  # noqa: BLE001 - this thread must outlive any one bad run
+            wait = CLOUD_SECONDS
+            if last != (last := f"{type(e).__name__}: {e}"):  # an outage repeats
+                print(f"Tests: {last}", file=sys.stderr, flush=True)
+        time.sleep(wait)
+
+
 def cloud_loop(supervisor: Supervisor) -> None:
     """In its own thread, because it waits for the network and for a project's tests."""
     ops = supervisor.ops
@@ -331,6 +350,7 @@ def serve(ops: Ops) -> None:
     supervisor = Supervisor(ops, notify)
     threading.Thread(target=run, args=(supervisor, sock), daemon=True).start()
     threading.Thread(target=watch_loop, args=(ops,), daemon=True).start()
+    threading.Thread(target=test_loop, args=(ops,), daemon=True).start()
     threading.Thread(target=cloud_loop, args=(supervisor,), daemon=True).start()
     threading.Thread(target=check_loop, args=(supervisor,), daemon=True).start()
     print(f"cabana serve: running at http://127.0.0.1:{ops.cfg.port}", flush=True)

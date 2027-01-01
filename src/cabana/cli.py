@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tomllib
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 
 from cabana import (
@@ -20,6 +21,7 @@ from cabana import (
     questions,
     robot,
     service,
+    suite,
     update,
     workflows,
 )
@@ -28,7 +30,7 @@ from cabana.ops import Ops
 from cabana.runner import chats
 from cabana.runner.base import Runner, runner_of
 from cabana.runner.both import BothRunners
-from cabana.store import Store, parse_id, parse_part
+from cabana.store import Store, parse_id, parse_part, testing
 from cabana.supervisor import serve
 from cabana.worktree import block_push
 
@@ -162,6 +164,8 @@ def parser() -> argparse.ArgumentParser:
     cmd("check", "agent: run the check of a step that is done", "task", "name")
     cmd("parts", "agent: record the parts of a build, `ROUND: name` per line on stdin", "task")
     cmd("decided", "agent: record a decision made alone", "task", "text")
+    c = cmd("alone", "run a command, such as all tests, while no other tests run")
+    c.add_argument("command", nargs=argparse.REMAINDER)
     cmd("request-push", "agent: ask to push or merge the committed work, JSON on stdin", "task")
     cmd("request-project", "agent: ask to add another repository, JSON on stdin", "task")
     cmd("repo", "agent: open another project's repository for this task", "task", "project")
@@ -243,15 +247,26 @@ def show_item(store: Store, i) -> None:
     if i["kind"] == "push":
         p = json.loads(i["payload"])
         ran = [*p["checks"], *(p.get("steps_checked") or [])]
-        passed = ", ".join(f"{c} passed" for c in ran) or "No tests configured"
+        tests = p.get("tests") or {}
+        said = [f"{c} passed" for c in ran]
+        said += ["Tests still run"] if testing(i) else []
+        passed = ", ".join(said) or "No tests configured"
         size = f"{p['files']} files, +{p['added']} -{p['removed']}"
         print(f"  {passed}. {size}. Commit {p['commit'][:7]}")
+        for name, label in (
+            ("flaky", "Passed only on a second try"),
+            ("before", "Fails also without this change"),
+        ):
+            if tests.get(name):
+                print(f"  {label}: {', '.join(tests[name])}")
         for name, label in (("skipped", "Skipped"), ("tests_changed", "Tests changed")):
             if p.get(name):
                 print(f"  {label}: {', '.join(p[name])}")
         if proof := p.get("proof"):
             confirmed = sum(x["result"] == "pass" for x in proof["items"])
             print(f"  {proof.get('problem') or f'{confirmed} of {len(proof["items"])} confirmed'}")
+            if proof.get("checked"):
+                print(f"  Checked at {proof['checked'][:7]}, before the last changes")
             for x in proof["items"]:
                 print(f"    {x['result']}: {x['asked']} ({x['from']})")
                 if x["result"] != "pass":
@@ -325,7 +340,16 @@ def warn_of_limit(ops: Ops, task_id: int) -> None:
     lead = ops.lead(ops.store.task(task_id))
     if limit := ops.store.limit_on(lead["agent"], lead["model"]):
         agent = config.AGENTS.get(limit["agent"], limit["agent"])
-        print(f"Warning: {agent}'s plan had no usage left for {limit['model']}.", file=sys.stderr)
+        model = f" for {limit['model']}" if limit["model"] else ""
+        resets = ""
+        if at := limit["resets_at"]:
+            resets = (
+                f" Its limit resets on {datetime.fromisoformat(at).astimezone():%b %-d at %H:%M}."
+            )
+        print(
+            f"Warning: {agent}'s plan had no usage left{model}.{resets}",
+            file=sys.stderr,
+        )
 
 
 def show_task(store: Store, task_id: int) -> None:
@@ -519,7 +543,26 @@ def doctor(cfg: config.Config) -> bool:
     return ok
 
 
+def alone(command: list[str]) -> int:
+    """Run a command in the same queue as the tests of push requests. Returns its exit code."""
+    command = command[1:] if command[:1] == ["--"] else command
+    if not command:
+        raise CabanaError("Say which command, like `cabana alone npm test`.")
+    home = config.home_dir()
+    try:
+        with config.locked(home, suite.LOCK, wait=False) as free:
+            if free:
+                return subprocess.call(command)
+        print("Other tests are running. Waiting for them.", file=sys.stderr, flush=True)
+        with config.locked(home, suite.LOCK):
+            return subprocess.call(command)
+    except FileNotFoundError as e:
+        raise CabanaError(f"{e.filename} was not found.") from e
+
+
 def run(a) -> None:
+    if a.cmd == "alone":
+        raise SystemExit(alone(a.command))
     if a.cmd in HUMAN_ONLY and config.own_chat():
         raise CabanaError(f"`cabana {a.cmd}` is for the user, not an agent.")
     cfg = config.load()
@@ -602,7 +645,9 @@ def run(a) -> None:
             item = store.item(Q(a.item))
             p = json.loads(item["payload"])
             waits = p.get("before_merge")
-            if p.get("local"):
+            if testing(item):
+                print("Approved. It goes on once its tests pass.")
+            elif p.get("local"):
                 print(said)
                 if store.task(item["task_id"])["state"] == "done":
                     print(f"T{item['task_id']} is done.")
@@ -689,9 +734,13 @@ def agent(store: Store, ops: Ops, a) -> None:
         print(f"Asked Q{item_id}.{shown} End your turn now.")
     elif a.cmd == "request-push":
         item_id = ops.request_push(task_id, sys.stdin.read())
+        tested = testing(store.item(item_id))
         does = "merges" if json.loads(store.item(item_id)["payload"]).get("local") else "pushes"
         print(point_lines(store, store.item(item_id)))
-        print(f"Requested as Q{item_id}. The user approves and cabana {does}. End your turn now.")
+        runs = " cabana runs the tests now and wakes you if they fail." if tested else ""
+        print(
+            f"Requested as Q{item_id}. The user approves and cabana {does}.{runs} End your turn now."
+        )
     elif a.cmd == "request-project":
         item_id = ops.request_project(task_id, sys.stdin.read())
         print(f"Asked Q{item_id}. The user answers in cabana. End your turn now.")

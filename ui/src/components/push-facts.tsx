@@ -4,10 +4,22 @@ import { Proof } from '@/components/proof';
 import { Md, Sub } from '@/components/text';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 
-export function Checks({ push: { checks, steps_checked, skipped, files, added, removed } }: { push: Push }) {
+export function Checks({ push: { checks, testing, failed_before, steps_checked, skipped, files, added, removed } }: { push: Push }) {
   const passed = [...checks, ...steps_checked];
   return (
     <>
+      {testing && (
+        <span className="flex items-center gap-1.5">
+          <Icon name="work" tone="work" />
+          {testing === 'running' ? 'Tests running' : 'Tests waiting for their turn'}
+        </span>
+      )}
+      {failed_before.length > 0 && (
+        <span className="flex items-center gap-1.5 text-need">
+          <Icon name="bad" tone="need" />
+          {failed_before.length === 1 ? '1 test fails' : `${failed_before.length} tests fail`}, also without this change
+        </span>
+      )}
       {passed.map((c, n) => (
         <span key={n} className="flex items-center gap-1.5">
           <Icon name="ok" tone="ok" />
@@ -20,7 +32,7 @@ export function Checks({ push: { checks, steps_checked, skipped, files, added, r
           {c} skipped
         </span>
       ))}
-      {!passed.length && (
+      {!passed.length && !testing && !failed_before.length && (
         <span className="flex items-center gap-1.5">
           <Icon name="bad" tone="bad" />
           No tests configured
@@ -32,6 +44,21 @@ export function Checks({ push: { checks, steps_checked, skipped, files, added, r
 }
 
 const FEW = 5; // changed tests shown
+
+function Tests({ says, paths }: { says: string; paths: string[] }) {
+  if (!paths.length) return null;
+  return (
+    <div className="mt-8">
+      <Sub className="mb-1.5 text-sm/5 font-label">{says}</Sub>
+      <div className="font-mono text-xs">
+        {paths.slice(0, FEW).map((path) => (
+          <div key={path} className="wrap-anywhere">{path}</div>
+        ))}
+        {paths.length > FEW && <div>and {paths.length - FEW} more</div>}
+      </div>
+    </div>
+  );
+}
 
 /** On the task page the checks sit next to Merge and the commit is in the task menu. */
 export function PushFacts({ push, review = false }: { push: Push; review?: boolean }) {
@@ -59,17 +86,9 @@ export function PushFacts({ push, review = false }: { push: Push; review?: boole
         </p>
       )}
       {proof && <Proof proof={proof} />}
-      {tests.length > 0 && (
-        <div className="mt-8">
-          <Sub className="mb-1.5 text-sm/5 font-label">Tests changed</Sub>
-          <div className="font-mono text-xs">
-            {tests.slice(0, FEW).map((path) => (
-              <div key={path} className="wrap-anywhere">{path}</div>
-            ))}
-            {tests.length > FEW && <div>and {tests.length - FEW} more</div>}
-          </div>
-        </div>
-      )}
+      <Tests says="Fails also without this change" paths={push.failed_before} />
+      <Tests says="Passed only on a second try" paths={push.flaky} />
+      <Tests says="Tests changed" paths={tests} />
       {before_merge && (
         <div className="mt-8">
           <Sub className="mb-1.5 text-sm/5 font-label">{local && !review ? 'Do this before you approve' : 'Do this before merging'}</Sub>
