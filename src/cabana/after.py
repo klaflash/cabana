@@ -1,4 +1,4 @@
-"""Starting a task by itself once another one is merged, or done if it had nothing to merge."""
+"""Starting a task by itself once another one is done, so also after its pipeline passed."""
 
 import json
 import threading
@@ -43,8 +43,8 @@ def choose(ops: "Ops", task_id: int, first: int | None) -> None:
         other = store.task(first)
         if other["cancelled"]:
             raise CabanaError(f"T{first} was cancelled, so nothing can wait for it.")
-        if other["state"] == "done" or outcome(ops, first) == READY:
-            raise CabanaError(f"T{first} is already done or merged. Start T{task_id} now.")
+        if other["state"] == "done":
+            raise CabanaError(f"T{first} is already done. Start T{task_id} now.")
         at = first
         while at is not None:
             if at == task_id:
@@ -60,9 +60,7 @@ def outcome(ops: "Ops", first: int) -> str | None:
     if t["cancelled"]:
         return "was cancelled"
     if t["state"] != "done":
-        push = ops.store.shipped(first)
-        more = push and json.loads(push["payload"] or "{}").get("more")  # in other repositories
-        return READY if ops.merged(t) and not more else None
+        return None
     if t["pr_url"] and json.loads(t["pr"] or "{}").get("state") != "merged":
         return "ended without merging its pull request"
     return READY

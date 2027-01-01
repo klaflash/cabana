@@ -86,7 +86,7 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--workflow", help="without it, the agent chooses")
     g = c.add_mutually_exclusive_group()
     g.add_argument("--start", action="store_true")
-    g.add_argument("--after", metavar="TASK", help="start it once this one is merged or done")
+    g.add_argument("--after", metavar="TASK", help="start it once this one is done")
     c.add_argument("--cloud", action="store_true", help="run it on Cursor's servers")
     g = c.add_mutually_exclusive_group()
     g.add_argument(
@@ -106,9 +106,7 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--title")
     c.add_argument("--body", help="replaces the whole text below the title")
     c.add_argument("--workflow", help="counts as the user's choice. auto: the agent chooses")
-    c.add_argument(
-        "--after", metavar="TASK", help="start it once this one is merged or done. none: do not"
-    )
+    c.add_argument("--after", metavar="TASK", help="start it once this one is done. none: do not")
     c = cmd("link", "save a link on a task", "task", "url")
     c.add_argument("--note", default="")
     c = cmd("links", "search links across tasks")

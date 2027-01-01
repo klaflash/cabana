@@ -177,7 +177,7 @@ function WorkflowPicker({ t, d, state, disabled }: { t: Task; d: Detail; state: 
   );
 }
 
-/** Which task has to be merged or done before this one starts by itself. */
+/** Which task has to be done before this one starts by itself. */
 function AfterPicker({ t, state, disabled }: { t: Task; state: ServerState; disabled: boolean }) {
   const waitsFor = (x?: Task): boolean => !!x && (x.after === t.id || waitsFor(state.tasks.find((y) => y.id === x.after)));
   const others = state.tasks.filter((x) => x.id === t.after || (x.id !== t.id && !isOver(x) && !waitsFor(x)));

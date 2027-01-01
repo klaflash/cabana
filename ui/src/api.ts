@@ -183,7 +183,7 @@ export interface Task {
   status: Status;
   line: string;
   card: boolean; // it has one in the queue
-  after: number | null; // it has not started, and does once this task is merged or done
+  after: number | null; // it has not started, and does once this task is done
   agent: { status: Status; line: string } | null; // while the line above is about an open card
   working_since: string | null;
   cloud: boolean;

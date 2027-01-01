@@ -1,4 +1,4 @@
-"""A task that starts by itself once another one is merged or done."""
+"""A task that starts by itself once another one is done."""
 
 import json
 
@@ -46,9 +46,9 @@ def look(ops, sup):
     after.start_ready(ops, sup.starting)
 
 
-def approved(ops, task, **payload):
+def approved(ops, task):
     """Its push was approved and its pull request is open."""
-    push = json.dumps({"commit": "c1"} | payload)
+    push = json.dumps({"commit": "c1"})
     q = ops.store.add_item(task, "push", "x", "x", payload=push)
     ops.store.set("item", q, state="answered", answer=f"Approved. {PR}", answered_at="2027")
     ops.store.set("task", task, pr_url=PR, pr=json.dumps({"state": "open"}))
@@ -67,28 +67,21 @@ def started(ops, t):
     return ops.store.session(t) is not None
 
 
-def test_it_starts_once_the_other_is_merged(ops, sup, task, second):
+def test_it_starts_once_the_other_is_done(ops, sup, task, second):
     assert line(ops, sup, second) == ("waiting", f"Starts after T{task}", task)
     look(ops, sup)
     approved(ops, task)
     look(ops, sup)
     assert not started(ops, second)
-    merged(ops, task)  # its pipeline still runs, so it is not done yet
+    merged(ops, task)  # its pipeline still runs
+    look(ops, sup)
+    assert not started(ops, second)
+    ops.done(task)
     look(ops, sup)
     assert started(ops, second) and ops.store.task(second)["starts_after"] is None
     look(ops, sup)
     assert len(ops.runner.started) == 2 and not sup.starting.tasks
     assert ops.store.open_items(second) == []
-
-
-def test_not_while_more_is_to_be_merged(ops, sup, task, second):
-    approved(ops, task, more=True)
-    merged(ops, task)
-    look(ops, sup)
-    assert not started(ops, second)
-    ops.store.set("task", task, state="done")
-    look(ops, sup)
-    assert started(ops, second)
 
 
 def test_it_starts_if_there_was_nothing_to_merge(ops, sup, task, second):
@@ -188,9 +181,8 @@ def test_what_it_cannot_wait_for(ops, web, task, second):
     refused(task, third, "has started")
     refused(third, 99, "No task")
     refused(ops.store.new_task("Nowhere", ""), task, "no project")
-    approved(ops, task)
-    merged(ops, task)
-    refused(third, task, "already done or merged")
+    ops.done(task)
+    refused(third, task, "already done")
     ops.delete(second)
     fourth = ops.store.new_task("Fourth", "app")
     ops.start(fourth)
