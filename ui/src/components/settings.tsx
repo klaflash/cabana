@@ -8,9 +8,11 @@ import { Icon, type IconName } from '@/components/icons';
 import { AgentLogo } from '@/components/model-name';
 import { ModelPicker, useModels } from '@/components/model-picker';
 import { Row, Segments, type Values } from '@/components/settings-dialog';
-import { CloudItem } from '@/components/setup-page';
+import { Robot } from '@/components/robot';
+import { CloudItem, Item } from '@/components/setup-page';
+import { External } from '@/components/text';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Combobox, ComboboxContent, ComboboxItem, ComboboxTrigger } from '@/components/ui/combobox';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
@@ -364,13 +366,23 @@ function SharedModels({ hidden, footer, saved, setSaved, tab: picked, setTab, dr
         )}
         <TabsContent value={tab} tabIndex={-1} className="grid gap-3.5 pt-4 outline-none">
           {inCloud && !account && (
-            <div className="rounded-2xl border">
+            <div className="divide-y rounded-2xl border">
               <CloudItem
                 connected={connected}
                 onChange={(now) => {
                   setChangedKey(now);
                   if (now) loadModels(CLOUD); // another key can offer others
                 }}
+              />
+              <Item
+                logo={<Robot className="h-5" />}
+                name="Cabana Cloud"
+                hint="Keeps working while this computer is off. Free beta."
+                action={
+                  <External href="https://cloud.cabana.work/?from=app" className={buttonVariants({ variant: 'outline' })}>
+                    Get early access
+                  </External>
+                }
               />
             </div>
           )}
