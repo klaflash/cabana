@@ -110,6 +110,10 @@ Sub-agent roles are files in `~/.cabana/agents/`, with the keys `description`, `
 
 Under Settings > Workflows you pick the projects of each workflow. For your own, and for one of `cabana`'s that you changed, this edits `projects` in the file. For one you did not change, the list is saved in `~/.cabana/workflow-projects.json`, so the file keeps getting updates. Once you change that file, the saved list moves into it, unless you added `projects` there yourself: then yours counts.
 
+## When an agent stops early
+
+For example, its plan has no usage left. Its card has "Continue on…". It starts a new chat on another agent, on the same branch. Uncommitted work is committed first, marked as WIP, and the branches of sub-agents are kept and listed for the new agent. In a terminal: `cabana continue T12 codex`. `cabana` never switches by itself.
+
 ## Tests before a push
 
 A push request shows up as soon as the lint passes, and `cabana` runs the project's `test` commands while you look at it. You can approve before they end: it is pushed or merged only once they pass. If they fail, the card goes away and the agent fixes it. To take an early approval back, write to the agent on the task's page.

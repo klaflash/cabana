@@ -25,6 +25,7 @@ class Subagent:
     state: str  # working, needs_input, done, stopped, failed, or whatever a new runner reports
     started_at: str = ""
     active_at: str = ""  # when it finished, while its chat is still open
+    branch: str = ""  # its own, if it has its own worktree
 
 
 @dataclass(frozen=True)

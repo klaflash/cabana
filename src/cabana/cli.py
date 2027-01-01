@@ -22,6 +22,7 @@ from cabana import (
     robot,
     service,
     suite,
+    takeover,
     update,
     workflows,
 )
@@ -38,6 +39,7 @@ HUMAN_ONLY = {
     "start",
     "close",
     "resume",
+    "continue",
     "done",
     "answer",
     "followup",
@@ -113,6 +115,7 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--wake", metavar="DATE")
     c.add_argument("--force", action="store_true")
     cmd("resume", "reopen the chat", "task")
+    cmd("continue", "go on with a stopped task on another agent, such as codex", "task", "agent")
     c = cmd("done", "finish the task", "task")
     c.add_argument("--force", action="store_true")
     c = cmd("answer", "answer with an option key or your own text", "item")
@@ -627,6 +630,8 @@ def run(a) -> None:
             ops.close(T(a.task), state, a.waiting or a.blocked, a.wake, a.force)
         case "resume":
             ops.resume(T(a.task))
+        case "continue":
+            print(f"Started {takeover.start(ops, T(a.task), a.agent)}")
         case "done":
             ops.done(T(a.task), a.force)
         case "answer" | "followup":

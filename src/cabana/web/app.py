@@ -29,6 +29,7 @@ from cabana import (
     prompts,
     questions,
     revert,
+    takeover,
     undo,
     update,
     workflows,
@@ -270,6 +271,8 @@ def view_item(ops: Ops, i) -> dict:
         "model": i["model"],
         "agent": store.agent_of(i),
         **view_thread(store, s, thread),
+        # The other agents a stopped task can go on with, by the lead model each would get.
+        "others": takeover.offers(ops, t) if i["kind"] == "stopped" else {},
         "has_chat": s is not None,
         "cloud": bool(t["cloud"]),
         "chat_url": ops.chat_url(t, s) if s else None,
@@ -765,6 +768,10 @@ class NewTask(BaseModel):
     lead: Lead | None = None  # None: the standard model
 
 
+class PickedAgent(BaseModel):
+    agent: str
+
+
 class PickedWorkflow(BaseModel):
     workflow: str | None  # None: the lead chooses
 
@@ -1023,6 +1030,12 @@ def create_app(supervisor: Supervisor) -> FastAPI:
     def resume(task_id: int, task: int | None = None):
         with opened() as ops:
             ops.resume(task_id)
+            return shown(ops, task)
+
+    @app.post("/api/tasks/{task_id}/continue")
+    def continue_on(task_id: int, body: PickedAgent, task: int | None = None):
+        with opened() as ops:
+            takeover.start(ops, task_id, body.agent)
             return shown(ops, task)
 
     @app.post("/api/items/{item_id}/approve")

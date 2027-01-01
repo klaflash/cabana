@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 from conftest import FakeRunner, sh
 
-from cabana import cli, config, projects
+from cabana import cli, config, projects, takeover
 from cabana.config import CabanaError, Config, Project, Settings
 from cabana.ops import Ops
 from cabana.runner import chats, cursor, host, processes
@@ -525,6 +525,31 @@ def test_a_lost_chat_goes_on_in_a_new_one(both, home):
     both._reopen(task, "say new")
     new = both.store.session(task)["runner_id"]
     assert new != old and new.startswith("acp-")
+
+
+def test_a_stopped_task_goes_on_with_another_agent(both, app, monkeypatch):
+    task = both.store.new_task("One", "app", name="One")
+    both.start(task)
+    lead, branch = both.store.session(task)["runner_id"], both.store.task(task)["branch"]
+    monkeypatch.setenv("CABANA_CHAT_ID", lead)
+    for name in ("new", "same"):
+        both.runner.start_subagent(app, f"Builder: {name}", "say ok", "big-1-low", worktree=True)
+    new, same = (a.branch for a in both.runner.subagents(lead))
+    until(lambda: all(a.state == "done" for a in both.runner.subagents(lead)))
+    until(lambda: both.runner.status_of(lead) is IDLE)
+    (worktree_for(app.path, new) / "part.txt").write_text("x")
+    (worktree_for(app.path, branch) / "own.txt").write_text("x")
+    both.store.end_turn(task)
+    both.store.add_item(task, "stopped", "Stopped early twice", "last words")
+    takeover.start(both, task, "codex")
+    _, prompt, on = both.runner.by["ao"].started[-1]
+    assert on == branch and worktree_for(app.path, branch) is None
+    assert git(app.path, "show", f"{branch}:own.txt") == "x"
+    assert git(app.path, "show", f"{new}:part.txt") == "x"
+    assert repo_has(app, same)  # the runner deletes it with the chat
+    assert f"- `{new}` (Builder: new): 1 commit not on yours, the last one unfinished" in prompt
+    assert f"- `{same}` (Builder: same): all of it is on yours" in prompt
+    assert both.store.session(task)["agent"] == "codex"
 
 
 def test_no_host_for_projects_on_orchestrator(home, cfg):

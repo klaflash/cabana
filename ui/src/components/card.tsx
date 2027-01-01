@@ -1,3 +1,4 @@
+import { Menu } from '@base-ui/react/menu';
 import type { ReactNode } from 'react';
 import type { Item } from '@/api';
 import { Chevron, Icon } from '@/components/icons';
@@ -9,11 +10,12 @@ import { Checks, PushFacts } from '@/components/push-facts';
 import { External, Md, Sub, Tag, Title } from '@/components/text';
 import { Selectable } from '@/components/selection';
 import { Button, buttonVariants } from '@/components/ui/button';
+import { ITEM, ItemNote, POPUP } from '@/components/ui/select';
 import { Larger, Visual } from '@/components/visual';
 import { age, kindOf, projectOf, type Tone } from '@/format';
 import { cn } from '@/lib/utils';
-import { ModelName } from '@/components/model-name';
-import { act, answered, type Asked, choice, draftOf, keyOf, partsOf, shownOf, turn, useUi } from '@/state';
+import { AgentLogo, ModelName } from '@/components/model-name';
+import { act, answered, type Asked, choice, draftOf, keyOf, partsOf, set, shownOf, turn, useUi } from '@/state';
 
 const QUICK: Partial<Record<Item['kind'], string[]>> = {
   decision: ['Show me a mockup'],
@@ -26,6 +28,41 @@ const WAITING: Record<NonNullable<Item['waiting']>, [Tone, string]> = {
 };
 const link = buttonVariants({ variant: 'outline' });
 const PAD = 'px-6 max-sm:px-4';
+
+/** Gives a stopped task to another agent, in a new chat. */
+function ContinueOn({ item: i, off }: { item: Item; off: boolean }) {
+  const { server } = useUi();
+  const agents = Object.entries(i.others);
+  if (!agents.length) return null;
+  return (
+    <Menu.Root modal={false}>
+      <Menu.Trigger disabled={off} className={cn(link, 'aria-expanded:bg-accent')}>
+        Continue on…
+      </Menu.Trigger>
+      <Menu.Portal>
+        <Menu.Positioner align="start" sideOffset={6} className="z-50">
+          <Menu.Popup className={cn(POPUP, 'max-h-(--available-height) max-w-(--available-width) overflow-y-auto')}>
+            {agents.map(([agent, model]) => (
+              <Menu.Item
+                key={agent}
+                className={cn(ITEM, 'py-1.5')}
+                onClick={() => (model ? void act.continueOn(i, agent) : set({ dialog: { kind: 'settings', agent } }))}
+              >
+                <span className="min-w-0">
+                  <span className="flex items-center gap-2.5">
+                    <AgentLogo agent={agent} />
+                    {server?.agents[agent] ?? agent}
+                  </span>
+                  <ItemNote>{model || 'Set up its models'}</ItemNote>
+                </span>
+              </Menu.Item>
+            ))}
+          </Menu.Popup>
+        </Menu.Positioner>
+      </Menu.Portal>
+    </Menu.Root>
+  );
+}
 
 /** The buttons under a card. */
 function Acts({ item: i, page }: { item: Asked; page: boolean }) {
@@ -82,6 +119,7 @@ function Acts({ item: i, page }: { item: Asked; page: boolean }) {
     buttons = (
       <>
         {chat}
+        <ContinueOn item={i} off={busy} />
         {resume}
       </>
     );

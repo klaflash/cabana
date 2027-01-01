@@ -316,6 +316,61 @@ def handoff(
     )
 
 
+def left(messages: list[str], url: str | None) -> str:
+    """What the next agent does first. `messages` are those that the earlier one did not finish, and
+    `url` is a pull request that is still open."""
+    out = [f"Go on where the earlier chat stopped. {RULES}"]
+    if messages:
+        out = ["The earlier chat did not finish this. Part of it may be done already."]
+        out.append("\n\n---\n\n".join(messages))
+    if url:
+        out.append(
+            f"The pull request {url} is open. Check whether it conflicts or its checks failed."
+        )
+    return "\n\n".join(out)
+
+
+def takeover(
+    store: Store,
+    task_id: int,
+    files: Catalog,
+    project: Project,
+    text: str,
+    found: dict[str, Skill] | None,
+    *,
+    was: str,
+    unfinished: list[str],
+    parts: list[str],
+    notes: Path | None,
+) -> str:
+    """The handoff to another agent. `was` is the one before. `unfinished` are the repositories whose
+    last commit is work in progress, and `parts` the branches of sub-agents."""
+    first = (
+        f"You take over this task from a chat on {was}, which stopped. You are on its branch, in a "
+        "new folder. Its sub-agents have ended and will not report back."
+    )
+    out = [first]
+    if notes:
+        out.append(f"Notes of the earlier agents, such as a plan: {notes}")
+    if unfinished:
+        out.append(
+            f"## Unfinished work\nThe last commit on the task's branch in {', '.join(unfinished)} is "
+            "marked WIP. It holds what was not committed when the chat stopped, and its message names "
+            "files with unresolved conflicts. Check it with `git show`, then finish it or take out "
+            "what does not belong. Do not request a push before that."
+        )
+    if parts:
+        out.append(
+            "## Branches of earlier sub-agents\nNothing was merged for you:\n\n"
+            + "\n".join(parts)
+            + "\n\nBring over what the task needs, oldest commit first, for example with "
+            "`git cherry-pick`. Then remove the branch's worktree, if it still has one, and the "
+            "branch."
+        )
+    out.append(start(store, task_id, files, project, found))
+    return "\n\n".join([*out, f"## Now\n{text}"])
+
+
 def resume(task_id: int) -> str:
     return f"T{task_id} is open again. Continue where you stopped. {RULES}"
 

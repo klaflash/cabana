@@ -266,9 +266,12 @@ class Ops:
         kept = self._kept_files(task_id)
         return Catalog(kept, shipped=None) if kept.is_dir() else Catalog(self.cfg.home)
 
-    def check_skills(self, task_id: int, steps: Iterable[Step] | None = None) -> dict[str, Skill]:
-        """The skills that these steps name, by name. Raises if the task's agent lacks one. Without
-        steps, those of the task's workflow. A task without a project is checked when it starts."""
+    def check_skills(
+        self, task_id: int, steps: Iterable[Step] | None = None, agent: str | None = None
+    ) -> dict[str, Skill]:
+        """The skills that these steps name, by name. Raises if the task's agent, or the one given,
+        lacks one. Without steps, those of the task's workflow. A task without a project is checked
+        when it starts."""
         t = self.store.task(task_id)
         if steps is None:
             flow = self.files(task_id).workflows.get(t["workflow"])
@@ -277,15 +280,17 @@ class Ops:
         if not names or not t["project"]:
             return {}
         project, s = self.cfg.project(t["project"]), self.store.session(task_id)
-        agent = s["agent"] if s and s["agent"] else self.lead(t)["agent"]
+        agent = agent or (s["agent"] if s and s["agent"] else self.lead(t)["agent"])
         return {n: skills.find(n, project, agent, bool(t["cloud"])) for n in names}
 
-    def found_skills(self, task_id: int, steps: Iterable[Step]) -> dict[str, Skill]:
+    def found_skills(
+        self, task_id: int, steps: Iterable[Step], agent: str | None = None
+    ) -> dict[str, Skill]:
         """The same without those that the agent lacks, for a task that must go on."""
         found = {}
         for step in steps:
             with suppress(CabanaError):
-                found |= self.check_skills(task_id, [step])
+                found |= self.check_skills(task_id, [step], agent)
         return found
 
     def choose_workflow(self, task_id: int, name: str) -> str:
@@ -572,16 +577,19 @@ class Ops:
         standard = self.cfg.now.standard(t["project"], setting, t["lead_agent"])
         return standard | ({"model": t["lead"]} if t["lead"] else {})
 
-    def _setup(self, t) -> Project:
-        """The task's project on the task's agent. After the start that never changes, so the lead
-        and its sub-agents always run on the same one."""
+    def _setup(self, t, agent: str | None = None) -> Project:
+        """The task's project on the task's agent. After the start that changes only if you continue
+        a stopped task on another `agent`, so the lead and its sub-agents always run on the same
+        one."""
         s = self.store.session(t["id"])
         now = self.cfg.now
         if t["cloud"]:
             if t["project"] not in now.projects:
                 return now.project(t["project"])  # refuses it
             return replace(now.projects[t["project"]], harness="cursor", models=now.cloud)
-        agent = (s and s["agent"]) or t["lead_agent"]
+        if agent:
+            s = None  # a new chat, on the runner that its project names
+        agent = agent or (s and s["agent"]) or t["lead_agent"]
         if not agent:
             setting = self.files(t["id"]).setting(t["workflow"])
             agent = now.standard(t["project"], setting)["agent"]
@@ -594,11 +602,12 @@ class Ops:
         slug = re.sub(r"[^a-z0-9]+", "-", t["title"].lower()).strip("-")[:40].strip("-")
         return t["branch"] or f"cabana/T{t['id']}-{slug}".rstrip("-")
 
-    def _spawn(self, task_id: int, prompt: str) -> str:
+    def _spawn(self, task_id: int, prompt: str, agent: str | None = None) -> str:
+        """`agent` is one that the task moves to, with its standard model."""
         t = self.store.task(task_id)
-        project = self._setup(t)
+        project = self._setup(t, agent)
         branch = self.branch_name(t)
-        own = t["lead"] and t["lead_agent"] == project.harness
+        own = not agent and t["lead"] and t["lead_agent"] == project.harness
         setting = self.files(task_id).setting(t["workflow"])
         standard = self.cfg.now.standard(t["project"], setting, project.harness)["model"]
         model = t["lead"] if own else standard
@@ -612,6 +621,8 @@ class Ops:
                 self.store.set("session", s, turn_open=0)  # it reported before we got here
                 self.store.fill_model(task_id, model)
             self.store.set("task", task_id, branch=branch)
+            if agent:
+                self.store.set("task", task_id, lead=None, lead_agent=agent)
         if fast:
             try:
                 if tree := worktree_for(project.path, branch):

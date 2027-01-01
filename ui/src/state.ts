@@ -393,6 +393,8 @@ export const act = {
   },
   dismiss: (i: Item) => post(i.id, `/api/items/${i.id}/dismiss`, {}),
   resume: (i: Item) => post(i.id, `/api/tasks/${i.task}/resume`, {}, 'Resumed'),
+  continueOn: (i: Item, agent: string) =>
+    post(i.id, `/api/tasks/${i.task}/continue`, { agent }, `Continued on ${ui.server?.agents[agent] ?? agent}`),
 };
 
 /** What all projects share. Only what changes, except the default agent. */
