@@ -1,0 +1,64 @@
+"""The workflow page of the settings, in a real browser."""
+
+import json
+import re
+
+from playwright.sync_api import expect
+from test_ui import button, models_dialog, ui, w  # noqa: F401
+
+
+def opened(page):
+    dialog = models_dialog(page)
+    button(dialog, "Workflows").click()
+    return dialog
+
+
+def projects(dialog, name):
+    return dialog.get_by_role("combobox", name=f"Projects for {name}", exact=True)
+
+
+def option(page, name):
+    return page.get_by_role("option", name=re.compile(name))
+
+
+def test_choose_the_projects_of_a_workflow(w, ui):  # noqa: F811
+    w.workflow("lock-audit", projects=["website"])
+    home = w.ops.cfg.home
+    page = ui()
+    dialog = opened(page)
+    mine, simple = projects(dialog, "Lock audit"), projects(dialog, "Simple")
+    expect(mine).to_have_text("website")
+    expect(simple).to_have_text("All projects")
+    mine.click()
+    expect(option(page, "website")).to_have_attribute("aria-selected", "true")
+    option(page, "app").click()
+    expect(mine).to_have_text("website and app")
+    option(page, "All projects").click()
+    expect(mine).to_have_text("All projects")
+    assert "projects" not in (home / "workflows/lock-audit.md").read_text()
+    page.keyboard.press("Escape")
+    expect(page.get_by_role("option")).to_have_count(0)
+    simple.click()
+    option(page, "app").click()
+    expect(simple).to_have_text("app")
+    assert json.loads((home / "workflow-projects.json").read_text()) == {"simple": ["app"]}
+    option(page, "app").click()  # without any, it is for all
+    expect(simple).to_have_text("All projects")
+
+
+def test_the_page_follows_the_file(w, ui):  # noqa: F811
+    w.workflow("lock-audit", projects=["website"])
+    page = ui()
+    dialog = opened(page)
+    mine = projects(dialog, "Lock audit")
+    expect(mine).to_have_text("website")
+    w.workflow("lock-audit", projects=["app", "gone"])
+    expect(mine).to_have_text("app and gone")
+    expect(dialog.get_by_text("names projects that do not exist: gone").first).to_be_visible()
+    mine.click()
+    expect(option(page, "gone")).to_contain_text("No longer in Cabana")
+    option(page, "gone").click()
+    expect(mine).to_have_text("app")
+    page.keyboard.press("Escape")
+    button(dialog, "Close").click()
+    expect(dialog).to_have_count(0)
