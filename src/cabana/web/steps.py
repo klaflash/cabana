@@ -52,7 +52,8 @@ def plan_of(flow: Workflow, files: Catalog, now: Settings, asks_all: bool) -> li
     if alone and len(alone) == len(projects):
         out.append(box(BY_ITSELF, "Cabana", "Asks you if the work is not routine"))
     else:
-        out.append(box(YOURS, "You", f"Automatic in {some(alone)}" if alone else None))
+        yours = box(YOURS, "You", f"Automatic in {some(alone)}" if alone else None)
+        out.append(yours | {"ask": True})
     return out
 
 

@@ -242,7 +242,7 @@ export interface PlannedStep {
   who: string;
   note: string | null;
   added: boolean; // by cabana, after the steps in the file
-  ask: boolean | null;
+  ask: boolean | null; // you get a card, and the task waits for you
   optional: boolean | null;
   parts: boolean | null;
   check: string | null; // its command
