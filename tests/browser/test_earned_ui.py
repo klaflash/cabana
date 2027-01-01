@@ -3,12 +3,12 @@
 from playwright.sync_api import expect
 from test_ui import button, models_dialog, ui, w  # noqa: F401
 
-from cabana import config, earned
+from cabana import config
 from cabana.store import now
 
 
 def test_accept_the_offer_lose_it_and_remove_it(w, ui):  # noqa: F811
-    for _ in range(earned.NEEDED):
+    for _ in range(config.NEEDED):
         q = w.request_push(w.task(workflow="simple"))
         w.store.set("item", q, state="answered", answer="Approved. https://x/1", answered_at=now())
     t = w.task(workflow="simple")

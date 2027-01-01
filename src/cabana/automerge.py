@@ -21,13 +21,14 @@ RULES = {
     "revert": "a revert",
     "no_remote": "a project without GitHub or GitLab",
 }
+MERGES = {"no_remote"}  # what goes ahead unless the header says to ask. The rest asks
 SAYS = ("ask", "merge", "none")
 WHY_WORDS = 20
 
 
 @dataclass(frozen=True)
 class Rules:
-    asks: frozenset[str] = frozenset(RULES)  # the keys of the header that ask you
+    asks: frozenset[str] = frozenset(RULES) - MERGES  # the keys of the header that ask you
     text: str = ""  # your own rules, without comments
     problem: str | None = None  # the file cannot be used, so everything asks
 
@@ -42,8 +43,8 @@ def parse(path: Path) -> Rules:
     text = re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL).strip()
     if "<!--" in text:  # or its examples would count as rules
         raise CabanaError("has a comment without its closing -->.")
-    # One that the header leaves out asks.
-    return Rules(frozenset(k for k in RULES if header.get(k) != "merge"), text)
+    says = dict.fromkeys(RULES, "ask") | dict.fromkeys(MERGES, "merge") | header
+    return Rules(frozenset(k for k in RULES if says[k] == "ask"), text)
 
 
 def load(home: Path) -> Rules:
@@ -56,7 +57,9 @@ def load(home: Path) -> Rules:
             return parse(home / FILE)
         except CabanaError as e:
             said = f"{FILE} {e}"
-    return Rules(problem=f"{said} Until then, automerge asks about everything in it.")
+    return Rules(
+        frozenset(RULES), problem=f"{said} Until then, automerge asks about everything in it."
+    )
 
 
 def code(text: str, now: datetime) -> str:

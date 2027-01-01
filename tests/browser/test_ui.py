@@ -5712,7 +5712,7 @@ def test_automerge_in_the_settings(w, ui):
     page = ui()
     dialog = models_dialog(page)
     button(dialog, "Pushes").click()
-    expect(dialog.get_by_text("a revert, a project without GitHub or GitLab, and")).to_be_visible()
+    expect(dialog.get_by_text("a revert, and a message the agent has not read")).to_be_visible()
     shared = dialog.get_by_role("group", name="Routine pushes", exact=True)
     own = dialog.get_by_role("group", name="Routine pushes in app", exact=True)
     expect(button(shared, "Ask me")).to_have_attribute("aria-pressed", "true")

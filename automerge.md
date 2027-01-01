@@ -11,8 +11,8 @@ major_risk: ask
 visual: ask
 # It takes back what a finished task merged
 revert: ask
-# The project is not on GitHub or GitLab, so it merges into your local base branch
-no_remote: ask
+# The project is not on GitHub or GitLab, so it merges into your local base branch. That puts nothing online
+no_remote: merge
 
 # ######################################################################################################################
 # WARNING: with "merge" here, work goes live BEFORE you have done the steps it needs, and nothing stops to remind you.

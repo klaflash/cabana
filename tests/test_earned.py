@@ -35,7 +35,7 @@ def push(ops, workflow="simple", answer="Approved. https://x/1", project="app", 
     return q
 
 
-def approve(ops, times=earned.NEEDED, **kw):
+def approve(ops, times=config.NEEDED, **kw):
     for _ in range(times):
         push(ops, **kw)
 
@@ -49,10 +49,10 @@ def mine(ops):
 
 
 def test_it_is_offered_after_enough_approvals_in_a_row(saved):
-    approve(saved, earned.NEEDED - 1)
+    approve(saved, config.NEEDED - 1)
     assert offer(saved) is None
     push(saved, answer="Merged into main as abc1234.")
-    assert offer(saved) == earned.NEEDED
+    assert offer(saved) == config.NEEDED
     assert offer(saved, workflow="complex") is None
     assert offer(saved, repo="web") is None  # the push is for another project
     push(saved, answer="Use a button.")
@@ -63,7 +63,7 @@ def test_it_is_offered_after_enough_approvals_in_a_row(saved):
     "payload", [{"automatic": True}, {"approved_as": 3}, {"reverts": True}, {"repo": "web"}]
 )
 def test_these_approvals_do_not_count(saved, payload):
-    approve(saved, earned.NEEDED - 1)
+    approve(saved, config.NEEDED - 1)
     push(saved, **payload)
     assert offer(saved) is None
 
@@ -71,7 +71,7 @@ def test_these_approvals_do_not_count(saved, payload):
 def test_what_cabana_sent_back_does_not_count_against_it(saved):
     approve(saved)
     push(saved, answer="The branch moved.", by_cabana=True)
-    assert offer(saved) == earned.NEEDED
+    assert offer(saved) == config.NEEDED
 
 
 def test_no_offer_where_a_setting_decides(saved):
@@ -90,11 +90,26 @@ def test_no_offer_where_a_setting_decides(saved):
     assert earned.offered(saved, item) is None  # with a mistake in it, everything asks
 
 
-def test_no_offer_if_every_push_would_still_ask(saved):
+def test_a_local_project_gets_the_offer_unless_every_push_would_still_ask(saved):
     approve(saved, local="main")
-    assert offer(saved, local="main") is None
-    (saved.cfg.home / "automerge.md").write_text("---\nno_remote: merge\n---\n")
     assert offer(saved, local="main")
+    (saved.cfg.home / "automerge.md").write_text("---\nno_remote: ask\n---\n")
+    assert offer(saved, local="main") is None
+
+
+def test_you_can_set_how_many_approvals_it_takes(saved):
+    file = saved.cfg.home / "config.toml"
+    text = file.read_text()
+    file.write_text(text + "\n[push]\nautomerge_after = 3\n")
+    saved.cfg.reload()
+    approve(saved, 2)
+    assert offer(saved) is None
+    push(saved)
+    assert offer(saved) == 3
+    for bad in ("0", "true", '"3"'):
+        file.write_text(text + f"\n[push]\nautomerge_after = {bad}\n")
+        with pytest.raises(CabanaError, match="automerge_after"):
+            config.load(saved.cfg.home)
 
 
 def test_accepting_counts_from_the_next_push(saved, task, tree, host):
@@ -149,7 +164,7 @@ def test_a_commit_after_the_request_does_not_end_it(saved, task, tree, host):
 
 
 def test_a_revert_ends_it(saved):
-    approve(saved, earned.NEEDED - 1)
+    approve(saved, config.NEEDED - 1)
     q = push(saved)
     t = saved.store.item(q)["task_id"]
     merged = json.dumps({"state": "merged", "checks": "passed"})
@@ -191,7 +206,7 @@ def test_the_page(saved, sup):
     approve(saved)
     q = push(saved, answer=None)
     [card] = view(saved, sup)["items"]
-    assert card["earned"] == earned.NEEDED
+    assert card["earned"] == config.NEEDED
     out = client.post(f"/api/items/{q}/automerge", json={"accept": True}).json()
     assert out["items"][0]["earned"] is None
     assert client.get("/api/settings").json()["automerge"]["workflows"] == {"app": ["simple"]}

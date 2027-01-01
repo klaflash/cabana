@@ -11,7 +11,6 @@ from cabana.store import automatic
 if TYPE_CHECKING:
     from cabana.ops import Ops
 
-NEEDED = 10  # approvals in a row
 OFFER = "automerge_offer"  # the event that holds your answer. The count starts again after it
 
 
@@ -38,7 +37,7 @@ def offered(ops: "Ops", item) -> int | None:
     if rules.problem or (local and "no_remote" in rules.asks):
         return None
     count = ops.store.approved_in_a_row(name, workflow)
-    return count if count >= NEEDED else None
+    return count if count >= now.automerge_after else None
 
 
 def answer(ops: "Ops", item_id: int, accept: bool) -> None:

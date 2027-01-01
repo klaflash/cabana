@@ -32,6 +32,8 @@ quick  = "grok-4.7@low"
 # in a project lists the workflows that merge by themselves there. The cards offer that.
 [push]
 automerge = false
+# How many approvals in a row without changes it takes until a card offers to automerge a workflow.
+automerge_after = 10
 
 # Projects are added by "Add project" on the page or `cabana project add NAME PATH`.
 # Change agents and models under "Models" in the app, or here. Both take effect within seconds.

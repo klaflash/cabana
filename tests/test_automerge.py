@@ -60,9 +60,12 @@ def test_these_still_ask(ops, task, tree, remote, host, tmp_path, changes):
     assert not pushed(remote, ops, task)
 
 
-def test_without_a_remote_it_asks(ops, task, tree, repo, host):
-    turn_on(ops, task)
+def test_without_a_remote_it_follows_your_setting(ops, task, tree, repo, host):
     sh("git", "remote", "remove", "origin", cwd=repo)
+    assert not automatic(ops.store.item(ops.request_push(task, request())))
+    turn_on(ops, task)
+    assert automatic(ops.store.item(ops.request_push(task, request())))
+    (ops.cfg.home / automerge.FILE).write_text("---\nno_remote: ask\n---\n")
     item = ops.store.item(ops.request_push(task, request()))
     assert not automatic(item)
     assert "without GitHub or GitLab" in json.loads(item["payload"])["review_reason"]
@@ -132,11 +135,12 @@ def test_a_broken_file_asks_and_says_so(ops, task, tree, host, header, text, say
     assert says in seen["problem"] and seen["asks"] == list(automerge.RULES.values())
 
 
-def test_the_shipped_file_asks_about_everything(tmp_path):
+def test_the_shipped_file_says_what_goes_without_it(tmp_path):
     assert automerge.FILE in workflows.install(tmp_path)
     assert automerge.load(tmp_path) == automerge.Rules()  # its examples are no rules
     header, _ = workflows.read(tmp_path / automerge.FILE)
-    assert header == dict.fromkeys(header, "ask") and set(header) == set(automerge.RULES)
+    asks = {rule for rule, says in header.items() if says == "ask"}
+    assert asks == automerge.Rules().asks and set(header) == set(automerge.RULES)
 
 
 def test_the_old_file_goes_unless_you_changed_it(tmp_path):

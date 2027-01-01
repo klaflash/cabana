@@ -118,6 +118,9 @@ class Project:
 NOWHERE = Path("/this project is not on this computer")  # the path of such a project
 
 
+NEEDED = 10  # approvals in a row until a card offers automerge (earned.py)
+
+
 @dataclass(frozen=True)
 class Settings:
     """What config.toml says at one moment. Its agents and models belong together."""
@@ -131,6 +134,7 @@ class Settings:
     quick: dict[str, str] = field(default_factory=lambda: dict(QUICK))  # by agent
     cloud: dict[str, str] = field(default_factory=lambda: dict(CLOUD))  # by role, and "quick"
     automerge: bool = False  # routine pushes merge without asking you
+    automerge_after: int = NEEDED
 
     def automerge_for(self, project: str, workflow: str | None = None) -> bool:
         p = self.projects[project]
@@ -297,6 +301,9 @@ def parse(home: Path, text: str) -> Config:
         for x in (automerge, *(p.automerge for p in projects.values() if p.automerge is not None)):
             if not isinstance(x, bool):
                 raise TypeError(f"automerge must be true or false, not {x!r}")
+        after = raw.get("push", {}).get("automerge_after", NEEDED)
+        if type(after) is not int or after < 1:
+            raise TypeError(f"automerge_after must be a whole number from 1, not {after!r}")
         port = raw.get("server", {}).get("port", 4317)
     # expanduser raises RuntimeError for a user that does not exist
     except (ValueError, KeyError, TypeError, AttributeError, RuntimeError) as e:
@@ -338,6 +345,7 @@ def parse(home: Path, text: str) -> Config:
         quick=quick,
         cloud=cloud,
         automerge=automerge,
+        automerge_after=after,
     )
     return Config(home, now, port)
 
