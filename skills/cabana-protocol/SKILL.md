@@ -313,6 +313,9 @@ Three optional fields:
 - `"before_merge": "..."`: the exact steps the user must do before the merge, such as applying a
   database migration. The merge then waits for them. Without a remote, the user does them before
   approving. The card shows them, so do not repeat them in the brief or risks. Use it only for such steps, not for "please test".
+  The user knows only the main checkout, which does not have your changes yet. So start every `sh` block with `cd`
+  and the full path of the folder, usually your worktree, and give every command it takes from there, such as
+  linking the project or copying a file Git ignores. Say what they should see when it worked.
 - `"description_extra": "Ticket: ABC-12"`: text that the project requires in the description, exactly as it must
   appear there, with `\n` between lines. It comes after the brief and the risks and has no word limit. The card shows it
   only when opened, so anything the user must know goes in the brief or risks. Leave it out if nothing is required.

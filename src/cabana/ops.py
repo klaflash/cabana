@@ -226,6 +226,18 @@ def checks_name(projects: Iterable[Project], gated: bool) -> str | None:
     return "Run checks" if gated else None
 
 
+def lacks_folder(steps: str) -> bool:
+    """Whether a block of commands for the user does not say first where to run it."""
+    for block in re.findall(
+        r"^\s*```(?:sh|bash|zsh|shell)\s*\n(.*?)^\s*```", steps, re.MULTILINE | re.DOTALL
+    ):
+        lines = [x.strip() for x in block.splitlines()]
+        first = next((x for x in lines if x and not x.startswith("#")), "")
+        if not re.match(r"cd [\"']?[/~]", first):
+            return True
+    return False
+
+
 class Ops:
     def __init__(self, cfg: Config, store: Store, runner: Runner, cloud: CursorCloud | None = None):
         self.cfg, self.store, self.runner = cfg, store, runner
@@ -2631,6 +2643,13 @@ class Ops:
             judged = automerge.load(self.cfg.home).text
             ruling = automerge.verdict(judged, name, q.get("automerge")) if judged else None
         with self._tree(t, q) as tree:
+            if not t["cloud"] and lacks_folder(before_merge):
+                raise CabanaError(
+                    "Push request rejected: in before_merge, start every `sh` block with `cd` and the "
+                    f"full path of the folder it runs in. The work is in {tree}. The user does not know "
+                    "that folder, and the main checkout does not have your changes. Add every other "
+                    "command it takes there too, such as linking or logging in."
+                )
             self._clean(tree, "Commit or remove it, then retry", REJECTED)
             commit = self._head(tree)
             alone = local.no_remote(project.path)

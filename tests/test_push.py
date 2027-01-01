@@ -449,6 +449,32 @@ def test_approval_decides_who_merges(ops, task, tree, remote, host, sup, steps, 
     assert json.loads(ops.store.item(q)["payload"])["auto"] is auto
 
 
+@pytest.mark.parametrize(
+    "steps",
+    [
+        "Apply it:\n\n```sh\nmigrate --remote\n```",
+        "```sh\ncd /a\nx\n```\nThen:\n```bash\n# go\ny\n```",
+    ],
+)
+def test_commands_before_a_merge_must_say_where_to_run(ops, task, tree, steps):
+    with pytest.raises(CabanaError, match="start every `sh` block with `cd`") as e:
+        ops.request_push(task, request(before_merge=steps))
+    assert str(tree) in str(e.value)
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        "```sh\n# first\ncd /a/b\nmigrate\n```",
+        '```sh\ncd "~/a b" && migrate\n```',
+        "Set `KEY` on the server.",
+        "```sql\nselect 1;\n```",
+    ],
+)
+def test_these_steps_before_a_merge_are_fine(ops, task, tree, steps):
+    assert ops.request_push(task, request(before_merge=steps))
+
+
 def test_push_request_can_show_a_picture(ops, task, tree, sup, tmp_path):
     shot = tmp_path / "shot.png"
     shot.write_bytes(b"png")
