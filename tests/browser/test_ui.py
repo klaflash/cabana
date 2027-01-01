@@ -1994,7 +1994,7 @@ def test_a_folded_project_counts_every_unfinished_task(w, ui):
     fold.click()
     for label in ("1 needs you", "2 stopped, blocked or retrying"):
         expect(bar.get_by_title(label)).to_be_visible()
-    button(bar, "Paused").click()
+    button(bar, "Waiting").click()
     expect(bar.get_by_role("link", name="Waiting")).to_be_visible()  # each tab folds its own
     fold.click()
     expect(bar.get_by_title("1 idle or waiting")).to_be_visible()
@@ -2029,9 +2029,9 @@ def test_the_tab_follows_the_open_task(w, ui):
     expect(active).to_have_text("Active 2")
     expect(backlog).to_have_text("Backlog 0")
     expect(active).to_have_attribute("aria-pressed", "true")
-    button(bar, "Paused").click()
+    button(bar, "Waiting").click()
     w.ops.close(late, "waiting", "vendor", force=True)
-    expect(button(bar, "Paused")).to_have_text("Paused 1")
+    expect(button(bar, "Waiting")).to_have_text("Waiting 1")
     expect(bar.get_by_role("link", name="Later")).to_contain_text("Waiting: vendor")
     backlog.click()  # another tab than the task's stays
     w.ops.close(late, "blocked", "a key", force=True)
@@ -2053,7 +2053,7 @@ def test_the_search_icon_of_a_project_searches_it(w, ui):
     bar = page.get_by_role("form", name="Search or start a task")
     tagged(bar, "app")
     focused(page, bar.get_by_label("Search or describe a task"))
-    for group in ("Active · 1", "Paused · 1", "Backlog · 12", "Completed · 1"):
+    for group in ("Active · 1", "Waiting · 1", "Backlog · 12", "Completed · 1"):
         expect(bar.get_by_text(group)).to_have_count(1)
     rows = bar.get_by_role("option")
     expect(rows).to_have_count(16)  # Completed starts open, below the rest
@@ -3870,7 +3870,7 @@ def test_no_links_yet(w, ui):
 def test_empty_sidebar_drawings(w, ui):
     page = ui("#links")
     drawer = dock(page)
-    for tab in ("Active", "Paused", "Backlog"):
+    for tab in ("Active", "Waiting", "Backlog"):
         button(drawer, tab).click()
         expect(drawer.locator(f'[data-sidebar-sketch="{tab.lower()}"]')).to_be_visible()
     page.mouse.move(800, 400)

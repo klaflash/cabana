@@ -638,7 +638,7 @@ function Chain({ f }: Frame) {
   );
 }
 
-const sidebarDrawings = { active: Ledge, paused: Belt, backlog: Notepad };
+const sidebarDrawings = { active: Ledge, waiting: Belt, backlog: Notepad };
 
 export function SidebarSketch({ tab }: { tab: keyof typeof sidebarDrawings }) {
   const ref = useRef<SVGSVGElement>(null);

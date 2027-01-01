@@ -38,7 +38,7 @@ interface Ui {
   drafts: Record<Key, string>;
   edits: Record<number, string | undefined>; // by task, its text while you change it
   busy: ReadonlySet<Key>;
-  shut: ReadonlySet<string>; // projects folded in the sidebar, like "paused/app"
+  shut: ReadonlySet<string>; // projects folded in the sidebar, like "waiting/app"
   flippedSections: ReadonlySet<string>; // on a task page, opened or closed by you
   sizes: Record<string, { width: number; height: number }>; // what each mockup frame reported
   linksTab: string | null; // the one you used last

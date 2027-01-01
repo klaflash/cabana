@@ -5,18 +5,18 @@ import type { Status, Task } from '@/api';
 import type { MarkName } from '@/components/icons';
 import { byNeed, isOver, type Tone } from '@/format';
 
-export type Tab = 'active' | 'paused' | 'backlog';
+export type Tab = 'active' | 'waiting' | 'backlog';
 export const TABS: [Tab, string][] = [
   ['active', 'Active'],
-  ['paused', 'Paused'],
+  ['waiting', 'Waiting'],
   ['backlog', 'Backlog'],
 ];
 
 /** The tab of an unfinished task. Blocked ones are active, because they need you to unblock them. */
 export function tabOf(t: Task): Tab {
   if (t.card) return 'active';
-  if (t.status === 'idle') return t.line === 'Not started' ? 'backlog' : 'paused';
-  return t.status === 'waiting' ? 'paused' : 'active';
+  if (t.status === 'idle') return t.line === 'Not started' ? 'backlog' : 'waiting';
+  return t.status === 'waiting' ? 'waiting' : 'active';
 }
 
 type Look = { icon: MarkName; tone: Tone; order: number };
