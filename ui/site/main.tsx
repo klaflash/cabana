@@ -6,12 +6,12 @@ import { Robot } from '@/components/robot';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog';
 import { FullLogo, Wordmark, WordmarkGrain } from '@/components/wordmark';
-import prompt from './prompt.md?raw';
+import install from './install.md?raw';
 import day from './art/day.jpg';
 import dusk from './art/dusk.jpg';
 import './site.css';
 
-const instruction = prompt.trim();
+const prompt = 'Install Cabana on this Mac by running this and following the steps it prints: curl -fsSL https://cabana.work/install.md';
 const agents = 'Claude Code, Codex or Cursor';
 const steps = [
   ['Copy the install prompt.', 'You’ll need a Mac and a subscription to ' + agents + '.'],
@@ -28,14 +28,14 @@ function Apple() {
   );
 }
 
-// The static prompt uses paragraphs, a numbered list, and inline code.
-function PromptText() {
+// The steps use paragraphs, a numbered list, and inline code.
+function Steps() {
   function inline(line: string) {
     return line.split('`').map((part, i) => i % 2 ? <code key={i}>{part}</code> : part);
   }
   return (
     <div className="md">
-      {instruction.split(/\n\n+/).map((block, i) =>
+      {install.trim().split(/\n\n+/).map((block, i) =>
         /^1\. /.test(block) ? (
           <ol key={i}>
             {block.split('\n').map((line, j) => <li key={j}>{inline(line.replace(/^\d+\. /, ''))}</li>)}
@@ -58,7 +58,7 @@ function Install({ copyOnly = false }: { copyOnly?: boolean }) {
 
   async function copy() {
     try {
-      await navigator.clipboard.writeText(instruction);
+      await navigator.clipboard.writeText(prompt);
       setResult('copied');
       navigator.sendBeacon('/copied');  // counted in worker.ts
     } catch {
@@ -97,11 +97,13 @@ function Install({ copyOnly = false }: { copyOnly?: boolean }) {
               </button>
             </header>
             {result === 'manual' ? (
-              <textarea ref={source} autoFocus onFocus={e => e.currentTarget.select()} readOnly aria-label="Install prompt source" value={instruction}
-                className="min-h-0 w-full resize-none px-6 pb-5 font-serif text-read max-sm:px-4" rows={16} />
+              <textarea ref={source} autoFocus onFocus={e => e.currentTarget.select()} readOnly aria-label="Install prompt source" value={prompt}
+                className="min-h-0 w-full resize-none px-6 pb-5 font-serif text-read max-sm:px-4" rows={4} />
             ) : (
               <div tabIndex={0} aria-label="Prompt instructions" className="overflow-y-auto overscroll-contain px-6 pb-5 max-sm:px-4">
-                <PromptText />
+                <p className="rounded-lg border px-4 py-3 font-mono text-sm break-words">{prompt}</p>
+                <p className="mt-5 mb-3 text-sm text-muted-foreground">Your agent downloads these steps and follows them:</p>
+                <Steps />
               </div>
             )}
             <DialogFooter className="mt-0 shrink-0 items-center border-t px-6 py-3.5 max-sm:px-4">

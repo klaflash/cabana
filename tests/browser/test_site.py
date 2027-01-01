@@ -13,7 +13,11 @@ from playwright.sync_api import expect
 from cabana.config import REPO
 
 UI = REPO / "ui"
-PROMPT = (UI / "site/prompt.md").read_text().strip()
+STEPS = (UI / "site/install.md").read_text()
+PROMPT = (
+    "Install Cabana on this Mac by running this and following the steps it prints: "
+    "curl -fsSL https://cabana.work/install.md"
+)
 
 
 @pytest.fixture
@@ -56,9 +60,9 @@ def test_the_prompt_can_be_read_and_copied_in_a_window(site, page):
     page.goto(site)
     page.get_by_role("button", name="View prompt").click()
     window = page.get_by_role("dialog", name="Install prompt")
-    expect(window.get_by_label("Prompt instructions")).to_contain_text(
-        "Install Cabana on this Mac."
-    )
+    shown = window.get_by_label("Prompt instructions")
+    expect(shown).to_contain_text(PROMPT)
+    expect(shown).to_contain_text("Check that this is a Mac.")
     window.get_by_role("button", name="Copy install prompt").click()
     expect(window.get_by_role("button", name="Prompt copied")).to_be_visible()
     assert page.evaluate("navigator.clipboard.readText()") == PROMPT
@@ -73,8 +77,13 @@ def test_a_blocked_copy_selects_the_prompt(site, page):
     assert source.evaluate("e => e.value.slice(e.selectionStart, e.selectionEnd)") == PROMPT
 
 
-def test_the_prompt_names_files_that_exist():
-    files = re.findall(r"~/cabana/([\w./-]+\w)", PROMPT)
+def test_the_steps_are_at_the_address_in_the_prompt(site, page):
+    found = page.request.get(f"{site}/{PROMPT.rpartition('/')[2]}")
+    assert found.ok and found.text() == STEPS
+
+
+def test_the_steps_name_files_that_exist():
+    files = re.findall(r"~/cabana/([\w./-]+\w)", STEPS)
     assert files and all((REPO / f).is_file() for f in files)
 
 
