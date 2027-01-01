@@ -24,6 +24,7 @@ from cabana import (
     automerge,
     cloud,
     config,
+    notify,
     onboard,
     projects,
     prompts,
@@ -1256,6 +1257,15 @@ def create_app(supervisor: Supervisor) -> FastAPI:
     def set_workflow(body: WorkflowProjects, task: int | None = None):
         cfg.reload()
         workflows.save_projects(cfg.home, body.workflow, body.projects, cfg.projects)
+        with opened() as ops:
+            return shown(ops, task)
+
+    @app.post("/api/settings/workflows/open")
+    def open_workflows(task: int | None = None):
+        folder = cfg.home / "workflows"
+        folder.mkdir(parents=True, exist_ok=True)
+        if problem := notify.attempt(["open", str(folder)]):
+            raise CabanaError(f"Could not open the folder. {problem}")
         with opened() as ops:
             return shown(ops, task)
 

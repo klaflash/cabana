@@ -6,6 +6,8 @@ import re
 from playwright.sync_api import expect
 from test_ui import button, models_dialog, ui, w  # noqa: F401
 
+from cabana import notify
+
 
 def opened(page):
     dialog = models_dialog(page)
@@ -62,3 +64,13 @@ def test_the_page_follows_the_file(w, ui):  # noqa: F811
     page.keyboard.press("Escape")
     button(dialog, "Close").click()
     expect(dialog).to_have_count(0)
+
+
+def test_open_the_folder(w, ui, monkeypatch):  # noqa: F811
+    ran = []
+    monkeypatch.setattr(notify, "attempt", lambda cmd: ran.append(cmd))
+    dialog = opened(ui())
+    with dialog.page.expect_response("**/api/settings/workflows/open*") as got:
+        button(dialog, "~/.cabana/workflows").click()
+    assert got.value.ok
+    assert ran == [["open", str(w.ops.cfg.home / "workflows")]]

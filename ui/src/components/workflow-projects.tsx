@@ -2,7 +2,7 @@ import type { Workflow } from '@/api';
 import { Combobox, ComboboxContent, ComboboxItem, ComboboxTrigger } from '@/components/ui/combobox';
 import { ItemNote } from '@/components/ui/select';
 import { matches } from '@/format';
-import { saveWorkflowProjects, useUi } from '@/state';
+import { openWorkflows, saveWorkflowProjects, useUi } from '@/state';
 
 const ALL = '*'; // never the name of a project
 const LIST = new Intl.ListFormat('en-US');
@@ -14,8 +14,11 @@ export function WorkflowProjects() {
   return (
     <>
       <p className="text-sm/5 text-muted-foreground">
-        Choose which projects can use each workflow. Changes count from the next task you start. Edit everything else in{' '}
-        <code className="font-mono text-xs">~/.cabana/workflows</code>.
+        Choose which projects can use each workflow. Changes count from the next task you start. Edit the rest, or add your own, in{' '}
+        <button type="button" className="font-mono text-xs text-foreground underline underline-offset-3" onClick={() => void openWorkflows()}>
+          ~/.cabana/workflows
+        </button>
+        .
       </p>
       {problems.map((says) => (
         <p key={says} role="status" className="text-sm/5 text-pretty wrap-anywhere text-bad">{says}</p>

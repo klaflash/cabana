@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from test_steps import sup  # noqa: F401
 from test_workflows import HOST, put, with_app
 
-from cabana import workflows
+from cabana import notify, workflows
 from cabana.config import CabanaError
 from cabana.web.app import create_app
 from cabana.workflows import Catalog, save_projects, with_projects
@@ -159,3 +159,14 @@ def test_the_api(ops, repo, sup):  # noqa: F811
             assert {w["name"]: w["projects"] for w in out["workflows"]}[name] == ["app"]
         bad = c.post("/api/settings/workflow", json={"workflow": "mine", "projects": ["x"]})
         assert bad.status_code == 409 and "Unknown project" in bad.text
+
+
+def test_open_the_folder(ops, sup, monkeypatch):  # noqa: F811
+    ran, problems = [], [None, "open: exit 1"]
+    monkeypatch.setattr(notify, "attempt", lambda cmd: ran.append(cmd) or problems.pop(0))
+    with TestClient(create_app(sup), base_url=HOST, headers={"Origin": HOST}) as c:
+        assert "workflows" in c.post("/api/settings/workflows/open").json()
+        bad = c.post("/api/settings/workflows/open")
+    assert ran == [["open", str(ops.cfg.home / "workflows")]] * 2
+    assert (ops.cfg.home / "workflows").is_dir()
+    assert bad.status_code == 409 and "open: exit 1" in bad.text
