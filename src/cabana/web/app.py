@@ -663,6 +663,13 @@ def view_settings(now: Settings, home: Path) -> dict:
     }
 
 
+def settings_of(ops: Ops) -> dict:
+    """The settings, and which workflows could have automerge turned on."""
+    out = view_settings(ops.cfg.now, ops.cfg.home)
+    out["automerge"]["available"] = earned.available(ops)
+    return out
+
+
 def view(
     ops: Ops,
     supervisor: Supervisor,
@@ -875,6 +882,7 @@ class Automerge(BaseModel):
 class Earned(BaseModel):
     project: str
     workflow: str
+    on: bool
 
 
 class Offer(BaseModel):
@@ -1109,7 +1117,7 @@ def create_app(supervisor: Supervisor) -> FastAPI:
     def approve(item_id: int, task: int | None = None):
         with opened() as ops:
             ops.approve(item_id)
-            return shown(ops, task)
+            return shown(ops, task) | {"reached": earned.reached(ops, item_id)}
 
     @app.post("/api/items/{item_id}/finish")
     def finish(item_id: int, task: int | None = None):
@@ -1313,7 +1321,8 @@ def create_app(supervisor: Supervisor) -> FastAPI:
     @app.get("/api/settings")
     def settings():
         cfg.reload()
-        return view_settings(cfg.now, cfg.home)
+        with opened() as ops:
+            return settings_of(ops)
 
     # Before the next one, which would take "cloud" for an agent.
     @app.get("/api/models/cloud")
@@ -1330,21 +1339,25 @@ def create_app(supervisor: Supervisor) -> FastAPI:
         save_all(cfg.home, body.agent, body.models, body.quick, body.cloud)
         cfg.reload()
         with opened() as ops:
-            return shown(ops, task) | {"settings": view_settings(cfg.now, cfg.home)}
+            return shown(ops, task) | {"settings": settings_of(ops)}
 
     @app.post("/api/settings/automerge")
     def set_automerge(body: Automerge, task: int | None = None):
         save_automerge(cfg.home, body.project, body.value)
         cfg.reload()
         with opened() as ops:
-            return shown(ops, task) | {"settings": view_settings(cfg.now, cfg.home)}
+            return shown(ops, task) | {"settings": settings_of(ops)}
 
-    @app.post("/api/settings/automerge/remove")
-    def remove_earned(body: Earned, task: int | None = None):
-        save_earned(cfg.home, body.project, body.workflow, False)
+    @app.post("/api/settings/automerge/workflow")
+    def set_earned(body: Earned, task: int | None = None):
         cfg.reload()
         with opened() as ops:
-            return shown(ops, task) | {"settings": view_settings(cfg.now, cfg.home)}
+            if body.on:
+                earned.accept(ops, body.project, body.workflow)
+            else:
+                save_earned(cfg.home, body.project, body.workflow, False)
+                cfg.reload()
+            return shown(ops, task) | {"settings": settings_of(ops)}
 
     @app.post("/api/settings/workflow")
     def set_workflow(body: WorkflowProjects, task: int | None = None):
@@ -1367,7 +1380,7 @@ def create_app(supervisor: Supervisor) -> FastAPI:
         save_models(cfg.home, body.project, body.agent, body.models, body.runner)
         cfg.reload()
         with opened() as ops:
-            return shown(ops, task) | {"settings": view_settings(cfg.now, cfg.home)}
+            return shown(ops, task) | {"settings": settings_of(ops)}
 
     @app.get("/api/repositories")
     def repositories():

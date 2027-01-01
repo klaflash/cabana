@@ -33,3 +33,20 @@ def test_accept_the_offer_lose_it_and_remove_it(w, ui):  # noqa: F811
     button(page.get_by_role("main"), "Request changes").click()
     expect(page.get_by_text("Automerge is off for Simple in app")).to_be_visible()
     assert w.ops.cfg.now.projects["app"].automerge_workflows == []
+
+
+def test_turn_it_on_in_the_settings_after_the_last_approval(w, ui):  # noqa: F811
+    for _ in range(config.NEEDED - 1):
+        q = w.request_push(w.task(workflow="simple"))
+        w.store.set("item", q, state="answered", answer="Approved. https://x/1", answered_at=now())
+    t = w.task(workflow="simple")
+    w.request_push(t)
+    page = ui(f"#task/{t}")
+    button(page.get_by_role("main"), "Merge into main").click()
+    expect(page.get_by_text("Settings > Pushes can now automerge Simple in app")).to_be_visible()
+    dialog = models_dialog(page)
+    button(dialog, "Pushes").click()
+    expect(dialog.get_by_text("Simple: 10 approved in a row")).to_be_visible()
+    button(dialog, "Automerge simple in app").click()
+    expect(dialog.get_by_text("Simple merges by itself")).to_be_visible()
+    assert w.ops.cfg.now.projects["app"].automerge_workflows == ["simple"]

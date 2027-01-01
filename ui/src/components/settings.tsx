@@ -27,7 +27,7 @@ import { WorkflowProjects } from '@/components/workflow-projects';
 import { labelOf, matches } from '@/format';
 import { effortName, split } from '@/models';
 import { commandOf } from '@/spoken';
-import { loadModels, removeEarned, saveAutomerge, saveModels, saveProject, set, useUi } from '@/state';
+import { loadModels, saveAutomerge, saveEarned, saveModels, saveProject, set, useUi } from '@/state';
 
 const ROLES: [Role, string, string][] = [
   ['lead', 'Lead', 'Runs the task'],
@@ -100,8 +100,8 @@ function Pushes() {
     const out = await saveAutomerge(project, value === 'null' ? null : value === 'true');
     if (out?.settings) setSaved(out.settings.automerge);
   };
-  const remove = async (project: string, workflow: string) => {
-    const out = await removeEarned(project, workflow);
+  const turn = async (project: string, workflow: string, on: boolean) => {
+    const out = await saveEarned(project, workflow, on);
     if (out?.settings) setSaved(out.settings.automerge);
   };
   // A setting for all workflows decides before these.
@@ -147,8 +147,18 @@ function Pushes() {
                 {earned(name).map((w) => (
                   <div key={w} className="flex items-center justify-between gap-3 px-1">
                     <span className="wrap-anywhere">{server ? labelOf(server, w) : w} merges by itself</span>
-                    <Button variant="quiet" aria-label={`Remove ${w} in ${name}`} onClick={() => void remove(name, w)}>
+                    <Button variant="quiet" aria-label={`Remove ${w} in ${name}`} onClick={() => void turn(name, w, false)}>
                       Remove
+                    </Button>
+                  </div>
+                ))}
+                {Object.entries(saved.available[name] ?? {}).map(([w, count]) => (
+                  <div key={w} className="flex items-center justify-between gap-3 px-1">
+                    <span className="text-muted-foreground wrap-anywhere">
+                      {server ? labelOf(server, w) : w}: {count} approved in a row
+                    </span>
+                    <Button variant="quiet" aria-label={`Automerge ${w} in ${name}`} onClick={() => void turn(name, w, true)}>
+                      Automerge
                     </Button>
                   </div>
                 ))}

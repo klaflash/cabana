@@ -821,6 +821,16 @@ class Store:
         )
         return row["n"]
 
+    def pushed_by(self, project: str) -> dict[str, int]:
+        """The workflows whose push requests in a project you answered, each with its last task."""
+        rows = self.all(
+            "SELECT workflow, max(task_id) AS task FROM item JOIN task ON task.id = item.task_id "
+            "WHERE kind = 'push' AND item.state = 'answered' AND workflow IS NOT NULL "
+            "AND coalesce(json_extract(payload, '$.repo'), project) = ? GROUP BY workflow",
+            project,
+        )
+        return {r["workflow"]: r["task"] for r in rows}
+
     def merges(self) -> int:
         """How many push requests are merged, by the rule of `revert.merged_pushes`."""
         last = f"SELECT max(id) FROM item WHERE task_id = task.id AND {SHIPPED}"

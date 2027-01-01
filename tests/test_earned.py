@@ -214,5 +214,32 @@ def test_the_page(saved, sup):
     assert out["lost"] == [{"project": "app", "workflow": "simple"}]
     config.save_earned(saved.cfg.home, "app", "simple", True)
     body = {"project": "app", "workflow": "simple"}
-    out = client.post("/api/settings/automerge/remove", json=body).json()
+    url = "/api/settings/automerge/workflow"
+    out = client.post(url, json=body | {"on": False}).json()
     assert out["settings"]["automerge"]["workflows"] == {"app": []}
+    assert client.post(url, json=body | {"on": True}).status_code == 409  # not earned again yet
+
+
+def test_the_settings_offer_it_without_a_card(saved, sup):
+    client = TestClient(create_app(sup), base_url=HOST, headers={"origin": HOST})
+    (saved.cfg.home / "automerge.md").write_text("---\nno_remote: ask\n---\n")
+    approve(saved)
+    approve(saved, 2, workflow="complex")
+    approve(saved, workflow="gone")  # its file no longer exists
+    assert earned.available(saved) == {"app": {}}  # it has no remote, so each would still ask
+    (saved.cfg.home / "automerge.md").unlink()
+    got = client.get("/api/settings").json()["automerge"]
+    assert got["available"] == {"app": {"simple": config.NEEDED}}
+    body = {"project": "app", "workflow": "simple", "on": True}
+    got = client.post("/api/settings/automerge/workflow", json=body).json()["settings"]["automerge"]
+    assert (got["workflows"], got["available"]) == ({"app": ["simple"]}, {"app": {}})
+
+
+def test_the_approval_that_reaches_the_count_says_so(saved, sup, task, tree, remote, host):
+    client = TestClient(create_app(sup), base_url=HOST, headers={"origin": HOST})
+    saved.store.set("task", task, workflow="simple")
+    approve(saved, config.NEEDED - 1)
+    q = saved.request_push(task, request())
+    out = client.post(f"/api/items/{q}/approve").json()
+    assert out["reached"] == {"project": "app", "workflow": "simple"}
+    assert earned.reached(saved, push(saved)) is None  # only once

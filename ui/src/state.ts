@@ -395,13 +395,16 @@ export const act = {
   },
   async approve(i: Item) {
     const { local, more, before_merge, testing } = i.push!;
-    if (!(await post(i.id, `/api/items/${i.id}/approve`, {}))) return;
+    const out = await post(i.id, `/api/items/${i.id}/approve`, {});
+    if (!out) return;
+    const { reached } = out;
+    const tip = reached ? `. Settings > Pushes can now automerge ${labelOf(out, reached.workflow)} in ${reached.project}` : '';
     if (testing || !local) react('acknowledging'); // a local merge has its own
     // The page can be a moment behind, and the message is then only less exact.
     if (testing) return say('Approved, goes on once the tests pass');
     // A local merge is done at once, so there is nothing to undo.
-    if (local) say(`Merged into ${local}, ${more ? 'the agent goes on' : 'task done'}`);
-    else say(before_merge ? 'Pushed, PR open' : 'Pushed, merges when checks pass', undoOf(i.id));
+    if (local) say(`Merged into ${local}, ${more ? 'the agent goes on' : 'task done'}${tip}`);
+    else say(`${before_merge ? 'Pushed, PR open' : 'Pushed, merges when checks pass'}${tip}`, undoOf(i.id));
   },
   /** Your answer to a card's offer to automerge its workflow. */
   offer: (i: Item, accept: boolean) =>
@@ -440,9 +443,9 @@ export const dismissLimit = ({ agent, model }: Lead) => post('limit', '/api/limi
 /** Whether routine pushes merge without asking. Without a project, in all of them. */
 export const saveAutomerge = (project: string | null, value: boolean | null) =>
   post('settings', '/api/settings/automerge', { project, value }, 'Saved');
-/** A workflow that earned automerge in a project asks again. */
-export const removeEarned = (project: string, workflow: string) =>
-  post('settings', '/api/settings/automerge/remove', { project, workflow }, 'Removed');
+/** Whether routine pushes of a workflow that earned it merge without asking in a project. */
+export const saveEarned = (project: string, workflow: string, on: boolean) =>
+  post('settings', '/api/settings/automerge/workflow', { project, workflow, on }, on ? 'Automerge is on' : 'Removed');
 /** Which projects a workflow is for. None means all. */
 export const saveWorkflowProjects = (workflow: string, projects: string[]) =>
   post('settings', '/api/settings/workflow', { workflow, projects }, 'Saved');

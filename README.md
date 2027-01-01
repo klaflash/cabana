@@ -38,7 +38,7 @@ Type `/cloud` on a new task to run it on Cursor's servers. It keeps working whil
 
 By default, nothing is pushed until you approve. Under Settings > Pushes you can turn on automerge, for all projects or for one. `cabana` then approves routine push requests itself, and they merge once their checks pass. For one task, type `/automerge` or `/ask` when you create it, whatever the settings say.
 
-A workflow can also earn it in one project. After you approve 10 of its push requests there in a row (`automerge_after` in `config.toml`) without changes, the next card offers to automerge it. That covers only this workflow in this project, and the card itself still waits for you. Sending a push request back, or reverting one, ends it and starts the count again. You can also remove it under Settings > Pushes. A project that you set to "Ask me" gets no offer.
+A workflow can also earn it in one project. After you approve 10 of its push requests there in a row (`automerge_after` in `config.toml`) without changes, the next card offers to automerge it, and so does Settings > Pushes. That covers only this workflow in this project, and the card itself still waits for you. Sending a push request back, or reverting one, ends it and starts the count again. You can also remove it under Settings > Pushes. A project that you set to "Ask me" gets no offer.
 
 You are still asked if:
 
