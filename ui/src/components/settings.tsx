@@ -357,7 +357,7 @@ function SharedModels({ hidden, footer, saved, setSaved, tab: picked, setTab, dr
         <TabsList aria-label="Models of" className="flex-wrap gap-x-5 max-sm:gap-x-3">
           {[...saved.agents.map((a) => a.id), CLOUD].map((id) => (
             <TabsTrigger key={id} value={id} className="flex items-center gap-1.5 py-2.5 transition-colors ease-out">
-              <span aria-hidden="true" className="flex max-sm:hidden"><AgentLogo agent={id === CLOUD ? server?.cloud_agent.id ?? id : id} /></span>
+              <span aria-hidden="true" className="flex max-sm:hidden">{id === CLOUD ? <Icon name="cloud" className="size-4" /> : <AgentLogo agent={id} />}</span>
               {agentName(saved, id)}
               {id === standard && <Badge className="px-1.75 text-2xs/4 text-foreground max-[390px]:sr-only">Default</Badge>}
             </TabsTrigger>
