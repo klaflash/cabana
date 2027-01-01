@@ -23,6 +23,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { WorkflowProjects } from '@/components/workflow-projects';
 import { matches } from '@/format';
 import { effortName, split } from '@/models';
 import { commandOf } from '@/spoken';
@@ -145,6 +146,7 @@ function Pushes() {
 
 const SECTIONS: [string, IconName][] = [
   ['Models', 'cube'],
+  ['Workflows', 'models'],
   ['Pushes', 'pr'],
   ['Appearance', 'palette'],
   ['Guide', 'guide'],
@@ -173,7 +175,7 @@ export function Settings({ agent, at: first = 'Models', closed }: { agent?: stri
         </header>
         <nav
           aria-label="Settings sections"
-          className="flex flex-col gap-0.5 border-r bg-[color-mix(in_srgb,var(--card)_80%,black)] px-3 py-3.5 max-[768px]:flex-row max-[768px]:border-r-0 max-[768px]:border-b max-[768px]:py-2"
+          className="flex flex-col gap-0.5 border-r bg-[color-mix(in_srgb,var(--card)_80%,black)] px-3 py-3.5 max-[768px]:flex-row max-[768px]:border-r-0 max-[768px]:border-b max-[768px]:py-2 max-sm:px-1.5"
         >
           {SECTIONS.map(([name, icon]) => (
             <button
@@ -182,7 +184,7 @@ export function Settings({ agent, at: first = 'Models', closed }: { agent?: stri
               autoFocus={name === first}
               aria-current={name === at || undefined}
               onClick={() => setAt(name)}
-              className="flex min-h-10 w-full items-center gap-3 rounded-lg px-2.5 text-left font-book max-[768px]:justify-center max-sm:text-sm max-sm:[&>svg]:hidden hover:bg-sidebar-accent/65 aria-[current]:bg-sidebar-accent aria-[current]:font-medium aria-[current]:text-sidebar-accent-foreground"
+              className="flex min-h-10 w-full items-center gap-3 rounded-lg px-2.5 text-left font-book max-[768px]:justify-center max-sm:text-sm max-sm:w-auto max-sm:flex-auto max-sm:px-1.5 max-sm:[&>svg]:hidden hover:bg-sidebar-accent/65 aria-[current]:bg-sidebar-accent aria-[current]:font-medium aria-[current]:text-sidebar-accent-foreground"
             >
               <Icon name={icon} />
               {name}
@@ -191,6 +193,9 @@ export function Settings({ agent, at: first = 'Models', closed }: { agent?: stri
         </nav>
         <div className="min-h-0">
           <Models hidden={at !== 'Models'} agent={agent} />
+          <Section title="Workflows" hidden={at !== 'Workflows'}>
+            <WorkflowProjects />
+          </Section>
           <Section title="Pushes" hidden={at !== 'Pushes'}>
             <Pushes />
           </Section>

@@ -406,6 +406,9 @@ export const dismissLimit = ({ agent, model }: Lead) => post('limit', '/api/limi
 /** Whether routine pushes merge without asking. Without a project, in all of them. */
 export const saveAutomerge = (project: string | null, value: boolean | null) =>
   post('settings', '/api/settings/automerge', { project, value }, 'Saved');
+/** Which projects a workflow is for. None means all. */
+export const saveWorkflowProjects = (workflow: string, projects: string[]) =>
+  post('settings', '/api/settings/workflow', { workflow, projects }, 'Saved');
 
 const loading = new Set<string>();
 /** Ask for the models of an agent, or of "cloud". A list we already have stays if that fails. */
