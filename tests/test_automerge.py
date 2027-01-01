@@ -9,7 +9,7 @@ from datetime import datetime
 import pytest
 from conftest import sh
 from fastapi.testclient import TestClient
-from test_push import HOST, PR, configure, host, pushed, remote, request, tree  # noqa: F401
+from test_push import CREATED, HOST, PR, configure, host, pushed, remote, request, tree  # noqa: F401
 
 from cabana import automerge, cli, config, gate, workflows
 from cabana import ops as ops_module
@@ -233,7 +233,7 @@ def test_a_failed_push_becomes_a_card(ops, task, tree, remote, host, capsys):
     assert told == [q]
     [i] = view(ops, sup)["items"]
     assert i["failed"] == "PR failed" and "no access" in i["push"]["error"]
-    host(f"echo {PR}")
+    host(CREATED)
     ops.approve_routine()
     assert ops.store.item(q)["state"] == "open"  # it is yours now
     ops.approve(q)

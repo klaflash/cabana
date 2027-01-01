@@ -1,4 +1,5 @@
-"""Push an approved commit, open its pull request, merge and watch it. Only this runs gh or glab."""
+"""Push an approved commit, open its pull request, merge and watch it. Except for logins and the setup
+page, only this runs gh or glab."""
 
 import json
 import os
@@ -23,7 +24,13 @@ class NeedsApproval(CabanaError):
     """Someone else must approve the pull request before the server merges it."""
 
 
-def run(cwd: Path, *args: str, timeout: int = 120, env: dict[str, str] | None = None) -> str:
+def run(
+    cwd: Path,
+    *args: str,
+    timeout: int = 120,
+    env: dict[str, str] | None = None,
+    given: str | None = None,
+) -> str:
     quiet = {"GIT_TERMINAL_PROMPT": "0", "GH_PROMPT_DISABLED": "1", "GLAB_NO_PROMPT": "1"}
     env = {**os.environ, **quiet, **(env or {})}
     try:
@@ -35,7 +42,8 @@ def run(cwd: Path, *args: str, timeout: int = 120, env: dict[str, str] | None = 
             capture_output=True,
             text=True,
             timeout=timeout,
-            stdin=subprocess.DEVNULL,
+            # On its standard input, if there is something to give.
+            **({"stdin": subprocess.DEVNULL} if given is None else {"input": given}),
         )
     except FileNotFoundError as e:
         raise CabanaError(f"{args[0]} is not on PATH.") from e
@@ -161,13 +169,6 @@ def repo_url(project: Project) -> str | None:
         return None
     # The host in `origin` can be an SSH alias, so use the configured one.
     return f"https://{project.forge_host}/{quote(o.path)}"
-
-
-def url_in(text: str) -> str:
-    urls = re.findall(r"https?://\S+", text)
-    if not urls:
-        raise CabanaError(f"No address in the reply: {text.strip()[-300:]}")
-    return urls[-1]
 
 
 @dataclass(frozen=True)
@@ -325,12 +326,9 @@ def gitlab_status(
     )
 
 
-# Color codes, GitLab's section markers, and the job, step and time in front of GitHub's lines.
-LOG_NOISE = re.compile(
-    r"\x1b\[[0-9;]*[A-Za-z]|section_(?:start|end):\d+:[^\r\n]*"
-    r"|^[^\t\n]*\t[^\t\n]*\t\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ?",
-    re.MULTILINE,
-)
+# Color codes and GitLab's section markers, and the time in front of GitHub's lines.
+LOG_NOISE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]|section_(?:start|end):\d+:[^\r\n]*")
+GITHUB_TIME = re.compile(r"^\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ?", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -354,105 +352,180 @@ class Forge(Protocol):
     def failed_logs(self, name: str, url: str) -> list[JobLog]: ...  # of one PrStatus.failed
 
 
-class GitHub:
+class Api(Protocol):
+    """Sends requests to GitHub or GitLab. `repo` is how a path names the repository."""
+
+    repo: str
+
+    def call(self, method: str, path: str, body: dict | None = None): ...  # the JSON it answers
+    def text(self, path: str) -> str: ...
+
+
+class Cli:
+    """Through gh or glab, with your login there. They fill in the repository of this folder."""
+
+    SECONDS = 30
+    TEXT_SECONDS = 120
+
     def __init__(self, project: Project):
-        self.path, self.host = project.path, project.forge_host
-        self.method = project.merge
+        self.path, github = project.path, project.forge == "github"
+        self.tool = "gh" if github else "glab"
+        self.repo = "{owner}/{repo}" if github else ":id"
+        self.host = (f"--hostname={project.forge_host}",) if github else ()
+
+    def check(self, host: str) -> None:
+        run(self.path, self.tool, "auth", "status", f"--hostname={host}")
+
+    def call(self, method: str, path: str, body: dict | None = None):
+        given = None if body is None else json.dumps(body)
+        sent = () if body is None else ("--input=-",)
+        args = (*self.host, f"--method={method}", path, *sent)
+        said = run(self.path, self.tool, "api", *args, timeout=self.SECONDS, given=given)
+        try:
+            return json.loads(said) if said.strip() else None
+        except ValueError as e:
+            raise CabanaError(f"{self.tool} api: the answer could not be read.") from e
+
+    def text(self, path: str) -> str:
+        args = (self.path, self.tool, "api", *self.host, path)
+        colors = "--allow-escape-sequences"
+        try:
+            return run(*args, timeout=self.TEXT_SECONDS)
+        except CabanaError as e:
+            if colors not in str(e):  # a newer gh asks for it, and an older one does not know it
+                raise
+        return run(*args, colors, timeout=self.TEXT_SECONDS)
+
+
+def _number(url: str) -> str:
+    """Of a pull request."""
+    return url.rstrip("/").rsplit("/", 1)[-1]
+
+
+UNREADABLE = (ValueError, KeyError, TypeError, AttributeError, IndexError)
+# GitHub merges through a queue if the base branch has one, and then takes no direct merge.
+GITHUB_MERGE = """query($url: URI!) { resource(url: $url) { ... on PullRequest {
+  id state isMergeQueueEnabled isInMergeQueue } } }"""
+GITHUB_MERGE_NOW = """mutation($input: MergePullRequestInput!) {
+  mergePullRequest(input: $input) { clientMutationId } }"""
+GITHUB_ENQUEUE = """mutation($input: EnqueuePullRequestInput!) {
+  enqueuePullRequest(input: $input) { clientMutationId } }"""
+
+
+class GitHub:
+    def __init__(self, project: Project, api: Api | None = None):
+        self.api = api or Cli(project)
+        self.host, self.method = project.forge_host, project.merge
+        self.repo = f"repos/{self.api.repo}"
 
     def check(self) -> None:
-        run(self.path, "gh", "auth", "status", f"--hostname={self.host}")
+        self.api.check(self.host)
+
+    def _graphql(self, query: str, **variables) -> dict:
+        return self.api.call("POST", "graphql", {"query": query, "variables": variables})["data"]
 
     def find_pr(self, branch: str) -> str | None:
-        args = ("pr", "list", f"--head={branch}", "--state=open", "--json=url")
-        found = json.loads(run(self.path, "gh", *args))
-        return found[0]["url"] if found else None
+        owner = self.api.repo.partition("/")[0]
+        head = f"{owner}:{quote(branch, safe='/')}"
+        found = self.api.call("GET", f"{self.repo}/pulls?state=open&head={head}")
+        return found[0]["html_url"] if found else None
 
     def create_pr(self, branch: str, base: str, title: str, body: str) -> str:
-        args = (f"--head={branch}", f"--base={base}", f"--title={title}", f"--body={body}")
-        return url_in(run(self.path, "gh", "pr", "create", *args))
+        text = {"title": title, "body": body}
+        made = self.api.call("POST", f"{self.repo}/pulls", {"head": branch, "base": base} | text)
+        return made["html_url"]
 
     def update_pr(self, url: str, title: str, body: str) -> None:
-        run(self.path, "gh", "pr", "edit", url, f"--title={title}", f"--body={body}")
+        text = {"title": title, "body": body}
+        self.api.call("PATCH", f"{self.repo}/pulls/{_number(url)}", text)
 
     def status(self, url: str) -> PrStatus:
-        args = (f"--hostname={self.host}", "-f", f"url={url}", "-f", f"query={GITHUB_STATUS}")
-        raw = run(self.path, "gh", "api", "graphql", *args, timeout=30)
         try:
-            return github_status(raw)
-        except (ValueError, KeyError, TypeError, IndexError) as e:
-            raise CabanaError(f"gh api: cannot read the state of {url}.") from e
+            return github_status(json.dumps({"data": self._graphql(GITHUB_STATUS, url=url)}))
+        except UNREADABLE as e:
+            raise CabanaError(f"GitHub: cannot read the state of {url}.") from e
 
     def merge(self, url: str, commit: str) -> None:
-        run(
-            self.path, "gh", "pr", "merge", url, f"--{self.method}", f"--match-head-commit={commit}"
-        )
+        try:
+            pr = self._graphql(GITHUB_MERGE, url=url)["resource"]
+            state, queue, queued = pr["state"], pr["isMergeQueueEnabled"], pr["isInMergeQueue"]
+            what = {"pullRequestId": pr["id"], "expectedHeadOid": commit}
+        except UNREADABLE as e:
+            raise CabanaError(f"GitHub: cannot read the state of {url}.") from e
+        if state == "MERGED" or queued:
+            return
+        if queue:
+            self._graphql(GITHUB_ENQUEUE, input=what)
+        else:
+            how = {"mergeMethod": self.method.upper()}
+            self._graphql(GITHUB_MERGE_NOW, input=what | how)
 
     def failed_logs(self, name: str, url: str) -> list[JobLog]:
         m = re.search(r"/actions/runs/\d+/job/(\d+)", url)
         if not m:
             return []  # another service, such as Vercel
-        raw = run(self.path, "gh", "run", "view", f"--job={m[1]}", "--log")
-        return [JobLog(name, url, clean_log(raw))]
+        raw = self.api.text(f"{self.repo}/actions/jobs/{m[1]}/logs")
+        return [JobLog(name, url, clean_log(GITHUB_TIME.sub("", raw)))]
 
 
 class GitLab:
-    def __init__(self, project: Project):
-        self.path, self.host = project.path, project.forge_host
-        self.method = project.merge
+    def __init__(self, project: Project, api: Api | None = None):
+        self.api = api or Cli(project)
+        self.host, self.method = project.forge_host, project.merge
+        self.repo = f"projects/{self.api.repo}"
 
     def check(self) -> None:
-        run(self.path, "glab", "auth", "status", f"--hostname={self.host}")
+        self.api.check(self.host)
+
+    def _get(self, path: str):
+        return self.api.call("GET", path)
 
     def find_pr(self, branch: str) -> str | None:
-        args = ("mr", "list", f"--source-branch={branch}", "--output=json")
-        found = json.loads(run(self.path, "glab", *args) or "[]")
+        ref = quote(branch, safe="")
+        found = self._get(f"{self.repo}/merge_requests?state=opened&source_branch={ref}")
         return found[0]["web_url"] if found else None
 
     def create_pr(self, branch: str, base: str, title: str, body: str) -> str:
-        args = (f"--source-branch={branch}", f"--target-branch={base}")
-        text = (f"--title={title}", f"--description={body}", "--yes")
-        return url_in(run(self.path, "glab", "mr", "create", *args, *text))
+        fields = {"source_branch": branch, "target_branch": base}
+        fields |= {"title": title, "description": body}
+        return self.api.call("POST", f"{self.repo}/merge_requests", fields)["web_url"]
 
     def update_pr(self, url: str, title: str, body: str) -> None:
-        text = (f"--title={title}", f"--description={body}", "--yes")
-        run(self.path, "glab", "mr", "update", url.rstrip("/").rsplit("/", 1)[-1], *text)
-
-    def _api(self, *args: str):
-        return json.loads(run(self.path, "glab", "api", *args, timeout=30))
+        self.api.call("PUT", self._mr(url), {"title": title, "description": body})
 
     def _mr(self, url: str) -> str:
-        return f"projects/:id/merge_requests/{url.rstrip('/').rsplit('/', 1)[-1]}"
+        return f"{self.repo}/merge_requests/{_number(url)}"
 
     def _no_pipeline(self, branch: str, reasons: tuple[str, ...]) -> bool:
         """GitLab tries out a pipeline for the branch, without running it. False if it cannot say."""
         ref = quote(branch, safe="")
         try:
-            said = self._api(f"projects/:id/ci/lint?dry_run=true&dry_run_ref={ref}")
+            said = self._get(f"{self.repo}/ci/lint?dry_run=true&dry_run_ref={ref}")
         except CabanaError:
             return False
         return not said["valid"] and any(e.startswith(reasons) for e in said["errors"])
 
     def _manual_jobs(self, pipeline: int) -> list[str]:
         """The jobs that hold it up. Others with a button can stay as they are."""
-        path = f"projects/:id/pipelines/{pipeline}/jobs?scope%5B%5D=manual&per_page=100"
+        path = f"{self.repo}/pipelines/{pipeline}/jobs?scope%5B%5D=manual&per_page=100"
         try:
-            return sorted(j["name"] for j in self._api(path) if not j.get("allow_failure"))
+            return sorted(j["name"] for j in self._get(path) if not j.get("allow_failure"))
         except CabanaError:  # only shown
             return []
 
     def status(self, url: str) -> PrStatus:
         try:
-            mr = self._api(self._mr(url))
+            mr = self._get(self._mr(url))
             pipeline, landed = mr.get("head_pipeline"), None
             if mr["state"] == "merged":
                 # A fast-forward merge makes no commit of its own.
                 landed = mr["merge_commit_sha"] or mr["squash_commit_sha"] or mr["sha"]
                 ref = f"ref={quote(mr['target_branch'], safe='')}&per_page=1"
-                query = f"projects/:id/pipelines?{ref}"
-                pipeline = next(iter(self._api(f"{query}&sha={landed}")), None)
+                query = f"{self.repo}/pipelines?{ref}"
+                pipeline = next(iter(self._get(f"{query}&sha={landed}")), None)
                 if pipeline and CHECKS.get(pipeline["status"]) == "failed":
                     # A newer merge can cancel this pipeline. The newest one contains this change.
-                    pipeline = next(iter(self._api(query)), pipeline)
+                    pipeline = next(iter(self._get(query)), pipeline)
             no_ci = False
             if not pipeline and mr["state"] == "merged":
                 no_ci = self._no_pipeline(mr["target_branch"], NO_PIPELINE)
@@ -462,20 +535,20 @@ class GitLab:
             waits = pipeline and pipeline["status"] == "manual"
             jobs = self._manual_jobs(pipeline["id"]) if waits else []
             return gitlab_status(mr, pipeline, landed, no_ci, jobs)
-        except (ValueError, KeyError, TypeError, AttributeError) as e:
-            raise CabanaError(f"glab api: cannot read the state of {url}.") from e
+        except UNREADABLE as e:
+            raise CabanaError(f"GitLab: cannot read the state of {url}.") from e
 
     def _approve(self, mr: str, commit: str) -> None:
         """Give your approval if GitLab takes it. Raises if someone else must approve too."""
-        given = self._api(f"{mr}/approvals")
+        given = self._get(f"{mr}/approvals")
         if given.get("user_can_approve") and not given.get("user_has_approved"):
             try:
-                self._api("--method=POST", f"{mr}/approve", "-f", f"sha={commit}")
+                self.api.call("POST", f"{mr}/approve", {"sha": commit})
             except CabanaError as e:
                 raise CabanaError(
                     f"GitLab did not take your approval. Approve it there.\n\n{e}"
                 ) from e
-            given = self._api(f"{mr}/approvals")
+            given = self._get(f"{mr}/approvals")
         if left := given.get("approvals_left"):
             count = "1 more approval" if left == 1 else f"{left} more approvals"
             yours = "You approved it" if given.get("user_has_approved") else "You cannot approve it"
@@ -487,7 +560,7 @@ class GitLab:
             if tried:
                 time.sleep(MERGE_WAIT_SECONDS)
             # Older versions do not have this field. The merge then says what is wrong.
-            status = self._api(mr).get("detailed_merge_status") or "mergeable"
+            status = self._get(mr).get("detailed_merge_status") or "mergeable"
             if status == "mergeable":
                 return
             if status == "not_approved":
@@ -501,27 +574,27 @@ class GitLab:
 
     def merge(self, url: str, commit: str) -> None:
         self._unblock(self._mr(url), commit)
-        squash = str(self.method == "squash").lower()  # GitLab's project settings decide the rest
-        fields = ("-f", f"sha={commit}", "-F", f"squash={squash}")
-        run(self.path, "glab", "api", "--method=PUT", f"{self._mr(url)}/merge", *fields)
+        # GitLab's project settings decide the rest.
+        fields = {"sha": commit, "squash": self.method == "squash"}
+        self.api.call("PUT", f"{self._mr(url)}/merge", fields)
 
     def failed_logs(self, name: str, url: str) -> list[JobLog]:
         m = re.search(r"/pipelines/(\d+)", url)
         if not m:
             return []
         try:
-            jobs = self._api(f"projects/:id/pipelines/{m[1]}/jobs?scope%5B%5D=failed&per_page=20")
+            jobs = self._get(f"{self.repo}/pipelines/{m[1]}/jobs?scope%5B%5D=failed&per_page=20")
             return [
                 JobLog(
                     j["name"],
                     j["web_url"],
-                    clean_log(run(self.path, "glab", "api", f"projects/:id/jobs/{j['id']}/trace")),
+                    clean_log(self.api.text(f"{self.repo}/jobs/{j['id']}/trace")),
                 )
                 for j in jobs
                 if not j.get("allow_failure")
             ]
-        except (ValueError, KeyError, TypeError, AttributeError) as e:
-            raise CabanaError(f"glab api: cannot read the jobs of {url}.") from e
+        except UNREADABLE as e:
+            raise CabanaError(f"GitLab: cannot read the jobs of {url}.") from e
 
 
 def forge_for(project: Project) -> Forge:

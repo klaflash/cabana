@@ -451,7 +451,10 @@ def test_gitlab_conflicts(fields, conflict):
 def tool(tmp_path, monkeypatch):
     def install(name, reply=""):
         exe = tmp_path / name
-        exe.write_text(f'#!/bin/sh\necho "$*" >> "{tmp_path}/calls"\n{reply}\n')
+        body = 'case "$*" in *--input=-) body=" $(cat)";; esac'
+        exe.write_text(
+            f'#!/bin/sh\n{body}\nprintf "%s\\n" "$*$body" >> "{tmp_path}/calls"\n{reply}\n'
+        )
         exe.chmod(0o755)
         monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
         return lambda: (tmp_path / "calls").read_text().splitlines()
@@ -461,15 +464,37 @@ def tool(tmp_path, monkeypatch):
 
 def test_merge_arguments(ops, tool):
     project = ops.cfg.projects["app"]
-    calls = tool("gh")
-    forge.forge_for(project).merge(PR, "c1")
-    tool("glab", "echo {}")
+    calls = tool("glab", "echo {}")
     forge.forge_for(replace(project, forge="gitlab")).merge(PR, "c1")
     assert calls() == [
-        f"pr merge {PR} --squash --match-head-commit=c1",
-        "api projects/:id/merge_requests/7",
-        "api --method=PUT projects/:id/merge_requests/7/merge -f sha=c1 -F squash=true",
+        "api --method=GET projects/:id/merge_requests/7",
+        (
+            "api --method=PUT projects/:id/merge_requests/7/merge --input=- "
+            '{"sha": "c1", "squash": true}'
+        ),
     ]
+
+
+@pytest.mark.parametrize(
+    ("now", "mutation", "how"),
+    [
+        ({}, "mergePullRequest", {"mergeMethod": "SQUASH"}),
+        ({"isMergeQueueEnabled": True}, "enqueuePullRequest", {}),
+        ({"isMergeQueueEnabled": True, "isInMergeQueue": True}, None, None),
+        ({"state": "MERGED"}, None, None),  # someone was faster
+    ],
+)
+def test_github_merges_only_the_approved_commit(ops, tool, now, mutation, how):
+    pr = {"id": "P1", "state": "OPEN", "isMergeQueueEnabled": False, "isInMergeQueue": False}
+    calls = tool("gh", f"echo '{json.dumps({'data': {'resource': pr | now}})}'")
+    forge.forge_for(ops.cfg.projects["app"]).merge(PR, "c1")
+    sent = [json.loads(c.partition("--input=- ")[2]) for c in calls()]
+    assert sent[0]["variables"] == {"url": PR}
+    if mutation:
+        assert f"{mutation}(input: $input)" in sent[1]["query"]
+        what = {"pullRequestId": "P1", "expectedHeadOid": "c1"}
+        assert sent[1]["variables"] == {"input": what | how}
+    assert len(sent) == (2 if mutation else 1)
 
 
 @pytest.fixture
@@ -490,7 +515,7 @@ def gitlab(ops, tool, tmp_path, monkeypatch):
             *PUT*) echo '{{}}' ;;
             *POST*) {approve} approved && echo '{{}}' ;;
             *approvals) if [ -e approved ]; then cat after; else cat before; fi ;;
-            *) n=$(cat n 2>/dev/null || echo 0)
+            *merge_requests/7) n=$(cat n 2>/dev/null || echo 0)
                cat mr$n; [ $n -lt {len(statuses) - 1} ] && echo $((n + 1)) > n; true ;;
             esac""",
         )
@@ -506,10 +531,13 @@ DID = {"user_can_approve": False, "user_has_approved": True, "approvals_left": 0
 def test_gitlab_merge_gives_your_approval_first(gitlab):
     host, calls = gitlab(["not_approved", "approvals_syncing", "mergeable"], CAN, DID)
     host.merge(PR, "c1")
-    writes = [c for c in calls() if "--method" in c]
+    writes = [c for c in calls() if "--method=GET" not in c]
     assert writes == [
-        "api --method=POST projects/:id/merge_requests/7/approve -f sha=c1",
-        "api --method=PUT projects/:id/merge_requests/7/merge -f sha=c1 -F squash=true",
+        'api --method=POST projects/:id/merge_requests/7/approve --input=- {"sha": "c1"}',
+        (
+            "api --method=PUT projects/:id/merge_requests/7/merge --input=- "
+            '{"sha": "c1", "squash": true}'
+        ),
     ]
 
 
@@ -549,7 +577,7 @@ def test_gitlab_says_why_it_does_not_merge(gitlab, status, said, later):
     with pytest.raises(CabanaError, match=said) as e:
         host.merge(PR, "c1")
     assert isinstance(e.value, forge.NotYet) is later
-    assert not any("--method" in c for c in calls())
+    assert all("--method=GET" in c for c in calls())
 
 
 def test_gitlab_reads_the_pipeline_of_the_merge_commit(ops, tool):
@@ -558,24 +586,31 @@ def test_gitlab_reads_the_pipeline_of_the_merge_commit(ops, tool):
     pipelines = [{"status": "failed", "web_url": "https://example.com/p/9"}]
     calls = tool(
         "glab",
-        f"case \"$2\" in *pipelines*) echo '{json.dumps(pipelines)}';; "
+        f"case \"$*\" in *pipelines*) echo '{json.dumps(pipelines)}';; "
         f"*) echo '{json.dumps(mr)}';; esac",
     )
     project = replace(ops.cfg.projects["app"], forge="gitlab")
     pr = forge.forge_for(project).status(PR)
     assert (pr.checks, pr.failed) == ("failed", [("Pipeline", "https://example.com/p/9")])
-    assert calls()[1] == "api projects/:id/pipelines?ref=main&per_page=1&sha=s1"
+    assert calls()[1] == "api --method=GET projects/:id/pipelines?ref=main&per_page=1&sha=s1"
 
 
 def test_github_log_of_a_failed_job(ops, tool):
-    calls = tool("gh", f"cat '{FIXTURES / 'github_failed_log.txt'}'")
+    flag = "--allow-escape-sequences"
+    calls = tool(
+        "gh",
+        f"""case "$*" in *{flag}) cat '{FIXTURES / "github_failed_log.txt"}' ;;
+        *) echo "the response contains terminal escape sequences; pass {flag}" >&2; exit 1 ;;
+        esac""",
+    )
     host = forge.forge_for(ops.cfg.projects["app"])
     url = "https://github.com/me/app/actions/runs/5/job/9"
     [log] = host.failed_logs("deploy", url)
-    assert calls() == ["run view --job=9 --log"]
+    path = "api --hostname=github.com repos/{owner}/{repo}/actions/jobs/9/logs"
+    assert calls() == [path, f"{path} {flag}"]
     assert (log.name, log.url) == ("deploy", url)
     assert "##[error]Process completed with exit code 1." in log.text
-    assert "UNKNOWN STEP" not in log.text and "2026-12-24T" not in log.text
+    assert "\x1b" not in log.text and "2026-12-24T" not in log.text
     assert host.failed_logs("Vercel", "https://vercel.com/me/app/x") == []
 
 
@@ -593,7 +628,7 @@ def test_gitlab_log_of_each_failed_job(ops, tool):
     logs = host.failed_logs("Pipeline", "https://gitlab.example/me/app/-/pipelines/9")
     assert logs == [JobLog("plan", "https://gitlab.example/j/5", "boom")]
     assert calls() == [
-        "api projects/:id/pipelines/9/jobs?scope%5B%5D=failed&per_page=20",
+        "api --method=GET projects/:id/pipelines/9/jobs?scope%5B%5D=failed&per_page=20",
         "api projects/:id/jobs/5/trace",
     ]
 
@@ -1043,7 +1078,7 @@ def test_gitlab_pipeline_cancelled_by_a_newer_merge(ops, tool, newest, checks):
     new = json.dumps([{"status": newest, "web_url": "https://example.com/p/2"}])
     tool(
         "glab",
-        f"case \"$2\" in *sha=m1*) echo '{own}';; *pipelines*) echo '{new}';; "
+        f"case \"$*\" in *sha=m1*) echo '{own}';; *pipelines*) echo '{new}';; "
         f"*) echo '{json.dumps(mr)}';; esac",
     )
     host = forge.forge_for(replace(ops.cfg.projects["app"], forge="gitlab"))

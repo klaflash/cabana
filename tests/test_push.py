@@ -65,9 +65,12 @@ def host(tmp_path, monkeypatch):
     for name in ("gh", "glab"):
         exe = folder / name
         exe.write_text(
-            f'#!/bin/sh\necho "{name} $*" >> "{folder}/calls"\n'
-            f'case "$2" in list) cat "{folder}/found";; create) . "{folder}/create";;'
-            f' edit|update) . "{folder}/edit";; esac\n'
+            f'#!/bin/sh\ncase "$*" in *--input=-) body=$(cat);; esac\n'
+            f'printf "%s\\n" "{name} $* $body" >> "{folder}/calls"\n'
+            'case "$*" in\n'
+            f'*=GET*) cat "{folder}/found";;\n'
+            f'*pulls/7*|*merge_requests/7*) . "{folder}/edit"; echo "{{}}";;\n'
+            f'*=POST*) . "{folder}/create";;\nesac\n'
         )
         exe.chmod(0o755)
     monkeypatch.setenv("PATH", f"{folder}:/usr/bin:/bin")
@@ -75,7 +78,7 @@ def host(tmp_path, monkeypatch):
     def create(script):
         (folder / "create").write_text(script)
 
-    create(f"echo Creating; echo {PR}")
+    create(CREATED)
     (folder / "found").write_text("[]")
     # It notes the branches on the server, to show whether the push came first.
     (folder / "edit").write_text(f'git ls-remote --heads origin >> "{folder}/calls"')
@@ -85,6 +88,9 @@ def host(tmp_path, monkeypatch):
     return create
 
 
+CREATED = f"""echo '{json.dumps({"html_url": PR, "web_url": PR})}'"""
+
+
 def pushed(remote, ops, task):
     return out("git", "branch", "--list", ops.store.task(task)["branch"], cwd=remote) != ""
 
@@ -92,8 +98,20 @@ def pushed(remote, ops, task):
 @pytest.mark.parametrize(
     ("forge", "expected"),
     [
-        ("github", "gh pr create --head={b} --base=main --title=feat: add login --body=Adds"),
-        ("gitlab", "glab mr create --source-branch={b} --target-branch=main --title=feat: add"),
+        (
+            "github",
+            (
+                "gh api --hostname=github.com --method=POST repos/{{owner}}/{{repo}}/pulls --input=- "
+                '{{"head": "{b}", "base": "main", "title": "feat: add login", "body": "Adds'
+            ),
+        ),
+        (
+            "gitlab",
+            (
+                "glab api --method=POST projects/:id/merge_requests --input=- "
+                '{{"source_branch": "{b}", "target_branch": "main", "title": "feat: add'
+            ),
+        ),
     ],
 )
 def test_approval_pushes_that_commit_and_opens_a_pr(ops, task, tree, remote, host, forge, expected):
@@ -213,7 +231,7 @@ def test_failed_pr_retries_only_the_pr(ops, task, tree, remote, host, sup):
     ]
     assert (state["tasks"][0]["status"], state["tasks"][0]["line"]) == ("stopped", "PR failed")
     sh("git", "remote", "set-url", "origin", "/nowhere", cwd=ops.cfg.projects["app"].path)
-    host(f"echo {PR}")
+    host(CREATED)
     assert ops.approve(q) == PR  # a second push would fail
 
 
@@ -231,11 +249,21 @@ def test_failed_push_can_be_retried(ops, task, tree, remote, host, sup):
 @pytest.mark.parametrize(
     ("forge", "key", "expected"),
     [
-        ("github", "url", f"gh pr edit {PR} --title=feat: add login --body=Adds a login page."),
+        (
+            "github",
+            "html_url",
+            (
+                "gh api --hostname=github.com --method=PATCH repos/{owner}/{repo}/pulls/7 --input=- "
+                '{"title": "feat: add login", "body": "Adds a login page."}'
+            ),
+        ),
         (
             "gitlab",
             "web_url",
-            "glab mr update 7 --title=feat: add login --description=Adds a login page. --yes",
+            (
+                "glab api --method=PUT projects/:id/merge_requests/7 --input=- "
+                '{"title": "feat: add login", "description": "Adds a login page."}'
+            ),
         ),
     ],
 )
@@ -251,7 +279,7 @@ def test_open_pr_is_reused_with_the_new_text(ops, task, tree, remote, host, forg
 
 
 def test_nothing_is_pushed_if_the_open_pr_keeps_its_old_text(ops, task, tree, remote, host):
-    host.found([{"url": PR}])
+    host.found([{"html_url": PR}])
     host.edit("echo HTTP 502 >&2; exit 1")
     q = ops.request_push(task, request())
     with pytest.raises(CabanaError, match="502"):
@@ -285,7 +313,7 @@ def test_task_stays_open_for_fixes_after_the_pr(ops, task, tree, remote, host, s
     sup.tick()
     assert line() == "Working"
     sh("git", "commit", "--allow-empty", "-m", "review fix", cwd=tree)
-    host.found([{"url": PR}])
+    host.found([{"html_url": PR}])
     ops.approve(ops.request_push(task, request()))
     branch = ops.store.task(task)["branch"]
     assert out("git", "rev-parse", branch, cwd=remote) == out("git", "rev-parse", "HEAD", cwd=tree)
@@ -339,7 +367,8 @@ def test_the_pull_request_lists_the_risks(ops, task, tree, remote, host):
         ops.request_push(task, request(risks=["Slow on old phones"], major_risks=["Opens all"]))
     )
     calls = "\n".join(host.calls())
-    assert "--body=Adds a login page.\n\nRisks:\n- Opens all\n- Slow on old phones" in calls
+    body = "Adds a login page.\n\nRisks:\n- Opens all\n- Slow on old phones"
+    assert json.dumps({"body": body})[1:-2] in calls  # more follows
     assert "major" not in calls.lower()
 
 
@@ -355,7 +384,7 @@ def test_the_pull_request_gets_the_text_that_the_project_requires(
     assert f"Also in the description:\n{extra}" in capsys.readouterr().out
     ops.approve(q)
     before = "Adds a login page.\n\n" + ("Risks:\n- Slow\n\n" if risks else "")
-    assert f"--body={before}{extra}" in "\n".join(host.calls())
+    assert json.dumps({"body": f"{before}{extra}"})[1:-1] in "\n".join(host.calls())
 
 
 def test_the_extra_text_must_be_text(ops, task, tree):
