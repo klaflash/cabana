@@ -11,10 +11,10 @@ import signal
 import subprocess
 import tempfile
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from cabana import prompts, repos
 from cabana.config import CabanaError, Project, locked
@@ -36,6 +36,14 @@ COLORS = re.compile(r"\x1b\[[0-9;]*m")
 
 class Stopped(Exception):
     """Nobody needs the result any more."""
+
+
+class Pipeline(Protocol):
+    """Runs setup, lint and tests on another computer, on the branch that a cloud agent pushed."""
+
+    def look(self, ops: "Ops") -> None:
+        """Called every few seconds. See how far each push request in `testing` is, without waiting
+        for it, and end it with `passed` or `hand_back`."""
 
 
 class Failed(CabanaError):
@@ -192,6 +200,9 @@ def judge(
 
 def test_next(ops: "Ops") -> bool:
     """Test the next push request, if there is one. Returns whether there was."""
+    if ops.pipeline:
+        ops.pipeline.look(ops)
+        return False
     if not (item := next_push(ops.store)):
         return False
     with locked(ops.cfg.home, LOCK):
@@ -242,27 +253,35 @@ def _test(ops: "Ops", item) -> None:
         note(store, item_id, state="waiting", pid=None)
         raise
     except CabanaError as e:
-        _hand_back(ops, item_id, str(e))
+        hand_back(ops, item_id, str(e))
         return
-    _passed(store, item_id, flaky, before, project.base)
+    passed(store, item_id, flaky, before, project.base)
 
 
-def _passed(store: Store, item_id: int, flaky: list[str], before: list[str], base: str) -> None:
+def passed(
+    store: Store,
+    item_id: int,
+    flaky: Sequence[str] = (),
+    before: Sequence[str] = (),
+    base: str = "",
+    names: Sequence[str] = ("Tests",),
+) -> None:
+    """`names` are the checks that the card then lists."""
     with store.tx():
         p = json.loads(store.item(item_id)["payload"])
         p["tests"] |= {"state": "passed", "ended_at": now(), "pid": None}
-        p["tests"] |= {"flaky": flaky, "before": before}
+        p["tests"] |= {"flaky": [*flaky], "before": [*before]}
         if before:
             if p.pop("automatic", None):  # nobody has looked at it
                 n = len(before)
                 fail = "test fails" if n == 1 else "tests fail"
                 p["review_reason"] = f"{n} {fail}, also without this change."
         else:
-            p["checks"] = ["Tests", *p["checks"]]
+            p["checks"] = [*names, *p["checks"]]
         store.set("item", item_id, payload=json.dumps(p))
 
 
-def _hand_back(ops: "Ops", item_id: int, why: str) -> None:
+def hand_back(ops: "Ops", item_id: int, why: str) -> None:
     """The tests failed, so the agent gets the output and the card goes away."""
     store = ops.store
     note(store, item_id, state="failed", ended_at=now(), pid=None)

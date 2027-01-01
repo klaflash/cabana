@@ -938,7 +938,7 @@ def create_app(supervisor: Supervisor) -> FastAPI:
         """Each request gets its own database connection. The supervisor's stays its own."""
         store = Store(cfg.home / "cabana.db")
         try:
-            yield Ops(cfg, store, runner, supervisor.ops.cloud)
+            yield Ops(cfg, store, runner, supervisor.ops.cloud, supervisor.ops.pipeline)
         finally:
             store.db.close()
 

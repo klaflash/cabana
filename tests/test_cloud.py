@@ -9,7 +9,7 @@ import pytest
 from conftest import sh
 from fastapi.testclient import TestClient
 
-from cabana import cloud, forge, prompts, suite, undo
+from cabana import cloud, forge, prompts, store, suite, undo
 from cabana.config import CabanaError
 from cabana.ops import Ops
 from cabana.runner.base import RunnerError, SessionLost, SessionStatus
@@ -470,6 +470,32 @@ def test_a_push_is_tested_here_and_approved_as_usual(world, repo, monkeypatch):
     assert world.ops.approve(item["id"]) == world.host.url
     assert world.host.made == [("cabana/T1-add-login", "main", "Add a login page")]
     assert world.agent.archived and world.session["closed_at"]
+
+
+@pytest.mark.parametrize("good", [True, False])
+def test_a_pipeline_can_run_setup_lint_and_tests_instead(world, good):
+    class Pipeline:
+        def look(self, ops):
+            [item] = [i for i in ops.store.open_items() if store.testing(i)]
+            if good:
+                suite.passed(ops.store, item["id"], names=["Tests", "Lint"])
+            else:
+                suite.hand_back(ops, item["id"], "broken there")
+
+    project(world, test=["false"], lint=["false"], setup=["false"])  # none of them runs here
+    world.ops.pipeline = Pipeline()
+    world.start()
+    world.end(world.push())
+    [item] = world.store.open_items(world.task)
+    assert store.testing(item) and not suite.test_next(world.ops)
+    if good:
+        [item] = world.store.open_items(world.task)
+        assert json.loads(item["payload"])["checks"] == ["Tests", "Lint"] and not store.testing(
+            item
+        )
+        return
+    world.watch.round()
+    assert not world.cards() and "broken there" in world.agent.runs[-1]["text"]
 
 
 def test_a_failed_test_goes_back_to_the_agent(world):

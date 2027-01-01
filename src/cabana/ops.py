@@ -13,6 +13,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from fnmatch import fnmatchcase
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from cabana import (
     after,
@@ -50,6 +51,9 @@ from cabana.store import Store, automatic, now, older_than, testing
 from cabana.visuals import chat_page
 from cabana.workflows import Catalog, Step, Workflow, listed
 from cabana.worktree import block_push, git, keep_fast, worktree_for
+
+if TYPE_CHECKING:
+    from cabana.suite import Pipeline
 
 VISUALS = (".html", ".png", ".svg")
 CHECK_SECONDS = 20 * 60
@@ -248,9 +252,17 @@ def lacks_folder(steps: str) -> bool:
 
 
 class Ops:
-    def __init__(self, cfg: Config, store: Store, runner: Runner, cloud: CursorCloud | None = None):
+    def __init__(
+        self,
+        cfg: Config,
+        store: Store,
+        runner: Runner,
+        cloud: CursorCloud | None = None,
+        pipeline: "Pipeline | None" = None,
+    ):
+        """With a `pipeline`, every task must run in the cloud."""
         self.cfg, self.store, self.runner = cfg, store, runner
-        self.cloud = cloud or CursorCloud()
+        self.cloud, self.pipeline = cloud or CursorCloud(), pipeline
 
     # chats
     def start(self, task_id: int) -> str:
@@ -2720,16 +2732,17 @@ class Ops:
                 folders = self._folders(t)
                 commits = self._commits(t, "Commit or remove it, then retry", REJECTED)
             due = [s for s in gated if not gate.settled(self.store, task_id, s, commits)]
+            lint = [] if self.pipeline else project.lint  # the pipeline runs it with the tests
             session = self.store.session(task_id)
-            if session and (project.lint or due):
+            if session and (lint or due):
                 self.store.set("session", session["id"], checks_pid=os.getpid())  # shown as a step
                 self.store.stage(task_id, self.checks_step(t) or "")  # may end before the next tick
             try:
-                if t["cloud"] and (project.lint or due):  # the folder is new
+                if t["cloud"] and (lint or due):  # the folder is new
                     for command in project.setup:
                         run_check(tree, command)
                 env = repos.variables(project, self._folders(t)) if several else None
-                for command in project.lint:
+                for command in lint:
                     run_check(tree, command, env)
                 left = "The lint commands left it"
                 self._unchanged({name: tree}, {name: commit}, left, REJECTED)
@@ -2742,11 +2755,13 @@ class Ops:
                     self.store.set("session", session["id"], checks_pid=None)
             payload = {
                 "commit": commit,
-                "checks": ["Lint"] if project.lint else [],
+                "checks": ["Lint"] if lint else [],
                 **size,
             }
             payload |= {"try_it": try_it.strip(), "before_merge": before_merge.strip()}
-            if project.test:  # they run while you look at the card (suite.py)
+            if (
+                project.test or project.lint and self.pipeline
+            ):  # they run while you look at the card (suite.py)
                 payload["tests"] = {"state": "waiting"}
             if extra.strip():
                 payload["description_extra"] = extra.strip()

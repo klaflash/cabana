@@ -253,7 +253,7 @@ def watch_prs(ops: Ops, seen: dict[int, str], pace: Pace | None = None) -> None:
 
 def watch_loop(ops: Ops) -> None:
     """In its own thread, so a slow network never holds up an answer."""
-    ops = Ops(ops.cfg, Store(ops.cfg.home / "cabana.db"), ops.runner, ops.cloud)
+    ops = Ops(ops.cfg, Store(ops.cfg.home / "cabana.db"), ops.runner, ops.cloud, ops.pipeline)
     seen: dict[int, str] = {}
     pace = Pace()
     prune = looked = wait = 0.0
@@ -287,7 +287,7 @@ def watch_loop(ops: Ops) -> None:
 
 def test_loop(ops: Ops) -> None:
     """In its own thread, because a project's tests can take minutes."""
-    ops = Ops(ops.cfg, Store(ops.cfg.home / "cabana.db"), ops.runner, ops.cloud)
+    ops = Ops(ops.cfg, Store(ops.cfg.home / "cabana.db"), ops.runner, ops.cloud, ops.pipeline)
     last = ""
     while True:
         wait = TEST_SECONDS
@@ -304,7 +304,9 @@ def test_loop(ops: Ops) -> None:
 def cloud_loop(supervisor: Supervisor) -> None:
     """In its own thread, because it waits for the network and for a project's tests."""
     ops = supervisor.ops
-    watch = cloud.Watch(Ops(ops.cfg, Store(ops.cfg.home / "cabana.db"), ops.runner, ops.cloud))
+    watch = cloud.Watch(
+        Ops(ops.cfg, Store(ops.cfg.home / "cabana.db"), ops.runner, ops.cloud, ops.pipeline)
+    )
     while True:
         try:
             watch.round()
@@ -317,7 +319,7 @@ def cloud_loop(supervisor: Supervisor) -> None:
 def start_loop(supervisor: Supervisor) -> None:
     """In its own thread, because a start can take minutes."""
     ops = supervisor.ops
-    ops = Ops(ops.cfg, Store(ops.cfg.home / "cabana.db"), ops.runner, ops.cloud)
+    ops = Ops(ops.cfg, Store(ops.cfg.home / "cabana.db"), ops.runner, ops.cloud, ops.pipeline)
     last = ""
     while True:
         try:
