@@ -32,7 +32,7 @@ const Group = ({ id, title, hint, warn, children }: { id: string; title: string;
   </section>
 );
 
-const Done = ({ children }: { children: string }) => (
+export const Done = ({ children }: { children: string }) => (
   <span className="flex items-center gap-1.5 text-sm font-medium whitespace-nowrap">
     <Icon name="ok" tone="ok" />
     {children}
@@ -40,7 +40,7 @@ const Done = ({ children }: { children: string }) => (
 );
 
 /** One thing to set up. Below it, what its install or login needs from you. */
-function Item({
+export function Item({
   logo,
   name,
   hint,

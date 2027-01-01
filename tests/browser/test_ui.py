@@ -413,7 +413,7 @@ def test_arrows_move_through_the_settings(w, ui):
     focused(page, dialog.get_by_role("combobox", name="Default agent"))
     press(page, "ArrowDown")
     focused(page, models_tab(dialog, "Cursor"))
-    press(page, "ArrowLeft", *["ArrowDown"] * 2, "Enter", "ArrowRight")
+    press(page, "ArrowLeft", *["ArrowDown"] * 3, "Enter", "ArrowRight")
     focused(page, dialog.get_by_role("group", name="Theme").locator("[aria-pressed=true]"))
 
 
@@ -5316,6 +5316,30 @@ def test_setup_logins_can_fail_or_be_cancelled(fresh):
     expect(page.get_by_role("group", name="GitLab").get_by_text("git.example.com")).to_be_visible(
         timeout=8000
     )
+
+
+def test_settings_show_the_logins_of_this_computer(fresh):
+    page, _, folder = fresh
+    (folder / "go").touch()
+    button(page, "Install: Claude Code").click()
+    button(page, "Connect: GitHub").click()
+    row = page.get_by_role("group", name="GitHub")
+    expect(row.get_by_text("Connected", exact=True)).to_be_visible()
+    expect(page.get_by_text("In use", exact=True)).to_be_visible()
+    button(side(page), "Settings").press("Enter")
+    dialog = page.get_by_role("dialog", name="Settings", exact=True)
+    button(dialog, "Connections").click()
+    panel = dialog.get_by_role("region", name="Connections")
+    for name, status in (
+        ("Claude Code", "Logged in"),
+        ("Codex", "Not installed"),
+        ("GitHub", "Logged in"),
+        ("GitLab", "Not logged in"),
+    ):
+        row = panel.get_by_role("group", name=name, exact=True)
+        expect(row.get_by_text(status, exact=True)).to_be_visible()
+    expect(panel.get_by_role("button")).to_have_count(0)
+    expect(panel.get_by_text("Cloud agents")).to_have_count(0)
 
 
 def test_setup_opens_again_from_the_bar(fresh, w, page):

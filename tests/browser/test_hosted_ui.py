@@ -70,6 +70,7 @@ def test_nothing_is_about_a_computer(w, ui):
     settings = ui.get_by_role("dialog")
     expect(settings.get_by_label("Lead model")).to_be_visible()
     expect(settings.get_by_text("Default agent")).to_have_count(0)
+    expect(settings.get_by_role("button", name="Connections")).to_have_count(0)
     for section in ("Models", "Workflows", "Appearance", "Guide"):
         settings.get_by_role("button", name=section, exact=True).first.click()
         nothing_local(ui)

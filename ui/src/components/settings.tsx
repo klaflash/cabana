@@ -2,6 +2,7 @@ import { type Dispatch, type ReactNode, type SetStateAction, useEffect, useState
 import { createPortal } from 'react-dom';
 import { COUNTS, lookOf, setLook, THEMES } from '@/appearance';
 import { get, type Role, type Runner, type Settings as Saved, type Setup } from '@/api';
+import { Connections } from '@/components/connections';
 import { Guide } from '@/components/guide';
 import { Icon, type IconName } from '@/components/icons';
 import { AgentLogo } from '@/components/model-name';
@@ -66,12 +67,16 @@ const RUNNERS: Values = [['ao', 'Orchestrator'], ['acp', 'Cabana']];
 const SECTIONS: [string, IconName][] = [
   ['Models', 'cube'],
   ['Workflows', 'models'],
+  ['Connections', 'link'],
   ['Appearance', 'palette'],
   ['Guide', 'guide'],
 ];
 
 export function Settings({ agent, at: first = 'Models', workflow, closed }: { agent?: string; at?: string; workflow?: string; closed?: () => void }) {
+  const { server } = useUi();
   const [at, setAt] = useState(first);
+  // A hosted Cabana has its connections on its account page.
+  const sections = SECTIONS.filter(([name]) => name !== 'Connections' || (server && !server.hosted));
   const close = () => {
     set({ dialog: null });
     closed?.();
@@ -93,16 +98,16 @@ export function Settings({ agent, at: first = 'Models', workflow, closed }: { ag
         </header>
         <nav
           aria-label="Settings sections"
-          className="flex flex-col gap-0.5 border-r bg-[color-mix(in_srgb,var(--card)_80%,black)] px-3 py-3.5 max-[768px]:flex-row max-[768px]:border-r-0 max-[768px]:border-b max-[768px]:py-2 max-sm:px-1.5"
+          className="flex flex-col gap-0.5 border-r bg-[color-mix(in_srgb,var(--card)_80%,black)] px-3 py-3.5 max-[768px]:flex-row max-[768px]:border-r-0 max-[768px]:border-b max-[768px]:py-2 max-[768px]:min-w-0 max-[768px]:overflow-x-auto max-sm:px-1.5"
         >
-          {SECTIONS.map(([name, icon]) => (
+          {sections.map(([name, icon]) => (
             <button
               key={name}
               type="button"
               autoFocus={name === first}
               aria-current={name === at || undefined}
               onClick={() => setAt(name)}
-              className="flex min-h-10 w-full items-center gap-3 rounded-lg px-2.5 text-left font-book max-[768px]:justify-center max-sm:text-sm max-sm:w-auto max-sm:flex-auto max-sm:px-1.5 max-sm:[&>svg]:hidden hover:bg-sidebar-accent/65 aria-[current]:bg-sidebar-accent aria-[current]:font-medium aria-[current]:text-sidebar-accent-foreground"
+              className="flex min-h-10 w-full items-center gap-3 rounded-lg px-2.5 text-left font-book max-[768px]:justify-center max-sm:text-sm max-sm:w-auto max-sm:flex-auto max-sm:shrink-0 max-sm:px-2 max-sm:[&>svg]:hidden hover:bg-sidebar-accent/65 aria-[current]:bg-sidebar-accent aria-[current]:font-medium aria-[current]:text-sidebar-accent-foreground"
             >
               <Icon name={icon} />
               {name}
@@ -114,6 +119,11 @@ export function Settings({ agent, at: first = 'Models', workflow, closed }: { ag
           <Section title="Workflows" hidden={at !== 'Workflows'}>
             <WorkflowProjects shown={workflow} />
           </Section>
+          {at === 'Connections' && (
+            <Section title="Connections">
+              <Connections />
+            </Section>
+          )}
           <Section title="Appearance" hidden={at !== 'Appearance'}>
             <Row label="Theme">
               <Choice look="theme" label="Theme" of={THEMES} />
