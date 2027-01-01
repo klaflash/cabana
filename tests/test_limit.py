@@ -80,6 +80,7 @@ RESETS = {"usageLimit": {"autoResume": False, "resetsAt": "2026-12-28T05:13:50Z"
     [
         (CODEX, RESETS, True),
         (CODEX, {}, True),  # without a time when it resets
+        ("You’ve hit your usage limit for m-lead. Switch to another model now", {}, True),
         ("Some other wording", RESETS, True),
         ("The model is not supported", {}, False),
     ],
@@ -95,7 +96,7 @@ def test_ao_tells_a_limit_from_another_error(monkeypatch, error, mark, limit):
     ao = AoRunner.__new__(AoRunner)
     monkeypatch.setattr(ao, "_ao", lambda *a: {"transcript": {"entries": entries, "turns": turns}})
     resets = "2026-12-28T05:13:50Z" if mark else ""
-    assert ao.tail("x") == Tail("Round 1 is running.", error, limit, resets)
+    assert ao.tail("x") == Tail("Round 1 is running.", error, limit, resets, error == CODEX)
     entries.append({"kind": "message", "role": "user", "text": "Go on"})
     turns.append({"state": "running"})
     assert ao.tail("x") == Tail("Round 1 is running.")
@@ -135,6 +136,21 @@ def test_the_warning_ends_when_the_limit_resets(ops, task, sup, monkeypatch):
     assert limits(ops) == [] and not ops.store.limit_on("cursor", "m-lead")
     ops.store.add_limit("cursor", "m-lead")  # a new one, without a time
     assert limits(ops) == [("cursor", "m-lead")]
+
+
+def test_a_limit_of_the_whole_plan_is_for_every_model(ops, task, sup, capsys):
+    ops.store.add_limit("codex", "m-strong")
+    ops.start(task)
+    ends(ops, sup, Tail("", CODEX, True, every=True))
+    assert limits(ops) == [("codex", "m-strong"), ("cursor", "")]
+    assert ops.store.limit_on("cursor", "any")["model"] == ""
+    assert not ops.store.limit_on("codex", "any")
+    other = ops.store.new_task("Another", "app")
+    cli.warn_of_limit(ops, other)
+    assert capsys.readouterr().err == "Warning: Cursor's plan had no usage left.\n"
+    ops.resume(task)
+    ops.ask(task, question())  # a turn on any model of it worked
+    assert limits(ops) == [("codex", "m-strong")]
 
 
 def test_stopping_a_turn_leaves_the_warning(ops, task, sup):

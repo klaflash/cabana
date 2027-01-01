@@ -46,6 +46,17 @@ def test_another_model_has_no_warning(w, ui):  # noqa: F811
     expect(notice(page, "claude-opus-5-6")).to_be_visible()  # every effort of it
 
 
+def test_a_limit_of_the_whole_plan(w, ui):  # noqa: F811
+    t = w.task(start=False)
+    w.store.add_limit("cursor", "")
+    page = ui(f"#task/{t}")
+    said = page.get_by_text("Cursor’s plan had no usage left just now. You can still")
+    expect(said).to_be_visible()
+    button(page, "Dismiss").click()
+    expect(said).to_have_count(0)
+    assert w.store.limits() == []
+
+
 def test_dismiss(w, ui):  # noqa: F811
     t = w.task(start=False)
     w.store.add_limit("cursor", "m-lead")

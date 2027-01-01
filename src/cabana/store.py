@@ -643,9 +643,11 @@ class Store:
         self.end_turn(task_id)
         if (s := self.session(task_id)) and s["agent"]:
             self.drop_limit(s["agent"], s["model"])
+            self.drop_limit(s["agent"], "")
 
     # plans without usage left
     def add_limit(self, agent: str, model: str, resets: str = "") -> None:
+        """Without a model, it is for every model of the agent."""
         at = resets and datetime.fromisoformat(resets).astimezone(UTC)
         self.db.execute(
             "INSERT OR REPLACE INTO plan_limit (agent, model, since, resets_at) VALUES (?, ?, ?, ?)",
@@ -673,7 +675,9 @@ class Store:
 
     def limit_on(self, agent: str, model: str) -> sqlite3.Row | None:
         name = plan_model(model)
-        return next((x for x in self.limits() if (x["agent"], x["model"]) == (agent, name)), None)
+        return next(
+            (x for x in self.limits() if x["agent"] == agent and x["model"] in ("", name)), None
+        )
 
     # items
     def add_item(self, task_id: int, kind: str, title: str, brief: str, **extra) -> int:

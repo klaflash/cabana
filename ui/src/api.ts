@@ -190,10 +190,10 @@ export interface Lead {
   model: string;
 }
 
-/** An agent's plan had no usage left for this model, and no turn on it has worked since. */
+/** An agent's plan had no usage left for this model, or for any, and no turn on it has worked since. */
 export interface Limit {
   agent: string;
-  model: string; // without its effort, as by planModel()
+  model: string; // without its effort, as by planModel(). Empty: every model
   since: string;
   resets_at: string | null; // the server drops it then
 }
