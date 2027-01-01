@@ -189,6 +189,13 @@ def sh(*args, cwd: Path):
     subprocess.run(args, cwd=cwd, check=True, capture_output=True)
 
 
+@pytest.fixture(scope="session")
+def ui_packages():
+    """Fails without them. A skipped test would hide an outdated UI build."""
+    if not (config.REPO / "ui/node_modules").exists():
+        pytest.fail("UI packages are not installed. Run `npm ci` in ui/.", pytrace=False)
+
+
 @pytest.fixture
 def repo(tmp_path):
     path = tmp_path / "repo"
