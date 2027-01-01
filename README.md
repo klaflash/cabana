@@ -112,6 +112,8 @@ Sub-agent roles are files in `~/.cabana/agents/`, with the keys `description`, `
 
 A push request shows up as soon as the lint passes, and `cabana` runs the project's `test` commands while you look at it. You can approve before they end: it is pushed or merged only once they pass. If they fail, the card goes away and the agent fixes it. To take an early approval back, write to the agent on the task's page.
 
+If a pull request conflicts with the base branch, the agent resolves it by itself and requests a new push. You get a card about the conflict only if it stops without resolving it.
+
 Only one push request is tested at a time on this computer, because two test runs slow each other down. Run your own big test runs in the same queue with `cabana alone`, like `cabana alone npm test`.
 
 By default one failed test fails the whole run. With these two settings, `cabana` first runs only the failed tests again:

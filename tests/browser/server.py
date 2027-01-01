@@ -383,6 +383,14 @@ class World:
         self.store.db.execute("UPDATE item SET answered_at = ?", (ago(hours=1),))
         self.ops.watch_pr(task)
 
+    def conflict(self, task: int) -> None:
+        """The pull request conflicts, and the agent stopped without resolving it."""
+        self.forge.conflict = True
+        self.ready(task)
+        self.store.drop_pending(task, "delivered")
+        self.store.end_turn(task)
+        self.ops.watch_pr(task)
+
     def completed(
         self,
         title: str,

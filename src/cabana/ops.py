@@ -1646,7 +1646,10 @@ class Ops:
         except CabanaError:  # the next check tries again
             pass
         if conflict:
-            raise CabanaError(f"Not merged. The pull request conflicts with {project.base}.")
+            said = f"Not merged. The pull request conflicts with {project.base}."
+            if self.store.busy(task_id):
+                said += " The agent resolves it and asks for a new push."
+            raise CabanaError(said)
 
     def _conflicts(self, host, url: str) -> bool:
         """Whether a refused merge was a conflict the server had not reported before."""
@@ -1688,6 +1691,8 @@ class Ops:
             if conflict := conflict and pr.state == "open":
                 # Checks often do not run at all now. While the agent works, you are not asked.
                 known = {"state": "open", "conflict": True, "asked": not self.store.busy(task_id)}
+                if known["asked"] and self._resolve_conflict(task_id, push, project):
+                    return
             elif pr.manual and pr.state != "closed":
                 known["manual"] = pr.manual_jobs
             elif (
@@ -1807,6 +1812,23 @@ class Ops:
             payload=payload,
         )
 
+    def _resolve_conflict(self, task_id: int, push, project: Project) -> bool:
+        """Have the agent resolve it, once per approved push. False leaves it to you: the agent
+        already tried, or you stopped it. Call it in a transaction."""
+        p, s = json.loads(push["payload"]), self.store.session(task_id)
+        if p.get("resolving") or not s or s["held_at"]:
+            return False
+        p |= {"auto": False, "resolving": True}
+        self.store.set("item", push["id"], payload=json.dumps(p))
+        known = {"state": "open", "conflict": True, "asked": False}
+        self.store.set("task", task_id, pr=json.dumps(known))
+        self.store.withdraw_ready(task_id)
+        place = self._place(self.store.task(task_id), project.name)
+        text = prompts.fix_conflict(task_id, project.base, place)
+        self.store.add_message(task_id, "answer", text, push["id"])
+        self._activate(task_id)
+        return True
+
     def _report_conflict(self, task_id: int, base: str) -> None:
         url = self.store.task(task_id)["pr_url"]
         payload = {"label": "PR conflicts", "failed": [], "url": url, "conflict": True}
@@ -1814,8 +1836,8 @@ class Ops:
             task_id,
             "reminder",
             f"The pull request conflicts with {base}",
-            f"Both changed the same lines since this branch started. The agent can bring in `{base}`, "
-            "resolve it and ask for a new push.",
+            "Both changed the same lines since this branch started, and the agent stopped before it "
+            f"resolved that. It can try again: bring in `{base}`, resolve it and ask for a new push.",
             payload=json.dumps(payload),
         )
 

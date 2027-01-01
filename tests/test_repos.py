@@ -376,10 +376,8 @@ def test_a_conflict_in_the_other_repository(ops, task, tree, other, server, sup)
     commit(other, "field", "theirs\n")  # someone else is faster
     sh("git", "push", "origin", "main", cwd=other)
     follow(ops)
-    [card] = ops.store.open_items()
-    assert card["title"] == "The pull request conflicts with main"
-    assert ops.store.pending(task) == [] and server.prs[url]["state"] == "open"
-    ops.resume(task)
+    assert ops.store.open_items() == [] and server.prs[url]["state"] == "open"
+    sup.tick()
     said = ops.runner.sent[-1][1]
     assert f"in api, in {path}, conflicts with main" in said
     assert "`git merge origin/main` there" in said

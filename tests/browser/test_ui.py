@@ -1111,19 +1111,17 @@ def test_copy_the_path_of_a_chat(w, ui, page):
 
 
 def test_task_conflict_keeps_the_pr_beside_the_fix(w, ui):
-    w.forge.conflict = True
     t = w.task()
-    w.ready(t)
+    w.conflict(t)
     page = ui(f"#task/{t}")
     expect(button(page, "Ask agent to fix")).to_be_visible()
     expect(page.get_by_role("link", name="View PR")).to_have_attribute("href", PR)
     expect(task_menu(page).get_by_role("menuitem", name="View PR")).to_have_count(0)
 
 
-def test_a_conflict_goes_to_the_agent(w, ui):
-    w.forge.conflict = True
+def test_a_conflict_the_agent_did_not_resolve(w, ui):
     t = w.task()
-    w.ready(t)
+    w.conflict(t)
     page = ui()
     main = page.get_by_role("main")
     expect(main.get_by_text("PR conflicts", exact=True)).to_be_visible()

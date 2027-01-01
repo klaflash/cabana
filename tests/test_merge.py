@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from cabana import forge, supervisor
+from cabana import forge, supervisor, undo
 from cabana.config import CabanaError
 from cabana.forge import JobLog, PrStatus, github_status, gitlab_status
 from cabana.notify import notify
@@ -225,46 +225,85 @@ def test_outage_is_logged_once_and_changes_nothing(ops, approved, host, capsys):
 CONFLICT = PrStatus("open", "c1", "passed", conflict=True)
 
 
-def test_conflict_is_not_ready_to_merge(ops, approved, host, sup):
+def gave_up(ops, task, host):
+    """The agent was told about the conflict and stopped without resolving it."""
     host.pr = CONFLICT
-    watch_prs(ops, {}), watch_prs(ops, {})
-    [item] = view(ops, sup)["items"]
-    assert item["title"] == "The pull request conflicts with main"
-    assert (item["failed"], item["ready"], item["conflict"]) == ("PR conflicts", None, PR)
-    assert line(ops, sup) == ("stopped", "PR conflicts")
-    ops.dismiss(item["id"])
-    assert line(ops, sup) == ("stopped", "PR conflicts")
+    watch_prs(ops, {})
+    ops.tell(task, "I could not resolve it.")
+    ops.store.drop_pending(task, "delivered")
+    ops.store.withdraw_replies(task)
+    watch_prs(ops, {})
 
 
 @pytest.mark.parametrize("checks", ["running", "failed", "none", "passed"])
-def test_conflict_counts_more_than_the_checks_and_the_wait(ops, auto, host, sup, checks):
-    ops.store.db.execute("UPDATE item SET answered_at = ?", (ago(5),))
+def test_the_agent_resolves_a_conflict_without_asking_you(ops, auto, host, sup, checks):
+    ops.store.db.execute("UPDATE item SET answered_at = ?", (ago(5),))  # also before the wait ends
     host.pr = replace(CONFLICT, checks=checks)
-    watch_prs(ops, {})
-    assert line(ops, sup) == ("stopped", "PR conflicts") and host.merged == []
-
-
-def test_the_agent_fixes_a_conflict_and_you_are_not_asked_meanwhile(ops, auto, host, sup):
-    host.pr = CONFLICT
-    watch_prs(ops, {})
-    ops.resume(auto)
+    watch_prs(ops, {}), watch_prs(ops, {})
+    assert ops.store.open_items() == [] and line(ops, sup) == ("working", "Sending")
+    sup.tick()
     [(_, text)] = ops.runner.sent
     assert "conflicts with main" in text and "git merge origin/main" in text
     assert "checks" not in text and "logs" not in text
-    for checks in ("passed", "running", "passed"):
-        host.pr = replace(CONFLICT, checks=checks)
+    for now in ("passed", "running", "passed"):
+        host.pr = replace(CONFLICT, checks=now)
         watch_prs(ops, {})
         assert ops.store.open_items() == [] and line(ops, sup) == ("working", "Working")
-    ops.tell(auto, "I could not resolve it.")
+    host.pr = replace(CONFLICT, conflict=False)  # the old commit does not merge under its hands
     watch_prs(ops, {})
-    assert "The pull request conflicts with main" in [i["title"] for i in ops.store.open_items()]
+    assert host.merged == [] and len(ops.runner.sent) == 1
+
+
+def test_a_conflict_the_agent_did_not_resolve_is_yours(ops, approved, host, sup):
+    gave_up(ops, approved, host)
+    watch_prs(ops, {})
+    [item] = view(ops, sup)["items"]
+    assert item["title"] == "The pull request conflicts with main"
+    assert (item["failed"], item["ready"], item["conflict"]) == ("PR conflicts", None, PR)
+    assert line(ops, sup) == ("stopped", "PR conflicts") and ops.store.pending(approved) == []
+    ops.resume(approved)
+    assert "git merge origin/main" in ops.runner.sent[-1][1]
+    watch_prs(ops, {})
+    assert ops.store.open_items() == [] and line(ops, sup) == ("working", "Working")
+
+
+def test_a_dismissed_conflict_stays_visible(ops, approved, host, sup):
+    gave_up(ops, approved, host)
+    [item] = ops.store.open_items()
+    ops.dismiss(item["id"])
+    watch_prs(ops, {})
+    assert ops.store.open_items() == [] and line(ops, sup) == ("stopped", "PR conflicts")
+
+
+def test_a_conflict_after_the_next_approval_goes_to_the_agent_again(ops, approved, host):
+    gave_up(ops, approved, host)
+    q = ops.store.add_item(approved, "push", "feat: x", "x", payload=json.dumps({"commit": "c2"}))
+    ops.store.set("item", q, state="answered", answer=f"Approved. {PR}", answered_at=ago(9999))
+    watch_prs(ops, {})
+    [message] = ops.store.pending(approved)
+    assert message["item_id"] == q and "git merge origin/main" in message["body"]
+
+
+def test_a_stopped_agent_is_not_sent_a_conflict(ops, approved, host, sup):
+    ops.stop(approved)
+    host.pr = CONFLICT
+    watch_prs(ops, {})
+    assert ops.store.pending(approved) == [] and line(ops, sup) == ("stopped", "PR conflicts")
+
+
+def test_undo_takes_the_conflict_back_from_the_agent(ops, approved, host):
+    host.pr = CONFLICT
+    watch_prs(ops, {})
+    push = ops._approved(approved)["id"]
+    undo.undo(ops, push)
+    assert ops.store.pending(approved) == [] and ops.store.item(push)["state"] == "open"
+    assert "resolving" not in json.loads(ops.store.item(push)["payload"])
 
 
 def test_a_message_about_a_conflict_takes_its_card_away_while_the_agent_works(
     ops, approved, host, sup
 ):
-    host.pr = CONFLICT
-    watch_prs(ops, {})
+    gave_up(ops, approved, host)
     ops.note(approved, "Please resolve this")
     watch_prs(ops, {})
     assert ops.store.open_items() == [] and line(ops, sup) == ("working", "Sending")
@@ -273,9 +312,8 @@ def test_a_message_about_a_conflict_takes_its_card_away_while_the_agent_works(
 def test_unknown_is_not_a_conflict_and_does_not_end_one(ops, approved, host, sup):
     host.pr = replace(CONFLICT, conflict=None)
     watch_prs(ops, {})
-    assert line(ops, sup) == ("need", "Ready to merge")
-    host.pr = CONFLICT
-    watch_prs(ops, {})
+    assert line(ops, sup) == ("need", "Ready to merge") and ops.store.pending(approved) == []
+    gave_up(ops, approved, host)
     [item] = ops.store.open_items()
     host.pr = replace(CONFLICT, conflict=None)
     watch_prs(ops, {})
@@ -286,7 +324,7 @@ def test_unknown_is_not_a_conflict_and_does_not_end_one(ops, approved, host, sup
 
 
 @pytest.mark.parametrize("known", [True, False])
-def test_merging_a_conflict_says_so_and_shows_the_card(ops, approved, host, sup, known):
+def test_merging_a_conflict_says_so_and_the_agent_resolves_it(ops, approved, host, sup, known):
     watch_prs(ops, {})
     host.pr = replace(CONFLICT, conflict=True if known else None)
 
@@ -295,20 +333,20 @@ def test_merging_a_conflict_says_so_and_shows_the_card(ops, approved, host, sup,
         raise CabanaError("gh pr: X Pull request is not mergeable: a long text")
 
     host.merge = merge
-    with pytest.raises(CabanaError, match=r"^Not merged. The pull request conflicts with main\.$"):
+    with pytest.raises(CabanaError, match=r"^Not merged. .* conflicts with main\. The agent resol"):
         ops.merge(approved)
-    assert line(ops, sup) == ("stopped", "PR conflicts")
+    assert ops.store.open_items() == [] and line(ops, sup) == ("working", "Sending")
 
 
-def test_a_refused_automatic_merge_that_conflicts_says_so(ops, auto, host, sup):
+def test_a_refused_automatic_merge_that_conflicts_goes_to_the_agent(ops, auto, host, sup):
     def merge(url, commit):
         host.pr = CONFLICT
         raise CabanaError("gh pr: X Pull request is not mergeable")
 
     host.pr, host.merge = replace(CONFLICT, conflict=None), merge
     watch_prs(ops, {})
-    [item] = view(ops, sup)["items"]
-    assert item["failed"] == "PR conflicts"
+    [message] = ops.store.pending(auto)
+    assert "git merge origin/main" in message["body"] and ops.store.open_items() == []
 
 
 def test_an_agent_at_work_shows_beside_ready_to_merge(ops, approved, host, sup):
