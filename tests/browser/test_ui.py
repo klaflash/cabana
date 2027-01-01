@@ -954,6 +954,24 @@ def test_request_changes(w, ui):
     assert w.store.item(q)["answer"] == "Rename it"
 
 
+def test_request_changes_already_discussed(w, ui):
+    t = w.task()
+    q = w.request_push(t)
+    w.ops.followup(q, "Show me how it looks")
+    page = ui(f"#task/{t}")
+    changes = button(page.get_by_role("main"), "Request changes")
+    changes.click()  # nothing of your own yet, so you type first
+    expect(page.get_by_label("Your message")).to_be_focused()
+    assert w.store.item(q)["state"] == "open"
+    w.ops.followup(q, "Swap the logo")
+    w.ops.followup(q, "Show me how it looks")
+    expect(page.get_by_text("Swap the logo")).to_be_visible()
+    changes.click()
+    expect(page.get_by_text("Changes requested")).to_be_visible()
+    answer = w.store.item(q)["answer"]
+    assert "the changes we discussed" in answer and answer.endswith("> Swap the logo")
+
+
 def test_option_keys_and_enter_never_approve(w, ui):
     q = w.request_push(w.task())
     page = ui()

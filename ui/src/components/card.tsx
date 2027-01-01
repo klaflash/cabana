@@ -16,12 +16,8 @@ import { age, kindOf, projectOf, type Tone } from '@/format';
 import { cn } from '@/lib/utils';
 import { AgentLogo, ModelName } from '@/components/model-name';
 import { WorkflowName } from '@/components/workflow-name';
-import { act, answered, type Asked, choice, keyOf, partsOf, set, shownOf, turn, useUi, wrote } from '@/state';
+import { act, answered, type Asked, choice, keyOf, partsOf, QUICK, set, shownOf, turn, useUi, wrote } from '@/state';
 
-const QUICK: Partial<Record<Item['kind'], string[]>> = {
-  decision: ['Show me a mockup'],
-  push: ['Show me how it looks'],
-};
 const WAITING: Record<NonNullable<Item['waiting']>, [Tone, string]> = {
   sending: ['work', 'Sending'],
   replying: ['work', 'Replying'],
@@ -169,14 +165,10 @@ function Acts({ item: i, page }: { item: Asked; page: boolean }) {
     const quick = (QUICK[i.kind] ?? []).filter((q) => !(pictured && q.startsWith('Show me')));
     buttons = (
       <>
-        {typed ? (
-          <>
-            {plain('Ask', () => act.ask(i))}
-            {i.kind !== 'decision' && plain('Request changes', () => act.changes(i))}
-          </>
-        ) : (
-          quick.map((q) => plain(review ? 'Request preview' : q, () => act.quick(i, q)))
-        )}
+        {typed
+          ? plain('Ask', () => act.ask(i))
+          : quick.map((q) => plain(review ? 'Request preview' : q, () => act.quick(i, q)))}
+        {(i.push || (typed && i.kind !== 'decision')) && plain('Request changes', () => act.changes(i))}
         {i.kind === 'finished' && main('Mark done', () => act.finish(i))}
         {i.push && chat}
         {review && (

@@ -344,6 +344,20 @@ export const choice = (i: Asked) =>
 
 const quoted = (passage: string) => passage.replace(/\n{2,}/g, '\n').replace(/^/gm, '> ');
 
+/** Questions that a button asks for you. */
+export const QUICK: Partial<Record<Item['kind'], string[]>> = {
+  decision: ['Show me a mockup'],
+  push: ['Show me how it looks'],
+};
+const EXPLAIN = 'Explain this:';
+
+/** Asks for what you already wrote on the card. Without a message of your own there, it is empty. */
+function discussed(i: Item): string {
+  const canned = (text: string) => text.startsWith(EXPLAIN) || !!QUICK[i.kind]?.includes(text);
+  const last = i.thread.findLast((m) => m.by === 'you' && !canned(m.text));
+  return last?.by === 'you' ? `Make the changes we discussed on this card. My last message was:\n\n${quoted(last.text)}` : '';
+}
+
 const PIPELINE = 'Merged, watching the pipeline';
 
 /** Says where automerge ended, after another sentence. */
@@ -356,7 +370,7 @@ export const act = {
   pick: (i: Asked, key: string) =>
     set({ picks: { ...ui.picks, [keyOf(i)]: ui.picks[keyOf(i)] === key ? undefined : key } }),
   type: (i: Asked) => byId(`text${keyOf(i)}`)?.focus(),
-  explain: (i: Asked, passage: string) => act.quick(i, `Explain this:\n\n${quoted(passage)}`),
+  explain: (i: Asked, passage: string) => act.quick(i, `${EXPLAIN}\n\n${quoted(passage)}`),
   /** Puts the passage in the text field, after anything you already typed. */
   quote(i: Asked, passage: string) {
     const before = draftOf(keyOf(i));
@@ -408,9 +422,12 @@ export const act = {
     say('Answer saved', undoOf(i.id));
     if (document.activeElement === document.body) toTop(); // with the keys, you are on the next card
   },
+  /** With an empty box it asks for what you discussed, or lets you type if that is nothing. */
   async changes(i: Item) {
     if (early(i.id)) return;
-    const out = await post(i.id, `/api/items/${i.id}/answer`, draft(i.id));
+    const data = wrote(i.id) ? draft(i.id) : { text: discussed(i), files: [] };
+    if (!data.text && !data.files.length) return act.type(i);
+    const out = await post(i.id, `/api/items/${i.id}/answer`, data);
     if (!out) return;
     react('acknowledging');
     say(`Changes requested${lostIn(out)}`, undoOf(i.id));
