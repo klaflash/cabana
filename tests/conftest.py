@@ -1,4 +1,6 @@
+import os
 import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -9,6 +11,36 @@ from cabana.ops import Ops
 from cabana.runner.base import RunnerError, SessionLost, SessionStatus, Tail
 from cabana.store import Store
 from cabana.supervisor import Supervisor
+
+GIT_CONFIG = """\
+[core]
+	fsync = none
+[gc]
+	auto = 0
+[maintenance]
+	auto = false
+"""
+
+
+def pytest_configure(config):
+    """The tests start thousands of Git processes, so skip what none of them needs: sample hooks,
+    waiting for the disk, maintenance, and Apple's wrapper that looks for the real Git each time."""
+    temp = tempfile.TemporaryDirectory(prefix="cabana-git-")
+    config.add_cleanup(temp.cleanup)
+    folder = Path(temp.name)
+    for name in ("hooks", "info"):
+        (folder / "template" / name).mkdir(parents=True)
+    (folder / "config").write_text(GIT_CONFIG)
+    core = subprocess.run(["git", "--exec-path"], check=True, capture_output=True, text=True)
+    os.environ["GIT_TEMPLATE_DIR"] = str(folder / "template")
+    os.environ["GIT_CONFIG_SYSTEM"] = str(folder / "config")  # a test's own settings win over it
+    os.environ["PATH"] = f"{core.stdout.strip()}{os.pathsep}{os.environ['PATH']}"
+
+
+def pytest_collection_modifyitems(items):
+    """Browser tests last: they and the Git tests slow each other down."""
+    browser = Path(__file__).parent / "browser"
+    items.sort(key=lambda item: browser in item.path.parents)
 
 
 @pytest.fixture(autouse=True)
@@ -155,6 +187,13 @@ def never_the_real_cabana(tmp_path, monkeypatch):
 
 def sh(*args, cwd: Path):
     subprocess.run(args, cwd=cwd, check=True, capture_output=True)
+
+
+@pytest.fixture(scope="session")
+def ui_packages():
+    """Fails without them. A skipped test would hide an outdated UI build."""
+    if not (config.REPO / "ui/node_modules").exists():
+        pytest.fail("UI packages are not installed. Run `npm ci` in ui/.", pytrace=False)
 
 
 @pytest.fixture

@@ -17,9 +17,7 @@ PROMPT = (UI / "site/prompt.md").read_text().strip()
 
 
 @pytest.fixture
-def site(tmp_path, tmp_path_factory):
-    if not (UI / "node_modules").exists():
-        pytest.skip("UI packages are not installed")
+def site(ui_packages, tmp_path, tmp_path_factory):
     out = tmp_path / "out"
     # Tests run in parallel, and Vite refuses a second build of the same project.
     with (tmp_path_factory.getbasetemp().parent / "site-build.lock").open("w") as lock:

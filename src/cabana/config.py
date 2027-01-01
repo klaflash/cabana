@@ -376,7 +376,7 @@ def append_project(home: Path, p: Project) -> None:
             raise CabanaError(f"Project '{p.name}' already exists. Pick another name.")
         text += f"\n[projects.{p.name}]\n" + "\n".join(lines) + "\n"
         parse(home, text)
-        _write(home / "config.toml", text)
+        write_whole(home / "config.toml", text)
 
 
 def save_models(
@@ -404,7 +404,7 @@ def save_models(
         if runner is not None:
             text = edited_runner(text, project, runner)
         parse(home, text)
-        _write(home / "config.toml", text)
+        write_whole(home / "config.toml", text)
 
 
 def save_finds(home: Path, project: str, other: str, how: str) -> None:
@@ -419,7 +419,7 @@ def save_finds(home: Path, project: str, other: str, how: str) -> None:
             )
         text = edited_finds(text, project, other, how)
         parse(home, text)
-        _write(home / "config.toml", text)
+        write_whole(home / "config.toml", text)
 
 
 def save_automerge(home: Path, project: str | None, value: bool | None) -> None:
@@ -434,7 +434,7 @@ def save_automerge(home: Path, project: str | None, value: bool | None) -> None:
             raise CabanaError("Pick whether to ask.")
         text = edited_automerge(text, project, value)
         parse(home, text)
-        _write(home / "config.toml", text)
+        write_whole(home / "config.toml", text)
 
 
 def save_all(
@@ -475,7 +475,7 @@ def save_all(
                 raise CabanaError(f"Pick a cloud model for {', '.join(CLOUD)}.")
             text = edited_cloud(text, cloud)
         parse(home, text)
-        _write(home / "config.toml", text)
+        write_whole(home / "config.toml", text)
 
 
 def choose_agent(home: Path, agent: str) -> None:
@@ -493,7 +493,7 @@ def choose_agent(home: Path, agent: str) -> None:
         _check_setup(old, agent, models)
         text = edited(text, None, agent, models)
         parse(home, text)
-        _write(home / "config.toml", text)
+        write_whole(home / "config.toml", text)
 
 
 def _check_setup(s: Settings, agent: str, models: dict[str, str]) -> None:
@@ -512,14 +512,18 @@ def agents_known(s: Settings) -> dict[str, str]:
     return AGENTS | {a: a for a in sorted({*agents_used(s), *s.agents}) if a not in AGENTS}
 
 
-def _write(path: Path, text: str) -> None:
+def write_whole(path: Path, text: str) -> None:
     """Replace the file in one step, so nothing ever reads half of it."""
     path = path.resolve()  # keep a symlink
-    fd, name = tempfile.mkstemp(dir=path.parent, prefix=".config-")
+    try:
+        fd, name = tempfile.mkstemp(dir=path.parent, prefix=".config-")
+    except OSError as e:
+        raise CabanaError(f"{path}: {e.strerror}") from e
     try:
         with open(fd, "wb") as f:
             f.write(text.encode())
-        shutil.copymode(path, name)
+        if path.exists():
+            shutil.copymode(path, name)
         os.replace(name, path)
     except OSError as e:
         Path(name).unlink(missing_ok=True)

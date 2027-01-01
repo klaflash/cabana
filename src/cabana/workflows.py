@@ -13,7 +13,7 @@ from copy import copy
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from cabana.config import REPO, ROLES, CabanaError
+from cabana.config import REPO, ROLES, CabanaError, locked, write_whole
 
 KINDS = ("workflows", "agents")
 AUTOMERGE = "automerge.md"  # copied like them (automerge.py)
@@ -95,6 +95,11 @@ def read(path: Path, bare: bool = False) -> tuple[dict[str, str | list[str]], st
         text = path.read_text()
     except (OSError, ValueError) as e:
         raise CabanaError(f"cannot be read: {e}") from e
+    return parsed(text, bare)
+
+
+def parsed(text: str, bare: bool = False) -> tuple[dict[str, str | list[str]], str]:
+    """The same for the text of a file."""
     m = re.match(r"---[ \t]*\n(.*?)\n---[ \t]*(?:\n|$)(.*)", text, re.DOTALL)
     if not m:
         raise CabanaError("needs a header between two lines of ---.")
@@ -287,6 +292,8 @@ class Catalog:
         self.folder = folder
         self.problems: list[str] = []  # of the files that cannot be used
         self.broken: dict[str, str] = {}  # the same by workflow
+        # Of the shipped workflows you did not change. A copy for a started task keeps them.
+        self.limits = _settle(folder, self.problems) if shipped else _limits(folder)
         self.files: dict[str, dict[str, Path]] = {}
         for kind in KINDS:
             found = {p.stem: p for p in sorted((shipped / kind).glob("*.md"))} if shipped else {}
@@ -301,9 +308,14 @@ class Catalog:
             path = self.files["workflows"][name]
             if problem := self._add(
                 *(name, path),
-                lambda p=path: self.workflows.update({p.stem: workflow_of(p, self.roles)}),
+                lambda p=path: self.workflows.update({p.stem: self._limited(p)}),
             ):
                 self.broken[name] = problem
+
+    def _limited(self, path: Path) -> Workflow:
+        """The list in the file wins over the saved one."""
+        flow = workflow_of(path, self.roles)
+        return replace(flow, projects=flow.projects or tuple(self.limits.get(flow.name, ())))
 
     def _add(self, name: str, path: Path, load) -> str | None:
         try:
@@ -369,7 +381,8 @@ class Catalog:
     def unknown_projects(self, known) -> list[str]:
         known = set(known)
         return [
-            f"workflows/{w.name}.md names projects that do not exist: {', '.join(missing)}."
+            f"{f'The list of {w.name}' if w.name in self.limits else f'workflows/{w.name}.md'} "
+            f"names projects that do not exist: {', '.join(missing)}."
             for w in self.workflows.values()
             if (missing := [p for p in w.projects if p not in known])
         ]
@@ -381,6 +394,8 @@ class Catalog:
             (folder / kind).mkdir(parents=True)
             for path in files.values():
                 shutil.copyfile(path, folder / kind / path.name)
+        if self.limits:
+            _save_limits(folder, self.limits)
         return Catalog(folder, shipped=None)
 
 
@@ -413,6 +428,12 @@ def _save(home: Path, known: dict[str, str]) -> None:
 
 def install(home: Path) -> list[str]:
     """Copy the shipped files, or their new versions, over copies that you did not change."""
+    home.mkdir(parents=True, exist_ok=True)
+    with locked(home, "workflows"):
+        return _install(home)
+
+
+def _install(home: Path) -> list[str]:
     known, done = record(home), []
     old = (
         home / "automerge.toml"
@@ -452,7 +473,8 @@ def keep(home: Path, name: str) -> None:
     files = shipped()
     if name not in files:
         raise CabanaError(f"cabana ships no '{name}'. It ships: {', '.join(files)}.")
-    _save(home, record(home) | {name: digest(files[name])})
+    with locked(home, "workflows"):
+        _save(home, record(home) | {name: digest(files[name])})
 
 
 def newer(name: str) -> str:
@@ -461,3 +483,144 @@ def newer(name: str) -> str:
         f"want, then run `cabana workflows --keep {name}`. To take the new one, delete yours and run "
         "`cabana sync`."
     )
+
+
+# The projects of each workflow, which the settings change. They are in the workflow's file, except for
+# a shipped one that you did not change: its file must stay as it is to get updates.
+
+LIMITS = "workflow-projects.json"
+
+
+def _limits(home: Path) -> dict[str, list[str]]:
+    try:
+        saved = json.loads((home / LIMITS).read_text())
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(saved, dict):
+        return {}
+    return {
+        name: names
+        for name, names in saved.items()
+        if isinstance(names, list) and names and all(isinstance(n, str) for n in names)
+    }
+
+
+def _save_limits(home: Path, limits: dict[str, list[str]]) -> None:
+    write_whole(home / LIMITS, json.dumps(limits, indent=2) + "\n")
+
+
+def _as_shipped(home: Path, name: str) -> bool:
+    """Whether `cabana sync` may replace this workflow, because you did not change it."""
+    file = f"workflows/{name}.md"
+    source, mine = REPO / file, home / file
+    if not source.exists():
+        return False
+    return not mine.exists() or digest(mine) in (digest(source), record(home).get(file))
+
+
+def _settle(home: Path, problems: list[str]) -> dict[str, list[str]]:
+    """The saved lists. Once you change a file, its list moves into it, unless the file has its own."""
+
+    def own(name: str) -> tuple[str, ...]:
+        return _projects(Header(read(_file(home, name))[0]))
+
+    def stays(name: str) -> bool:
+        if not _file(home, name).exists():
+            return False  # the workflow is gone
+        try:
+            return not own(name) and _as_shipped(home, name)
+        except (CabanaError, OSError):  # you may be in the middle of a change
+            return True
+
+    if all(map(stays, limits := _limits(home))):
+        return limits
+    with locked(home, "workflows"):
+        limits = _limits(home)
+        gone = []
+        for name in [n for n in limits if not stays(n)]:
+            path = _file(home, name)
+            try:
+                if path.exists() and not own(name):
+                    _write_projects(path, limits[name])
+                gone.append(name)
+            except CabanaError as e:
+                problems.append(f"The projects of {name} could not move into its file: {e}")
+        if gone:
+            limits = {n: p for n, p in limits.items() if n not in gone}
+            _save_limits(home, limits)
+        return limits
+
+
+def _file(home: Path, name: str) -> Path:
+    mine = home / "workflows" / f"{name}.md"
+    return mine if mine.exists() else REPO / "workflows" / f"{name}.md"
+
+
+def save_projects(home: Path, name: str, projects: list[str], known) -> None:
+    """Change which projects a workflow is for. None means all."""
+    flow = Catalog(home).workflow(name)  # refuses an unknown or broken one
+    projects = list(dict.fromkeys(projects))
+    # One that is gone can stay in the list until you remove it.
+    if unknown := [p for p in projects if p not in known and p not in flow.projects]:
+        raise CabanaError(f"Unknown project: {', '.join(unknown)}.")
+    with locked(home, "workflows"):
+        limits = _limits(home)
+        limits.pop(name, None)
+        path = _file(home, name)
+        if _as_shipped(home, name) and "projects" not in read(path)[0]:
+            if projects:
+                limits[name] = projects
+        else:
+            _write_projects(path, projects)
+        _save_limits(home, limits)
+
+
+def _write_projects(path: Path, projects: list[str]) -> None:
+    try:
+        text = path.read_bytes().decode()  # keeps its line endings
+    except (OSError, ValueError) as e:
+        raise CabanaError(f"workflows/{path.name} cannot be read: {e}") from e
+    try:
+        new = with_projects(text, projects)
+    except CabanaError as e:
+        raise CabanaError(f"workflows/{path.name} {e}") from e
+    write_whole(path, new)
+
+
+def with_projects(text: str, projects: list[str]) -> str:
+    """The text of a workflow's file with this list, and all else as it was, comments too."""
+    lines = text.splitlines(keepends=True)
+    end = next(i for i, x in enumerate(lines) if i and re.fullmatch(r"---[ \t]*", x.rstrip("\r\n")))
+    newline = "\r\n" if lines[0].endswith("\r\n") else "\n"
+    item = re.compile(r"(\s*-\s+)(.+?)\s*")
+    at = next((i for i in range(1, end) if lines[i].startswith("projects:")), None)
+    head, block, rest = lines[:end], [], lines[end:]
+    if at is not None:
+        stop = next((i for i in range(at + 1, end) if re.match(r"[a-z_]+:", lines[i])), end)
+        head, block, rest = lines[:at], lines[at + 1 : stop], lines[stop:]
+    kept, last = [], 0
+    missing = list(projects)
+    for line in block:
+        m = item.fullmatch(line)
+        if m and not line.lstrip().startswith("#"):
+            if (name := unquoted(m[2])) not in missing:
+                continue
+            missing.remove(name)
+            kept.append(line)
+            last = len(kept)
+        else:
+            kept.append(line)
+    marks = [m[1] for x in (*block, *lines[1:end]) if (m := item.fullmatch(x))]
+    mark = marks[0] if marks else "  - "
+    kept[last:last] = [f"{mark}{name}{newline}" for name in missing]
+    key = [lines[at] if at is not None else f"projects:{newline}"] if projects else []
+    out = "".join([*head, *key, *kept, *rest])
+    if _apart(out) != (sorted(projects), *_apart(text)[1:]):
+        raise CabanaError("has a header that cabana cannot change. Change projects there yourself.")
+    return out
+
+
+def _apart(text: str) -> tuple[list[str], dict, str]:
+    """The projects, the rest of the header and the text under it."""
+    header, body = parsed(re.sub("\r\n?", "\n", text))
+    return sorted(header.pop("projects", [])), header, body

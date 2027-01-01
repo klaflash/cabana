@@ -820,6 +820,11 @@ class Automerge(BaseModel):
     value: bool | None  # None: the project uses what all do
 
 
+class WorkflowProjects(BaseModel):
+    workflow: str
+    projects: list[str]  # empty: all
+
+
 class Repository(BaseModel):
     path: str
 
@@ -1246,6 +1251,13 @@ def create_app(supervisor: Supervisor) -> FastAPI:
         cfg.reload()
         with opened() as ops:
             return shown(ops, task) | {"settings": view_settings(cfg.now, cfg.home)}
+
+    @app.post("/api/settings/workflow")
+    def set_workflow(body: WorkflowProjects, task: int | None = None):
+        cfg.reload()
+        workflows.save_projects(cfg.home, body.workflow, body.projects, cfg.projects)
+        with opened() as ops:
+            return shown(ops, task)
 
     @app.post("/api/settings/project")
     def save_project(body: ProjectModels, task: int | None = None):
