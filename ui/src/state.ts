@@ -6,12 +6,12 @@ import { flushSync } from 'react-dom';
 import { toast } from 'sonner';
 import { type Added, type Asking, type Detail, get, type Model, type Item, type Lead, listen, type Past, type Runner, type ServerState, type Settings, type Setup, post as call, send, type Task, upload } from '@/api';
 import { REACTIONS, type Reaction } from '@/components/robot';
-import { isOver, labelOf } from '@/format';
+import { filesIn, isOver, labelOf } from '@/format';
 import type { Spoken } from '@/spoken';
 import { type Repeat, type When, whenText } from '@/when';
 
 /** An item's ID, one of its questions like 31.2 as text, a task's ID like T5, "new", "settings" or "project". */
-type Key = number | string;
+export type Key = number | string;
 
 export type OpenDialog =
   | { kind: 'bar' } // the bar at the top is open
@@ -36,6 +36,7 @@ interface Ui {
   picks: Record<Key, string | undefined>;
   at: Record<number, number | undefined>; // the question a card with several shows, from 0
   drafts: Record<Key, string>;
+  files: Record<Key, Added[] | undefined>; // added to a draft. Those of a new task are in `fresh`
   edits: Record<number, string | undefined>; // by task, its text while you change it
   busy: ReadonlySet<Key>;
   shut: ReadonlySet<string>; // projects folded in the sidebar, like "waiting/app"
@@ -80,6 +81,7 @@ let ui: Ui = {
   picks: {},
   at: {},
   drafts: {},
+  files: {},
   edits: {},
   busy: new Set(),
   shut: new Set(),
@@ -226,11 +228,10 @@ let version: string | undefined; // the first one the server named, so this page
 const unsaved = () =>
   !!ui.dialog ||
   ui.busy.size > 0 ||
-  !!draftOf('new') ||
-  !!ui.fresh.files?.length ||
+  wrote('new') ||
   !!ui.server?.tasks.some((t) => (t.line === 'Not started' || t.after !== null || t.at !== null) && ui.edits[t.id] !== undefined) ||
   // A finished task has no box for its draft any more.
-  !!ui.server?.tasks.some((t) => !isOver(t) && draftOf(`T${t.id}`)) ||
+  !!ui.server?.tasks.some((t) => !isOver(t) && wrote(`T${t.id}`)) ||
   !!ui.server?.items.some((i) => [i, ...partsOf(i)].some(answered));
 
 /** Never called while you type or act, so the page does not go away under your hands. */
@@ -295,6 +296,21 @@ async function post(key: Key, path: string, data: object, done?: string, offer?:
 }
 
 export const draftOf = (key: Key) => (ui.drafts[key] ?? '').trim();
+/** The files added to a draft. */
+export const filesOf = (key: Key): Added[] => (key === 'new' ? ui.fresh.files : ui.files[key]) ?? [];
+/** There is something of yours to send. */
+export const wrote = (key: Key) => !!draftOf(key) || filesOf(key).length > 0;
+/** What to send. */
+const draft = (key: Key) => ({ text: draftOf(key), files: filesOf(key).map((f) => f.path) });
+const clear = (key: Key) => set({ drafts: { ...ui.drafts, [key]: '' }, files: { ...ui.files, [key]: undefined } });
+/** What is busy while files are added to this draft. */
+export const addingTo = (key: Key) => `files ${key}`;
+/** Sending now would leave a file behind. */
+function early(key: Key): boolean {
+  const is = ui.busy.has(addingTo(key));
+  if (is) say('Still adding files');
+  return is;
+}
 /** Without a text, the task's text is no longer being edited. */
 export const setEdit = (id: number, text?: string) => set({ edits: { ...ui.edits, [id]: text } });
 export const setDraft = (key: Key, text: string) => set({ drafts: { ...ui.drafts, [key]: text } });
@@ -313,7 +329,7 @@ export const partsOf = (i: Item) => i.questions.map((_, at) => partOf(i, at));
 /** What you see of a card: itself, or the question it is at. */
 export const shownOf = (i: Item): Asked =>
   i.questions.length ? partOf(i, Math.min(ui.at[i.id] ?? 0, i.questions.length - 1)) : i;
-export const answered = (i: Asked) => !!(ui.picks[keyOf(i)] || draftOf(keyOf(i)));
+export const answered = (i: Asked) => !!ui.picks[keyOf(i)] || wrote(keyOf(i));
 
 /** Shows another question of a card, from its start. */
 export function turn(id: number, at: number): void {
@@ -324,7 +340,7 @@ export function turn(id: number, at: number): void {
 /** With nothing picked or typed, the button answers with the recommendation. One question of several
     has no such default: you answer each. */
 export const choice = (i: Asked) =>
-  i.n ? ui.picks[keyOf(i)] : ui.picks[i.id] ?? (draftOf(i.id) ? undefined : i.options.find((o) => o.recommended)?.key);
+  i.n ? ui.picks[keyOf(i)] : ui.picks[i.id] ?? (wrote(i.id) ? undefined : i.options.find((o) => o.recommended)?.key);
 
 const quoted = (passage: string) => passage.replace(/\n{2,}/g, '\n').replace(/^/gm, '> ');
 
@@ -351,10 +367,11 @@ export const act = {
     box?.setSelectionRange(text.length, text.length);
     box?.scrollTo(0, box.scrollHeight);
   },
-  quick: (i: Asked, text: string) => post(i.id, `/api/items/${i.id}/followup`, { text, question: i.n }),
+  quick: (i: Asked, text: string, files: string[] = []) => post(i.id, `/api/items/${i.id}/followup`, { text, files, question: i.n }),
   async ask(i: Asked) {
-    const text = draftOf(keyOf(i));
-    if (text && (await act.quick(i, text))) setDraft(keyOf(i), '');
+    const key = keyOf(i);
+    const { text, files } = draft(key);
+    if (wrote(key) && !early(key) && (await act.quick(i, text, files))) clear(key);
   },
   /** Goes to the next question without an answer, or to the button that sends them all. */
   next(id: number) {
@@ -375,8 +392,8 @@ export const act = {
   /** Sends the answers to all questions of a card. */
   async submit(i: Item) {
     const parts = partsOf(i);
-    if (!parts.every(answered)) return;
-    const answers = parts.map((p) => ({ option: choice(p) ?? null, text: draftOf(keyOf(p)) }));
+    if (!parts.every(answered) || parts.some((p) => early(keyOf(p)))) return;
+    const answers = parts.map((p) => ({ option: choice(p) ?? null, ...draft(keyOf(p)) }));
     if (!(await post(i.id, `/api/items/${i.id}/answer`, { answers }))) return;
     react('acknowledging');
     say('Answers saved', undoOf(i.id));
@@ -384,14 +401,16 @@ export const act = {
   },
   async answer(i: Asked) {
     if (i.n) return act.next(i.id); // only the button sends the answers to several questions
-    const data = { option: choice(i) ?? null, text: draftOf(i.id) };
+    if (early(i.id)) return;
+    const data = { option: choice(i) ?? null, ...draft(i.id) };
     if (!(await post(i.id, `/api/items/${i.id}/answer`, data))) return;
     react('acknowledging');
     say('Answer saved', undoOf(i.id));
     if (document.activeElement === document.body) toTop(); // with the keys, you are on the next card
   },
   async changes(i: Item) {
-    const out = await post(i.id, `/api/items/${i.id}/answer`, { text: draftOf(i.id) });
+    if (early(i.id)) return;
+    const out = await post(i.id, `/api/items/${i.id}/answer`, draft(i.id));
     if (!out) return;
     react('acknowledging');
     say(`Changes requested${lostIn(out)}`, undoOf(i.id));
@@ -421,9 +440,8 @@ export const act = {
   merge: (i: Item) => post(i.id, `/api/tasks/${i.task}/merge`, {}, PIPELINE),
   finish: (i: Item) => post(i.id, `/api/items/${i.id}/finish`, {}, 'Done'),
   async send(i: Item) {
-    const text = draftOf(i.id);
-    if (!text || !(await post(i.id, `/api/tasks/${i.task}/message`, { text }, 'Sent'))) return;
-    setDraft(i.id, '');
+    if (!wrote(i.id) || early(i.id) || !(await post(i.id, `/api/tasks/${i.task}/message`, draft(i.id), 'Sent'))) return;
+    clear(i.id);
   },
   dismiss: (i: Item) => post(i.id, `/api/items/${i.id}/dismiss`, {}),
   start: (i: Item) => post(i.id, `/api/tasks/${i.task}/start`, {}, 'Started'),
@@ -432,24 +450,33 @@ export const act = {
     post(i.id, `/api/tasks/${i.task}/continue`, { agent }, `Continued on ${ui.server?.agents[agent] ?? agent}`),
 };
 
-let adds = 0; // under way
+function putFiles(key: Key, list: Added[]): void {
+  set(key === 'new' ? { fresh: { ...ui.fresh, files: list } } : { files: { ...ui.files, [key]: list } });
+}
+
+const adds = new Map<Key, number>(); // how many are under way
 let lastAdd: Promise<unknown> = Promise.resolve();
 
-/** Adds what `load` gives to the new task, one after the other. Returns how many, or null if it failed. */
-function adding(load: () => Promise<Added[]>): Promise<number | null> {
-  if (!adds++) set({ busy: toggled(ui.busy, 'files') });
+/** Adds what `load` gives to a draft, one after the other. Returns how many, or null if it failed. */
+function adding(key: Key, load: () => Promise<Added[]>): Promise<number | null> {
+  const count = (by: number) => {
+    const was = adds.get(key) ?? 0;
+    adds.set(key, was + by);
+    if (!was || !(was + by)) set({ busy: toggled(ui.busy, addingTo(key)) });
+  };
+  count(1);
   const now = lastAdd.then(async () => {
     try {
       const got = await load();
-      const { files = [] } = ui.fresh;
-      const more = got.filter((f) => !files.some((x) => x.path === f.path));
-      if (more.length) set({ fresh: { ...ui.fresh, completed: undefined, files: [...files, ...more] } });
+      const more = got.filter((f) => !filesOf(key).some((x) => x.path === f.path));
+      if (key === 'new' && more.length) set({ fresh: { ...ui.fresh, completed: undefined } });
+      if (more.length) putFiles(key, [...filesOf(key), ...more]);
       return got.length;
     } catch (e) {
       say((e as Error).message);
       return null;
     } finally {
-      if (!--adds) set({ busy: toggled(ui.busy, 'files') });
+      count(-1);
     }
   });
   lastAdd = now;
@@ -457,20 +484,20 @@ function adding(load: () => Promise<Added[]>): Promise<number | null> {
 }
 
 /** Every screenshot you paste is called image.png, so the next one becomes image-2.png. */
-function freeName(name: string): string {
-  const taken = (x: string) => ui.fresh.files?.some((f) => f.name === x);
+function freeName(key: Key, name: string): string {
+  const taken = (x: string) => filesOf(key).some((f) => f.name === x);
   const [, stem, end] = /^(.+?)(\.[^.]*)?$/.exec(name) ?? [name, 'file', ''];
   let free = name || stem;
   for (let n = 2; taken(free); n++) free = `${stem}-${n}${end ?? ''}`;
   return free;
 }
 
-/** Files and folders for the new task. */
+/** Files and folders for a draft. */
 export const files = {
-  copy: (list: File[]) => list.forEach((f) => void adding(async () => [await upload(f, freeName(f.name))])),
-  find: (paths: string[]) => adding(() => call<Added[]>('/api/files/find', { paths })),
-  pick: () => adding(() => call<Added[]>('/api/files/pick', {})),
-  remove: (path: string) => set({ fresh: { ...ui.fresh, files: ui.fresh.files?.filter((f) => f.path !== path) } }),
+  copy: (key: Key, list: File[]) => list.forEach((f) => void adding(key, async () => [await upload(f, freeName(key, f.name))])),
+  find: (key: Key, paths: string[]) => adding(key, () => call<Added[]>('/api/files/find', { paths })),
+  pick: (key: Key) => adding(key, () => call<Added[]>('/api/files/pick', {})),
+  remove: (key: Key, path: string) => putFiles(key, filesOf(key).filter((f) => f.path !== path)),
 };
 
 /** What all projects share. Only what changes, except the default agent. */
@@ -565,7 +592,7 @@ export const task = {
   },
   async remove(id: number) {
     if (!(await onTask(id, 'delete', {}, 'Deleted'))) return false;
-    setDraft(`T${id}`, ''); // the next task can get this number
+    clear(`T${id}`); // the next task can get this number
     setEdit(id);
     if (taskId() === id) goTo('queue');
     return true;
@@ -573,8 +600,8 @@ export const task = {
   stop: (id: number) => onTask(id, 'stop', {}, 'Stopped'),
   /** With `now`, stops the agent first. */
   async message(id: number, now = false) {
-    const text = draftOf(`T${id}`);
-    if (text && (await onTask(id, 'message', { text, now }, 'Saved'))) setDraft(`T${id}`, '');
+    const key = `T${id}`;
+    if (wrote(key) && !early(key) && (await onTask(id, 'message', { ...draft(key), now }, 'Saved'))) clear(key);
   },
   async create(data: { after?: number; at?: string; repeats?: Repeat | null }, start: boolean) {
     const { after, at, repeats = null } = data;
@@ -596,7 +623,12 @@ export async function unsend(key: Key, m: { id: number; text: string }, of: numb
   const stop = { label: 'Stop', run: () => void task.stop(of) };
   if (!(await post(key, `/api/messages/${m.id}/unsend`, {}, undefined, stop))) return;
   const before = (ui.drafts[key] ?? '').trimEnd();
-  flushSync(() => setDraft(key, before ? `${before}\n\n${m.text}` : m.text));
+  const { text, files: back } = filesIn(m.text);
+  const now = filesOf(key);
+  flushSync(() => {
+    setDraft(key, [before, text].filter(Boolean).join('\n\n'));
+    putFiles(key, [...now, ...back.filter((f) => !now.some((x) => x.path === f.path))]);
+  });
   byId(`text${key}`)?.focus();
 }
 export const sendNow = (key: Key, m: { id: number }) => post(key, `/api/messages/${m.id}/now`, {});

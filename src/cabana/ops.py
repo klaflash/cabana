@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 from cabana import (
     after,
+    attached,
     automerge,
     away,
     cloud,
@@ -2229,7 +2230,11 @@ class Ops:
         with self.store.tx():
             self._agent_task(task_id)
             notes = self.store.notes(task_id)
-            title = " ".join(notes[-1]["body"].split()) if notes else "Message from the agent"
+            title = (
+                " ".join(attached.words(notes[-1]["body"]).split())
+                if notes
+                else "Message from the agent"
+            )
             self.store.withdraw_replies(task_id)
             self.store.turn_worked(task_id)
             return self.store.add_item(

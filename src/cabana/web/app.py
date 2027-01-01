@@ -60,6 +60,7 @@ from cabana.web.steps import plan_of, stage_of, steps_of
 
 STATIC = Path(__file__).parent / "static"
 STREAM_SECONDS = 1
+NOT_IN_CLOUD = "A task in the cloud cannot read files on this computer."
 KEEPALIVE_TICKS = 15
 RANK = {"decision": 0, "push": 0, "stopped": 1, "reminder": 1, "finished": 2}
 SHORT = 40  # characters of a command in the status line
@@ -788,6 +789,7 @@ def view(
 class OneAnswer(BaseModel):
     option: str | None = None
     text: str = ""
+    files: list[str] = []  # paths on this computer
 
 
 class Answer(OneAnswer):
@@ -800,11 +802,13 @@ class Text(BaseModel):
 
 class Followup(Text):
     question: int | None = None  # its number, on a card with several
+    files: list[str] = []
 
 
 class Note(BaseModel):
     text: str
     now: bool = False  # stop the agent first
+    files: list[str] = []
 
 
 class Lead(BaseModel):
@@ -976,6 +980,12 @@ def create_app(supervisor: Supervisor) -> FastAPI:
         finally:
             store.db.close()
 
+    def written(ops: Ops, task_id: int, body: OneAnswer | Followup | Note) -> str:
+        """What you wrote, with the files you added to it."""
+        if body.files and ops.store.task(task_id)["cloud"]:
+            raise CabanaError(NOT_IN_CLOUD)
+        return attached.below(body.text.strip(), body.files)
+
     @contextmanager
     def listed(shows: list[int]) -> Iterator[None]:
         apps.append(shows)
@@ -1068,13 +1078,20 @@ def create_app(supervisor: Supervisor) -> FastAPI:
     @app.post("/api/items/{item_id}/answer")
     def answer(item_id: int, body: Answer, task: int | None = None):
         with opened() as ops:
-            text = body.text.strip()
+            item = ops.store.item(item_id)
+            text = written(ops, item["task_id"], body)
             if body.option:
-                item = ops.store.item(item_id)
                 if body.option not in [o["key"] for o in json.loads(item["options"])]:
                     raise CabanaError(f"Q{item_id} has no option {body.option}.")
                 text = f"{prompts.option_text(item, body.option)}\n\n{text}".strip()
-            each = None if body.answers is None else [a.model_dump() for a in body.answers]
+            each = (
+                None
+                if body.answers is None
+                else [
+                    {"option": a.option, "text": written(ops, item["task_id"], a)}
+                    for a in body.answers
+                ]
+            )
             ops.answer(item_id, text, each)
             about = json.loads(ops.store.item(item_id)["payload"] or "{}")
             return shown(ops, task) | {"lost": [x] if (x := about.get("lost")) else []}
@@ -1082,7 +1099,8 @@ def create_app(supervisor: Supervisor) -> FastAPI:
     @app.post("/api/items/{item_id}/followup")
     def followup(item_id: int, body: Followup, task: int | None = None):
         with opened() as ops:
-            ops.followup(item_id, body.text.strip(), body.question)
+            text = written(ops, ops.store.item(item_id)["task_id"], body)
+            ops.followup(item_id, text, body.question)
             return shown(ops, task)
 
     @app.post("/api/items/{item_id}/dismiss")
@@ -1143,7 +1161,7 @@ def create_app(supervisor: Supervisor) -> FastAPI:
                 files.check_project(body.workflow, body.project)
             if body.cloud:
                 if body.files:
-                    raise CabanaError("A task in the cloud cannot read files on this computer.")
+                    raise CabanaError(NOT_IN_CLOUD)
                 cloud.ready(ops, body.project)
                 workflows.Catalog(cfg.home).check_cloud(body.workflow)
             with ops.store.tx():
@@ -1276,7 +1294,7 @@ def create_app(supervisor: Supervisor) -> FastAPI:
     @app.post("/api/tasks/{task_id}/message")
     def message(task_id: int, body: Note, task: int | None = None):
         with opened() as ops:
-            sent = ops.note(task_id, body.text)
+            sent = ops.note(task_id, written(ops, task_id, body))
             if body.now:
                 with suppress(CabanaError):  # it is saved, and the page shows what became of it
                     ops.send_now(sent)

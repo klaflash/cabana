@@ -17,6 +17,7 @@ from cabana.store import Store
 
 MAX_BYTES = 100 * 1024 * 1024
 MAX_FILES = 50  # of one task
+HEAD = "Files from the user, to read for context:"  # the page shows these as tags, by this line
 KEEP_SECONDS = 7 * 24 * 3600  # a copy that no task has, because a draft in the bar may
 PICK_SECONDS = 600
 PICKER = """
@@ -51,12 +52,24 @@ def _uploads(home: Path) -> Path:
     return home / "files" / "added"
 
 
+def _named(store: Store, folder: str) -> bool:
+    """Whether a task, a message or an answer has the copy in this folder."""
+    return bool(
+        store.one(
+            "SELECT 1 FROM file WHERE instr(path, ?1) "
+            "UNION ALL SELECT 1 FROM message WHERE instr(body, ?1) "
+            "UNION ALL SELECT 1 FROM item WHERE instr(answer, ?1) OR instr(payload, ?1)",
+            folder,
+        )
+    )
+
+
 def _sweep(home: Path, store: Store) -> None:
-    """Delete old copies that no task has."""
-    used = {Path(x["path"]).parent for x in store.all("SELECT path FROM file")}
+    """Delete old copies that nothing names any more."""
     for folder in _uploads(home).glob("*"):
         with suppress(OSError):
-            if folder not in used and time.time() - folder.stat().st_mtime > KEEP_SECONDS:
+            old = time.time() - folder.stat().st_mtime > KEEP_SECONDS
+            if old and not _named(store, folder.name):
                 shutil.rmtree(folder)
 
 
@@ -157,10 +170,35 @@ def pick() -> list[str]:
     return json.loads(p.stdout)
 
 
-def add(store: Store, task_id: int, paths: list[str]) -> None:
-    """Call it in a transaction."""
+def _check_all(paths: list[str]) -> None:
     if len(paths) > MAX_FILES:
-        raise CabanaError(f"A task takes at most {MAX_FILES} files. Add their folder instead.")
+        raise CabanaError(f"You can add at most {MAX_FILES} files. Add their folder instead.")
     for path in paths:
         check(path)
+
+
+def add(store: Store, task_id: int, paths: list[str]) -> None:
+    """Call it in a transaction."""
+    _check_all(paths)
+    for path in paths:
         store.add_file(task_id, path)
+
+
+def below(text: str, paths: list[str]) -> str:
+    """What you wrote to an agent, with the files below it. They are part of the text, so they go
+    wherever it goes: to a new chat, to the verifier, and back to you if you undo."""
+    if not paths:
+        return text
+    _check_all(paths)
+    lines = [f"- {x['path']} ({x['kind']})" for x in map(about, paths)]
+    return "\n\n".join(x for x in (text.strip(), "\n".join([HEAD, *lines])) if x)
+
+
+def words(text: str) -> str:
+    """Only what you wrote, or the names of the files if that is all."""
+    said, head, files = text.rpartition(HEAD)
+    if not head:
+        return text
+    return said.strip() or ", ".join(
+        Path(x[2:].rpartition(" (")[0]).name for x in files.strip().splitlines()
+    )

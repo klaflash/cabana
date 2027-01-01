@@ -16,7 +16,7 @@ import { age, kindOf, projectOf, type Tone } from '@/format';
 import { cn } from '@/lib/utils';
 import { AgentLogo, ModelName } from '@/components/model-name';
 import { WorkflowName } from '@/components/workflow-name';
-import { act, answered, type Asked, choice, draftOf, keyOf, partsOf, set, shownOf, turn, useUi } from '@/state';
+import { act, answered, type Asked, choice, keyOf, partsOf, set, shownOf, turn, useUi, wrote } from '@/state';
 
 const QUICK: Partial<Record<Item['kind'], string[]>> = {
   decision: ['Show me a mockup'],
@@ -69,7 +69,7 @@ function ContinueOn({ item: i, off }: { item: Item; off: boolean }) {
 function Acts({ item: i, page }: { item: Asked; page: boolean }) {
   const ui = useUi();
   const busy = ui.busy.has(i.id);
-  const typed = !!draftOf(keyOf(i));
+  const typed = wrote(keyOf(i));
   const review = page && i.push;
   const plain = (label: string, run: () => void, off = false) => (
     <Button key={label} variant="outline" disabled={off || busy} onClick={run}>
@@ -295,7 +295,7 @@ function Body({ card, page }: { card: Item; page: boolean }) {
       <CardPoints item={i} />
       {i.thread.map((m, n) => {
         if (m.by === 'agent') return wrote(m.html, 'my-4', n);
-        if (!m.state) return <Yours key={n}>{m.text}</Yours>;
+        if (!m.state) return <Yours key={n} text={m.text} />;
         return <Queued key={n} m={{ id: m.id, text: m.text, state: m.state }} task={i.task} box={keyOf(i)} atOnce />;
       })}
       {i.waiting && (!queued || i.error) && (
@@ -307,6 +307,7 @@ function Body({ card, page }: { card: Item; page: boolean }) {
       {(asks || i.reply) && (
         <DraftBox
           small
+          cloud={i.cloud}
           id={keyOf(i)}
           label="Your message"
           placeholder={i.reply ? 'Reply to the agent' : i.push?.undone ? 'What should change?' : ask}

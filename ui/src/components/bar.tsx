@@ -1,11 +1,13 @@
-import { type ClipboardEvent, type ComponentProps, Fragment, type KeyboardEvent as Press, type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ComponentProps, Fragment, type KeyboardEvent as Press, type ReactNode, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { Link, ServerState, Task, Workflow } from '@/api';
+import { Attach, fileTag, NOT_IN_CLOUD, useFiles } from '@/components/files';
 import { Icon, type IconName, Mark } from '@/components/icons';
 import { LimitNotice } from '@/components/limit-notice';
 import { useCopy } from '@/components/copy-code';
 import { hostOf, isPr, nameOf, SiteIcon } from '@/components/links-page';
 import { AgentLogo } from '@/components/model-name';
+import { OptionTag } from '@/components/option-tag';
 import { useModels } from '@/components/model-picker';
 import { PRIMARY, SplitButton, Tool } from '@/components/split-button';
 import { External, Kbd } from '@/components/text';
@@ -15,7 +17,7 @@ import { type Choice, choicesOf, command, effortName, effortsOf, type Hit, joine
 import { lookOf, tabOf, TABS } from '@/sidebar';
 import { afterAt, almost, commandOf, cut, hear, type Offer, type Spoken, unhear, unsetAfter } from '@/spoken';
 import { suggestedTimes, unsetAt, type When, whenAt, whenText } from '@/when';
-import { draftOf, files as adds, getUi, loadModels, goTo, say, set, setDraft, task, useCompleted, useUi } from '@/state';
+import { addingTo, draftOf, files as adds, getUi, loadModels, goTo, set, setDraft, task, useCompleted, useUi } from '@/state';
 
 interface Row {
   key: string;
@@ -218,12 +220,6 @@ function tokenAt(text: string, caret: number) {
   return m && { kind: m[1], word: m[1] === '/' ? word.replace(/^complet(e|ed)?$/, 'done') : word, start: caret - m[2].length - 1 };
 }
 
-/** The lines of a pasted text, if each can be a path on this computer. */
-function pathsIn(text: string): string[] | undefined {
-  const lines = text.split('\n').map((x) => x.trim()).filter(Boolean);
-  return lines.length && lines.every((x) => /^(['"]?(~|\/[^/\s]+)\/|file:\/\/)/.test(x)) ? lines : undefined;
-}
-
 /** The text in pieces: every second one is an address, without the punctuation that ends a sentence. */
 const pieces = (text: string) => text.split(/(https?:\/\/[^\s<>"'`]*[^\s<>"'`).,;:!?\]])/);
 const linksIn = (text: string) => [...new Set(pieces(text).filter((_, n) => n % 2))];
@@ -244,48 +240,6 @@ function Hint({ of, from = 0 }: { of: string[]; from?: number }) {
       >
         {of[n % of.length]}
       </span>
-    </span>
-  );
-}
-
-const TAG = {
-  work: 'border-work/28 bg-work/11 [&_svg]:text-work',
-  need: 'border-need/28 bg-need/11 [&_svg]:text-need',
-  ok: 'border-ok/28 bg-ok/11 [&_svg]:text-ok',
-  mute: 'border-dashed border-muted-foreground/50 text-muted-foreground',
-};
-const IN_TAG = 'flex h-6 items-center gap-1.75 rounded-lg px-1.25 transition-colors ease-out hover:bg-foreground/5';
-
-/** An option that is set. */
-function Tag({
-  tone,
-  icon,
-  label,
-  about,
-  title,
-  cursor,
-  onOpen,
-  onRemove,
-}: {
-  tone: keyof typeof TAG;
-  icon?: IconName;
-  label: string;
-  about?: string; // said before the label
-  title?: string;
-  cursor?: boolean; // the cursor is in front of it
-  onOpen: () => void;
-  onRemove: () => void;
-}) {
-  return (
-    <span className={cn('relative flex h-7 max-w-full animate-appear items-center rounded-md border px-0.75 text-xs font-label', TAG[tone])}>
-      {cursor && <span aria-hidden="true" data-cursor className="absolute -left-1.25 h-5 w-0.5 animate-caret bg-need motion-reduce:animate-none" />}
-      <button type="button" title={title} aria-label={about && `${about}: ${label}`} onClick={onOpen} className={IN_TAG}>
-        {icon && <Icon name={icon} className="size-4" />}
-        <span className="max-w-[26ch] truncate">{label}</span>
-      </button>
-      <button type="button" aria-label={`Remove ${label}`} onClick={onRemove} className={cn(IN_TAG, 'shrink-0')}>
-        <Icon name="clear" className="size-4" />
-      </button>
     </span>
   );
 }
@@ -417,7 +371,6 @@ export function Bar({ state }: { state: ServerState }) {
   const [foldedOver, setFoldedOver] = useState<string[]>([]); // the finished groups you folded
   const [making, setMaking] = useState(false); // the text is a new task, whatever it matches
   const [naming, setNaming] = useState<string>(); // the short name while you type it
-  const [over, setOver] = useState(false); // files are dragged over it
   const [acting, setActing] = useState<'above' | 'below'>(); // where the menu of the main button is
 
   const chosen = state.projects.find((p) => p === fresh.project);
@@ -433,7 +386,8 @@ export function Bar({ state }: { state: ServerState }) {
   const blocked = fresh.cloud && !completed ? problemOf(chosen) : undefined;
   const warnings = (fresh.cloud && !completed && !blocked && chosen && state.cloud_checks[chosen]?.warnings) || [];
   const { files = [] } = fresh;
-  const attaching = busy.has('files');
+  const give = useFiles('new', box, hosted ? NOT_IN_CLOUD : undefined);
+  const attaching = busy.has(addingTo('new'));
   const stuck = !!fresh.cloud && !completed && files.length > 0; // its servers cannot read them
   const standard = standardOf({ ...fresh, project: chosen });
   const switched = standard.agent !== standardOf({ project: chosen, workflow: fresh.workflow, cloud: fresh.cloud }).agent;
@@ -587,7 +541,7 @@ export function Bar({ state }: { state: ServerState }) {
           pick: () => change({ merge: fresh.merge === merge ? undefined : merge }),
         };
       }),
-      ...(hosted ? [] : [{ key: 'add', show: commandRow('attach', '/add', 'Add files or folders'), pick: () => void pickFiles() }]),
+      ...(hosted ? [] : [{ key: 'add', show: commandRow('attach', '/add', 'Add files or folders'), pick: () => void give.pick() }]),
       { key: 'name', show: commandRow('edit', '/name', 'Add a short name'), pick: () => setNaming(fresh.name ?? '') },
       {
         key: 'save',
@@ -1007,38 +961,6 @@ export function Bar({ state }: { state: ServerState }) {
     return heard.found.length > 0;
   }
 
-  async function pickFiles() {
-    if (!attaching) await adds.pick();
-    box.current?.focus();
-  }
-
-  /** Adds pasted or dropped files. The browser does not say where a folder is, so that needs the picker. */
-  function take(from: DataTransfer) {
-    const all = [...from.items].filter((i) => i.kind === 'file');
-    const isFolder = (i: DataTransferItem) => !!i.webkitGetAsEntry()?.isDirectory;
-    if (all.some(isFolder)) say('The browser does not say where that folder is', { label: 'Choose it', run: () => void pickFiles() });
-    adds.copy(all.filter((i) => !isFolder(i)).flatMap((i) => i.getAsFile() ?? []));
-  }
-
-  function paste(e: ClipboardEvent<HTMLTextAreaElement>) {
-    if (hosted) return;
-    const data = e.clipboardData;
-    const said = data.getData('text/plain');
-    // Office apps add a picture of the text they copy.
-    if (data.types.includes('Files') && !(said && data.types.includes('text/html'))) {
-      e.preventDefault();
-      return take(data);
-    }
-    const paths = pathsIn(said);
-    if (!paths) return;
-    e.preventDefault();
-    void adds.find(paths).then((found) => {
-      if (found) return;
-      box.current?.focus();
-      document.execCommand('insertText', false, said); // keeps undo, and it is then read like any text
-    });
-  }
-
   /** What the button beside the text says. */
   function act() {
     if (at >= 0) pick(rows[at]);
@@ -1070,7 +992,7 @@ export function Bar({ state }: { state: ServerState }) {
     setActive(((at - least + by + places) % places) + least);
     return true;
   };
-  const tags: (ComponentProps<typeof Tag> & { key: string })[] = [];
+  const tags: (ComponentProps<typeof OptionTag> & { key: string })[] = [];
   if (completed) {
     const remove = () => change({ completed: undefined });
     tags.push({ key: 'completed', tone: 'ok', icon: 'completed', label: 'Completed', onOpen: remove, onRemove: remove });
@@ -1111,12 +1033,7 @@ export function Bar({ state }: { state: ServerState }) {
       onOpen: () => setNaming(fresh.name),
       onRemove: () => change({ name: undefined }),
     });
-  for (const f of files)
-    tags.push({
-      key: f.path, tone: 'work', icon: f.kind, label: f.name, title: f.path, about: { image: 'Image', file: 'File', folder: 'Folder' }[f.kind],
-      onOpen: () => box.current?.focus(), // one click must not lose a pasted image
-      onRemove: () => adds.remove(f.path),
-    });
+  for (const f of files) tags.push({ key: f.path, ...fileTag(f), onOpen: () => box.current?.focus(), onRemove: () => adds.remove('new', f.path) });
   if (fresh.save) {
     const remove = () => change({ save: false });
     tags.push({ key: 'save', tone: 'ok', icon: 'save', label: 'Save for later', onOpen: remove, onRemove: remove });
@@ -1136,7 +1053,7 @@ export function Bar({ state }: { state: ServerState }) {
     });
   }
   const untag = (t: (typeof tags)[number]) => {
-    t.onRemove();
+    t.onRemove?.();
     openMenu();
   };
   const gap = between !== undefined && between < tags.length ? between : undefined;
@@ -1217,24 +1134,12 @@ export function Bar({ state }: { state: ServerState }) {
         setBetween(undefined);
         if ((e.target as Element).closest('button, [role=option]')) e.preventDefault();
       }}
-      onDragOver={(e) => {
-        if (hosted || !e.dataTransfer.types.includes('Files')) return;
-        e.preventDefault(); // else the browser opens the file
-        setOver(true);
-      }}
-      onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setOver(false)}
-      onDrop={(e) => {
-        if (hosted || !e.dataTransfer.types.includes('Files')) return;
-        e.preventDefault();
-        setOver(false);
-        take(e.dataTransfer);
-        box.current?.focus();
-      }}
+      {...give.drop}
       onClick={(e) => acting && !(e.target as Element).closest('[data-actions]') && setActing(undefined)}
       className={cn(
         'relative border border-input bg-bar transition-[border-color,border-radius] ease-out hover:border-muted-foreground',
         open ? 'rounded-field border-ring shadow-popover' : 'rounded-[32px]',
-        over && 'border-work',
+        give.over && 'border-work',
       )}
     >
       <div
@@ -1249,13 +1154,13 @@ export function Bar({ state }: { state: ServerState }) {
         ) : tags.length ? (
           <div className="flex w-max max-w-full flex-none flex-wrap items-center gap-1.5 max-sm:w-full">
             {tags.map(({ key, ...t }, n) => (
-              <Tag
+              <OptionTag
                 key={key}
                 {...t}
                 cursor={n === gap}
                 onOpen={() => {
                   if (!open) box.current?.focus();
-                  t.onOpen();
+                  t.onOpen?.();
                 }}
                 onRemove={() => untag({ key, ...t })}
               />
@@ -1335,7 +1240,7 @@ export function Bar({ state }: { state: ServerState }) {
                   // Several letters at once were dictated or pasted, so they are complete.
                   else if (!(e.nativeEvent as InputEvent).isComposing) listen(said, said.length > text.length + 1, true);
                 }}
-                onPaste={paste}
+                onPaste={give.onPaste}
                 onBlur={() => setBetween(undefined)}
                 onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
                 onKeyDown={(e) => {
@@ -1491,7 +1396,7 @@ export function Bar({ state }: { state: ServerState }) {
           )}
           {stuck && !choosing && (
             <p role="status" className={cn(panel, 'px-4 py-3 text-xs text-need')}>
-              A task in the cloud cannot read files on this computer. Remove them or Cloud.
+              {NOT_IN_CLOUD} Remove them or Cloud.
             </p>
           )}
           {warnings.length > 0 && !choosing && (
@@ -1611,9 +1516,7 @@ export function Bar({ state }: { state: ServerState }) {
               {fresh.workflow ? labelOf(state, fresh.workflow) : 'Auto'}
             </Tool>
             {!hosted && (
-              <Tool title="Add files or folders" aria-label="Add files or folders" disabled={attaching} onClick={() => void pickFiles()}>
-                <Icon name="attach" className="size-4" />
-              </Tool>
+              <Attach of="new" onClick={() => void give.pick()} />
             )}
             <div className="ml-auto flex max-w-full items-center">
               <span className="mr-0.5 shrink-0 text-xs text-muted-foreground">{fresh.cloud && !hosted ? 'Cloud lead' : 'Lead agent'}</span>

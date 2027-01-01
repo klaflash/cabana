@@ -12,7 +12,7 @@ import { External, Md, Sub, Tag } from '@/components/text';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Larger, Visual } from '@/components/visual';
-import { age } from '@/format';
+import { age, filesIn } from '@/format';
 import { act, type Asked, partOf, useUi } from '@/state';
 
 const pickedOf = (i: Asked<Answered>) => i.options.find((o) => o.key === i.picked);
@@ -21,10 +21,15 @@ const approvedOf = (i: Answered) => (i.push?.automatic ? 'Approved automatically
 /** What you typed: below the option you picked, or your whole answer. */
 const typedOf = (i: Asked<Answered>) =>
   i.n ? (i.typed ?? '') : (pickedOf(i) ? i.answer.split('\n\n').slice(1).join('\n\n') : i.answer);
+/** The same in one line, with the files by name. */
+function lineIn(typed: string): string {
+  const { text, files } = filesIn(typed);
+  return [text, ...files.map((f) => f.name)].filter(Boolean).join(', ');
+}
 /** Your answer, in one line. */
 const saidOf = (i: Asked<Answered>): string =>
   i.questions.length ? i.questions.map((_, at) => saidOf(partOf(i, at))).join(' · ')
-  : prOf(i) ? approvedOf(i) : [pickedOf(i)?.label, typedOf(i)].filter(Boolean).join(': ');
+  : prOf(i) ? approvedOf(i) : [pickedOf(i)?.label, lineIn(typedOf(i))].filter(Boolean).join(': ');
 
 /** Changing the answer of a card: the options can be picked again, with keys as on an open card. `q` is
     the question you see, and the card itself if it asks only one. */
@@ -127,7 +132,7 @@ export function PastCard({ card: i, open = false }: { card: Answered; open?: boo
         <Options item={q} chosen={q.picked} pick={change.pick} />
         {q.thread.map((m, n) => {
           if (m.by === 'agent') return <Md key={n} html={m.html} className="my-4" />;
-          if (!m.state) return <Yours key={n}>{m.text}</Yours>;
+          if (!m.state) return <Yours key={n} text={m.text} />;
           return <Queued key={n} m={{ id: m.id, text: m.text, state: m.state }} task={i.task} box={box} atOnce />;
         })}
         {pr ? (
@@ -145,7 +150,7 @@ export function PastCard({ card: i, open = false }: { card: Answered; open?: boo
             <span className="text-sm">{i.answer}</span>
           </div>
         ) : (
-          typed && <Yours>{typed}</Yours>
+          typed && <Yours text={typed} />
         )}
         {count > 0 && (
           <div className="mt-5">

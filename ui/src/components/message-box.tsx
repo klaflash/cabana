@@ -1,10 +1,11 @@
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { Detail, Item, MessageState, Task, Unsent } from '@/api';
+import { Attach, FileTags, NOT_IN_CLOUD, useFiles, Written } from '@/components/files';
 import { SplitButton } from '@/components/split-button';
 import { Button } from '@/components/ui/button';
 import { isOver } from '@/format';
 import { cn } from '@/lib/utils';
-import { byId, draftOf, keyOf, sendNow, setDraft, shownOf, task, unsend, useUi } from '@/state';
+import { byId, keyOf, sendNow, setDraft, shownOf, task, unsend, useUi, wrote } from '@/state';
 
 /** A text box whose draft is kept. Enter sends, Shift+Enter starts a new line, Esc leaves the box. */
 export function DraftBox({
@@ -13,6 +14,7 @@ export function DraftBox({
   placeholder,
   onEnter,
   small = false,
+  cloud,
   className,
   children,
 }: {
@@ -21,44 +23,61 @@ export function DraftBox({
   placeholder: string;
   onEnter: (meta: boolean) => void;
   small?: boolean; // one line, and grows as you type
+  cloud: boolean; // its agent cannot read files on this computer
   className?: string;
   children?: ReactNode;
 }) {
+  const box = useRef<HTMLTextAreaElement>(null);
+  const give = useFiles(id, box, cloud ? NOT_IN_CLOUD : undefined);
+  const attach = !cloud && <Attach of={id} onClick={() => void give.pick()} />;
   return (
     <div
+      {...give.drop}
       className={cn(
         'border border-input bg-field focus-within:border-muted-foreground',
         small ? 'rounded-field' : 'rounded-2xl py-2.5 pr-2.5 pl-3.5',
+        give.over && 'border-work',
         className,
       )}
     >
-      <textarea
-        id={`text${id}`}
-        aria-label={label}
-        placeholder={placeholder}
-        value={useUi().drafts[id] ?? ''}
-        onChange={(e) => setDraft(id, e.target.value)}
-        onKeyDown={(e) => {
-          if (e.nativeEvent.isComposing) return;
-          if (e.key === 'Escape') e.currentTarget.blur();
-          if (e.key === 'Enter' && !e.shiftKey) {
-            e.preventDefault();
-            onEnter(e.metaKey);
-          }
-        }}
-        className={cn(
-          'block w-full resize-none outline-none placeholder:text-muted-foreground',
-          small ? 'field-sizing-content max-h-60 px-5.25 py-2.5 text-[16px]/6' : 'h-17.25',
-        )}
-      />
-      {children}
+      <FileTags of={id} box={box} className={cn('flex flex-wrap gap-1.5', small ? 'px-3.5 pt-2.5' : 'pb-2')} />
+      <div className={cn(small && 'flex items-end')}>
+        <textarea
+          ref={box}
+          id={`text${id}`}
+          aria-label={label}
+          placeholder={placeholder}
+          value={useUi().drafts[id] ?? ''}
+          onChange={(e) => setDraft(id, e.target.value)}
+          onPaste={give.onPaste}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === 'Escape') e.currentTarget.blur();
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault();
+              onEnter(e.metaKey);
+            }
+          }}
+          className={cn(
+            'block w-full resize-none outline-none placeholder:text-muted-foreground',
+            small ? 'field-sizing-content max-h-60 px-5.25 py-2.5 text-[16px]/6' : 'h-17.25',
+          )}
+        />
+        {small && attach && <div className="shrink-0 p-1.5">{attach}</div>}
+      </div>
+      {!small && (
+        <div className="mt-1.5 -ml-1.5 flex items-center justify-between">
+          {attach || <span />}
+          {children}
+        </div>
+      )}
     </div>
   );
 }
 
-export const Yours = ({ children, className }: { children: ReactNode; className?: string }) => (
+export const Yours = ({ text, className }: { text: string; className?: string }) => (
   <div className={cn('my-2.5 ml-auto w-fit max-w-reading rounded-2xl bg-accent px-3.25 py-2 wrap-anywhere whitespace-pre-wrap', className)}>
-    {children}
+    <Written text={text} />
   </div>
 );
 
@@ -79,7 +98,7 @@ export function Queued({ m, task: of, box, atOnce }: { m: Unsent; task: number; 
   );
   return (
     <div className="my-2.5">
-      <Yours className="mb-1">{m.text}</Yours>
+      <Yours className="mb-1" text={m.text} />
       <div className="flex flex-wrap items-center justify-end gap-x-3.5 gap-y-0.5 text-sm/5 text-muted-foreground">
         <span>{STATES[m.state]}</span>
         {m.state !== 'sending' && (
@@ -144,7 +163,7 @@ export function MessageBox({ t, d, items }: { t: Task; d: Detail; items: Item[] 
   const { busy } = useUi();
   const key = `T${t.id}`;
   const card = boxCard(items);
-  const off = !draftOf(key) || busy.has(key);
+  const off = !wrote(key) || busy.has(key);
   return (
     <>
       {d.unsent.length > 0 && (
@@ -160,17 +179,16 @@ export function MessageBox({ t, d, items }: { t: Task; d: Detail; items: Item[] 
           label="Message the agent"
           placeholder="Message the agent"
           onEnter={() => task.message(t.id)}
+          cloud={t.cloud}
           className="mb-5.5"
         >
-          <div className="mt-1.5 flex justify-end">
-            {d.busy ? (
-              <Queue id={t.id} off={off} />
-            ) : (
-              <Button disabled={off} onClick={() => task.message(t.id)}>
-                Send
-              </Button>
-            )}
-          </div>
+          {d.busy ? (
+            <Queue id={t.id} off={off} />
+          ) : (
+            <Button disabled={off} onClick={() => task.message(t.id)}>
+              Send
+            </Button>
+          )}
         </DraftBox>
       )}
     </>

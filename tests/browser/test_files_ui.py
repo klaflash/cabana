@@ -16,8 +16,8 @@ GIVE = """(box, [type, files, text]) => {
 }"""
 
 
-def give(page, kind, *files, text=""):
-    page.get_by_label(TEXT).evaluate(GIVE, [kind, files, text])
+def give(page, kind, *files, text="", box=TEXT):
+    page.get_by_label(box).evaluate(GIVE, [kind, files, text])
 
 
 def test_a_pasted_image_becomes_a_tag_and_goes_with_the_task(w, ui):  # noqa: F811
@@ -84,3 +84,47 @@ def test_the_picker_adds_folders_but_not_in_the_cloud(w, ui, monkeypatch):  # no
     page.keyboard.press("Enter")
     expect(bar.get_by_text("cannot read files on this computer")).to_be_visible()
     expect(button(bar, "Start task")).to_be_disabled()
+
+
+def test_a_message_takes_files_and_unsend_gives_them_back(w, ui):  # noqa: F811
+    t = w.task()
+    page = ui(f"#task/{t}")
+    main = page.get_by_role("main")
+    give(page, "paste", "image.png", box="Message the agent")
+    remove = button(main, "Remove image.png")
+    expect(remove).to_be_visible()
+    button(main, "Queue").click()  # a file alone is enough
+    expect(remove).to_have_count(0)
+    expect(main.get_by_text("image.png")).to_be_visible()
+    expect(main.get_by_text("Files from the user")).to_have_count(0)
+    [note] = w.store.notes(t)
+    assert note["body"].startswith(attached.HEAD) and "/image.png (image)" in note["body"]
+    button(main, "Unsend").click()
+    expect(remove).to_be_visible()
+    expect(page.get_by_label("Message the agent")).to_have_value("")
+
+
+def test_a_question_takes_files(w, ui):  # noqa: F811
+    q = w.ask(w.task())
+    page = ui()
+    main = page.get_by_role("main")
+    box = "Your message"
+    give(page, "drop", "design.png", box=box)
+    expect(button(main, "Answer and continue")).to_be_visible()  # no longer the recommended option
+    page.get_by_label(box).fill("Like this?")
+    button(main, "Ask").click()
+    expect(main.get_by_text("Like this?")).to_be_visible()
+    expect(main.get_by_text("design.png")).to_be_visible()
+    give(page, "paste", "final.png", box=box)
+    button(main, "Answer and continue").click()
+    expect(page.get_by_text("Answer saved")).to_be_visible()
+    assert "/final.png (image)" in w.store.item(q)["answer"]
+
+
+def test_a_cloud_task_says_why_it_takes_no_files(w, ui):  # noqa: F811
+    w.cloud.connect("good")
+    t = w.task(cloud=True)
+    page = ui(f"#task/{t}")
+    give(page, "paste", "image.png", box="Message the agent")
+    expect(page.get_by_text("cannot read files on this computer")).to_be_visible()
+    expect(button(page, "Remove image.png")).to_have_count(0)

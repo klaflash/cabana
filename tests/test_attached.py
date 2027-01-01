@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from test_cabana import question
 
 from cabana import attached, prompts
 from cabana.config import CabanaError
@@ -80,3 +81,38 @@ def test_old_copies_go_unless_a_task_has_them(ops, task, tmp_path):
         os.utime(path.parent, (old, old))
     find(ops, str(tmp_path / "a.png"))
     assert used.exists() and not unused.exists()
+
+
+def test_files_go_with_messages_and_answers(ops, task, web, tmp_path):
+    (tmp_path / "a b.txt").write_text("x")
+    path = str(tmp_path / "a b.txt")
+    block = f"{attached.HEAD}\n- {path} (file)"
+    ops.start(task)
+    url = f"/api/tasks/{task}/message"
+    assert web.post(url, json={"text": "", "files": [path]}).status_code == 200
+    [note] = ops.store.notes(task)
+    assert note["body"] == block and attached.words(block) == "a b.txt"
+    assert attached.words("Just this") == "Just this"
+    assert attached.words(f"See this\n\n{block}") == "See this"
+    q = ops.ask(task, question())
+    web.post(f"/api/items/{q}/followup", json={"text": "Like this?", "files": [path]})
+    assert ops.store.thread(q)[0]["body"] == f"Like this?\n\n{block}"
+    answer = {"option": "b", "files": [path]}
+    assert web.post(f"/api/items/{q}/answer", json=answer).status_code == 200
+    assert ops.store.item(q)["answer"] == f"b. Postgres: bigger\n\n{block}"
+    assert block in prompts.asked(ops.store, task)
+    r = web.post(url, json={"text": "x", "files": [path + "gone"]})
+    assert r.status_code == 409
+    ops.store.set("task", task, cloud=1)
+    r = web.post(url, json={"text": "x", "files": [path]})
+    assert "cannot read files" in r.json()["detail"]
+
+
+def test_a_copy_that_a_message_names_stays(ops, task, tmp_path):
+    (tmp_path / "a.png").write_bytes(b"x")
+    [image] = find(ops, str(tmp_path / "a.png"))
+    ops.store.add_message(task, "note", attached.below("See", [image["path"]]))
+    old = time.time() - attached.KEEP_SECONDS - 1
+    os.utime(Path(image["path"]).parent, (old, old))
+    find(ops, str(tmp_path / "a.png"))
+    assert Path(image["path"]).exists()

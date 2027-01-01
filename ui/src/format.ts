@@ -1,4 +1,4 @@
-import type { Doing, Item, ServerState, Status, Step, StepTime, Subagent, Task, Total } from '@/api';
+import type { Added, Doing, Item, ServerState, Status, Step, StepTime, Subagent, Task, Total } from '@/api';
 import type { IconName } from '@/components/icons';
 
 export type Tone = 'need' | 'work' | 'ok' | 'bad' | 'mute';
@@ -243,3 +243,17 @@ export const labelOf = ({ workflows }: ServerState, name: string) =>
   workflows.find((w) => w.name === name)?.label ?? name;
 
 export const FORGE = { github: 'GitHub', gitlab: 'GitLab' };
+
+// The server writes this below your text. See `below` in attached.py.
+const ADDED = /(?:^|\n\n)Files from the user, to read for context:\n((?:- \/.* \((?:image|file|folder)\)(?:\n|$))+)$/;
+
+/** What you wrote to an agent, and the files you added to it. */
+export function filesIn(text: string): { text: string; files: Added[] } {
+  const m = ADDED.exec(text);
+  if (!m) return { text, files: [] };
+  const files = m[1].trim().split('\n').map((line) => {
+    const [, path, kind] = /^- (.*) \((\w+)\)$/.exec(line)!;
+    return { path, name: path.split('/').at(-1)!, kind: kind as Added['kind'] };
+  });
+  return { text: text.slice(0, m.index), files };
+}

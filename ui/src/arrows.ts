@@ -125,8 +125,8 @@ function vertical(from: HTMLElement | null, way: Way): void {
     const mine = optionOf(from);
     const passes = (x: HTMLElement) => mine && optionOf(x) && optionOf(x) !== mine && level(optionOf(x)!, mine);
     const rest = way > 0 ? stops.slice(stops.indexOf(from) + 1) : stops.slice(0, stops.indexOf(from)).reverse();
-    // The task link and menu above the title are only on the way up.
-    to = rest.find((x) => !row?.contains(x) && !(way > 0 && x.matches('[data-up]')) && !passes(x));
+    // The task link and menu above the title are only on the way up. A text box's paperclip needs Tab.
+    to = rest.find((x) => !row?.contains(x) && !(way > 0 && x.matches('[data-up]')) && !x.matches('[data-attach]') && !passes(x));
     to &&= column(from, entry(to, stops), stops);
   } else {
     to = home(stops);
