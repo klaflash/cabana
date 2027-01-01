@@ -1,5 +1,6 @@
 import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { get, post, type ServerState, type SetupJob, type SetupState } from '@/api';
+import { CopyButton } from '@/components/copy-code';
 import { Icon } from '@/components/icons';
 import { AgentLogo } from '@/components/model-name';
 import { Column, External, Title } from '@/components/text';
@@ -68,7 +69,12 @@ function Item({
         <div role="status" className="mt-1 ml-8 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
           <Icon name="work" tone="work" />
           <span>{job.doing}</span>
-          {job.code && <code className="rounded-sm border px-2 font-mono text-base select-all">{job.code}</code>}
+          {job.code && (
+            <span className="flex items-center gap-1">
+              <code className="rounded-sm border px-2 font-mono text-base select-all">{job.code}</code>
+              <CopyButton text={job.code} label="Copy code" />
+            </span>
+          )}
           {job.url && (
             <External href={job.url} className={buttonVariants({ variant: job.code ? 'outline' : 'quiet' })}>
               {job.code ? 'Open GitHub' : 'Open the page again'}

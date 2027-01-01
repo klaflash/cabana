@@ -1,4 +1,5 @@
 import type { Push } from '@/api';
+import { CodeBlock } from '@/components/copy-code';
 import { Chevron, Icon } from '@/components/icons';
 import { Proof } from '@/components/proof';
 import { Md, Sub } from '@/components/text';
@@ -107,9 +108,7 @@ export function PushFacts({ push, review = false }: { push: Push; review?: boole
         </Collapsible>
       )}
       {error && (
-        <pre className="mt-3.5 rounded-lg border bg-background px-3 py-2.5 font-mono text-xs wrap-anywhere whitespace-pre-wrap">
-          {error}
-        </pre>
+        <CodeBlock text={error} label="Copy error" className="mt-3.5 rounded-lg border bg-background py-2.5 pr-1 pl-3" />
       )}
     </>
   );

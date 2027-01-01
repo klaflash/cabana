@@ -1102,6 +1102,35 @@ def test_what_a_running_agent_does(w, ui, page):
     expect(main.get_by_text("Before that")).to_have_count(0)
 
 
+def copies(page, place, label, text):
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    button(place, label).click()
+    expect(button(place, "Copied")).to_be_visible()
+    assert page.evaluate("navigator.clipboard.readText()") == text
+    expect(button(place, label)).to_be_visible()  # ready again
+
+
+def test_copy_the_command_an_agent_runs(w, ui, page):
+    t = w.task(workflow="simple")
+    test = "cd /tmp/app &&\n" + "true --all\n" * 30 + "true"
+    now = {"kind": "execute", "for": test, "since": ago(minutes=4), "recent": []}
+    w.runner.busy_with = {w.store.session(t)["runner_id"]: now}
+    w.working(t)
+    ui(f"#task/{t}")
+    main = page.get_by_role("main")
+    main.get_by_role("button", name=re.compile("^Build: ")).click()
+    main.locator("pre").evaluate("e => e.scrollTo(0, e.scrollHeight)")
+    copies(page, main, "Copy command", test)  # all of it, also what is scrolled away
+
+
+def test_copy_the_output_and_the_error_of_a_push(w, ui, page):
+    items = [proven(1, "fail", evidence="<b>0 wk</b>\n  two")]
+    w.request_push(w.task(), pushed=True, error="no PR", proof={"items": items})
+    main = ui().get_by_role("main")
+    copies(page, main, "Copy output", "<b>0 wk</b>\n  two")
+    copies(page, main, "Copy error", "no PR")
+
+
 def test_copy_the_path_of_a_chat(w, ui, page):
     t = w.task()
     w.store.set("session", w.store.session(t)["id"], runner_id="acp-1")
@@ -5150,6 +5179,10 @@ def test_set_up_a_new_computer_to_the_first_task(fresh):
     )
     button(page, "Connect: GitHub").click()
     expect(page.get_by_text("AB12-CD34")).to_be_visible()
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    button(page, "Copy code").click()
+    expect(button(page, "Copied")).to_be_visible()
+    assert page.evaluate("navigator.clipboard.readText()") == "AB12-CD34"
     (folder / "go").touch()
     expect(row.get_by_text("In use")).to_be_visible()
     expect(page.get_by_label("Name", exact=True)).to_have_value("Sam Lee")

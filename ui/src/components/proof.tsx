@@ -1,4 +1,5 @@
 import type { Proof as Checked, ProofItem } from '@/api';
+import { CodeBlock } from '@/components/copy-code';
 import { Chevron, Icon, type IconName } from '@/components/icons';
 import { Sub } from '@/components/text';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -28,7 +29,7 @@ function Item({ item: i }: { item: ProofItem }) {
           <Chevron />
         </CollapsibleTrigger>
         <CollapsibleContent className="pb-2 pl-6">
-          <pre className="font-mono text-xs text-muted-foreground wrap-anywhere whitespace-pre-wrap">{i.evidence}</pre>
+          {i.evidence && <CodeBlock text={i.evidence} label="Copy output" className="text-muted-foreground" />}
           {i.screenshot && (
             <div className="mt-2">
               <Visual url={i.screenshot} title={`Screenshot: ${i.asked}`} />

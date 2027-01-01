@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom';
 import type { Detail, Doing, Item, ServerState, Step, Task } from '@/api';
 import { aboutWorkflow, fitsProject } from '@/components/bar';
 import { Card } from '@/components/card';
+import { CodeBlock } from '@/components/copy-code';
 import { Chevron, Icon, Mark } from '@/components/icons';
 import { LimitNotice } from '@/components/limit-notice';
 import { LinkRow, useCopy } from '@/components/links-page';
@@ -60,11 +61,17 @@ function Section({ name, count, closed = false, children }: { name: string; coun
 
 /** Unfolds under the status line: the whole command, and what came just before. */
 function DoingNow({ x }: { x: Doing }) {
-  const block = 'max-h-40 overflow-auto rounded-lg bg-field px-3 py-2 font-mono text-xs/5 whitespace-pre-wrap wrap-anywhere text-foreground';
   return (
     <div className="flex flex-col gap-2">
       {x.role && <span className="font-semibold">{x.role}</span>}
-      {x.command && <pre className={block}>{x.command}</pre>}
+      {x.command && (
+        <CodeBlock
+          text={x.command}
+          label="Copy command"
+          className="rounded-lg bg-field py-2 pr-1 pl-3 text-foreground"
+          codeClassName="max-h-36 overflow-auto text-xs/5"
+        />
+      )}
       {x.recent.length > 0 && (
         <div className="flex flex-col gap-1 text-muted-foreground">
           <span>Before that</span>
