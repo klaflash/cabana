@@ -58,8 +58,20 @@ def command(home: Path) -> list[str]:
     return COMMAND
 
 
-def env(own: Path, given: dict[str, str]) -> dict[str, str]:
+def env(own: Path, given: dict[str, str], meta: dict) -> dict[str, str]:
     return {**given, "CURSOR_CONFIG_DIR": str(own)}
+
+
+def tidy(update: dict) -> dict:
+    return update
+
+
+def spent(reply: dict, meta: dict) -> tuple[float, bool] | None:
+    """It leaves token counts out of ACP."""
+
+
+def limit(e: RunnerError) -> str | None:
+    """It says this in a message, without an error."""
 
 
 def prepare(folder: Path) -> None:

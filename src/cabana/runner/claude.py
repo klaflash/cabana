@@ -3,20 +3,16 @@
 import os
 import re
 import shutil
-import subprocess
 import tempfile
-import tomllib
 from pathlib import Path
 
-from cabana import config
+from cabana.runner import adapters
 from cabana.runner.base import Model, RunnerError
 from cabana.runner.client import PROTOCOL, Agent, AgentError
 
 LABEL = "Claude Code"
 ADAPTER = "claude-agent-acp"
 OUTLIVE = True  # its commands can go on after a cancelled turn
-NODE = 22  # the oldest that the adapter runs on
-INSTALL_SECONDS = 5 * 60
 LOST = {-32002, -32602}
 HOUR = 60 * 60 * 1000
 SETTINGS = {
@@ -36,84 +32,37 @@ OPENED = {
 }
 
 
-def pinned() -> str:
-    return tomllib.loads((config.REPO / "versions.toml").read_text())[ADAPTER]
-
-
-def folder(home: Path) -> Path:
-    """One for each version, because chats still run on the last one during an update."""
-    return home / "adapters" / f"{ADAPTER}-{pinned()}"
-
-
-def program(home: Path) -> Path:
-    return folder(home) / "node_modules" / ".bin" / ADAPTER
-
-
-def install(home: Path) -> bool:
-    """Get the adapter if this version is not there yet. Returns whether it did."""
-    if program(home).exists():
-        return False
-    with config.locked(home, "adapters"):
-        if program(home).exists():
-            return False
-        _check_node()
-        path = folder(home)
-        path.parent.mkdir(exist_ok=True)
-        # Made elsewhere and moved, so an install that was cut off never counts.
-        new = Path(tempfile.mkdtemp(prefix="new-", dir=path.parent))
-        try:
-            (new / "package.json").write_text('{"private": true}\n')
-            what = f"@agentclientprotocol/{ADAPTER}@{pinned()}"
-            # The optional part is another Claude Code. It uses the installed one.
-            args = ("npm", "install", "--omit=optional", "--no-audit", "--no-fund", what)
-            try:
-                p = subprocess.run(
-                    args,
-                    cwd=new,
-                    check=False,
-                    capture_output=True,
-                    text=True,
-                    timeout=INSTALL_SECONDS,
-                    stdin=subprocess.DEVNULL,
-                )
-            except (OSError, subprocess.TimeoutExpired) as e:
-                raise RunnerError(f"{ADAPTER} could not be installed: {e}") from e
-            if p.returncode:
-                raise RunnerError(f"{ADAPTER} could not be installed: {p.stderr.strip()[-300:]}")
-            shutil.rmtree(path, ignore_errors=True)
-            new.rename(path)
-        finally:
-            shutil.rmtree(new, ignore_errors=True)
-    return True
-
-
-def _check_node() -> None:
-    try:
-        p = subprocess.run(
-            ["node", "--version"], check=False, capture_output=True, text=True, timeout=10
-        )
-        found = re.match(r"v(\d+)", p.stdout)
-    except (OSError, subprocess.TimeoutExpired):
-        found = None
-    if not found or int(found[1]) < NODE or not shutil.which("npm"):
-        raise RunnerError(f"{LABEL} needs Node {NODE} or newer. Run `brew install node`.")
-
-
 def command(home: Path) -> list[str]:
-    return [str(program(home))]
+    return [str(adapters.program(home, ADAPTER))]
 
 
 def prepare(own: Path) -> None:
     """Its login and settings stay where they are: picking a model does not change them."""
 
 
-def env(own: Path, given: dict[str, str]) -> dict[str, str]:
+def env(own: Path, given: dict[str, str], meta: dict) -> dict[str, str]:
     claude = shutil.which("claude", path=given.get("PATH"))
     if not claude:
         raise RunnerError("claude is not on PATH.")
     if "CLAUDECODE" in given:  # the host was started from inside a Claude Code chat
         given = {k: v for k, v in given.items() if not k.startswith(("CLAUDECODE", "CLAUDE_CODE_"))}
     return {**given, **SETTINGS, "CLAUDE_CODE_EXECUTABLE": claude}
+
+
+def tidy(update: dict) -> dict:
+    """The exit code is only in the text."""
+    output = update.get("rawOutput")
+    if isinstance(output, str) and (failed := re.match(r"Exit code (\d+)", output)):
+        return {**update, "exit": int(failed[1])}
+    return update
+
+
+def spent(reply: dict, meta: dict) -> tuple[float, bool] | None:
+    """It says so itself, in an update."""
+
+
+def limit(e: RunnerError) -> str | None:
+    """How it says that the plan has no usage left is not known yet."""
 
 
 def _id(option: dict) -> str:
@@ -185,10 +134,10 @@ def is_lost(e: RunnerError) -> bool:
 
 def models(home: Path) -> list[Model]:
     """What your plan offers, each with its efforts. Asks a session that gets no message."""
-    install(home)
+    adapters.install(home, ADAPTER)
     with tempfile.TemporaryDirectory() as cwd:
         agent = Agent(
-            *(LABEL, command(home), Path(cwd), env(Path(cwd), dict(os.environ))),
+            *(LABEL, command(home), Path(cwd), env(Path(cwd), dict(os.environ), {})),
             *(Path(cwd) / "log", lambda update: None, lambda agent: None),
         )
         try:

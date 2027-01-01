@@ -107,8 +107,7 @@ class Project:
     automerge: bool | None = None  # None: the one in [push]
     # Workflows whose routine pushes merge by themselves, where the other settings would ask (earned.py).
     automerge_workflows: list[str] = field(default_factory=list)
-    # What runs its agents: Orchestrator ("ao"), or cabana itself ("acp"). That does not
-    # know Codex, so its tasks still go to Orchestrator.
+    # What runs its agents: Orchestrator ("ao"), or cabana itself ("acp").
     runner: str = "ao"
     # Its name on the server, like owner/app, if it has no folder on this computer. All its tasks then
     # run in the cloud, and `forge.away` says how to reach the server.

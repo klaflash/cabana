@@ -30,7 +30,8 @@ from cabana import (
 )
 from cabana.config import CabanaError
 from cabana.ops import Ops
-from cabana.runner import chats, claude
+from cabana.runner import adapters, chats
+from cabana.runner.acp import ADAPTED
 from cabana.runner.base import Runner, runner_of
 from cabana.runner.both import BothRunners
 from cabana.store import Store, parse_id, parse_part, testing
@@ -446,12 +447,10 @@ def list_workflows(cfg: config.Config) -> None:
         print(line)
 
 
-def runs_claude(cfg: config.Config) -> bool:
-    """Whether a project's own agent is Claude Code, without Orchestrator."""
-    return any(
-        p.runner == "acp" and cfg.harness_for(p.name) == "claude-code"
-        for p in cfg.projects.values()
-    )
+def needed_adapters(cfg: config.Config) -> list[str]:
+    """Those for the projects' own agents, without Orchestrator. Others come with their first task."""
+    used = {cfg.harness_for(p.name) for p in cfg.projects.values() if p.runner == "acp"}
+    return [kind.ADAPTER for agent, kind in ADAPTED.items() if agent in used]
 
 
 def sync(cfg: config.Config) -> None:
@@ -469,10 +468,10 @@ def sync(cfg: config.Config) -> None:
                 raise CabanaError(f"{link} already exists and is not ours. Move it first.")
             link.symlink_to(skill)
             print(f"Linked {link}")
-    if runs_claude(cfg):
+    for name in needed_adapters(cfg):
         try:
-            if claude.install(cfg.home):
-                print(f"Installed {claude.ADAPTER} {claude.pinned()}")
+            if adapters.install(cfg.home, name):
+                print(f"Installed {name} {adapters.pinned(name)}")
         except CabanaError as e:  # the next start tries again
             print(e, file=sys.stderr)
     for p in cfg.projects.values():
@@ -523,9 +522,9 @@ def doctor(cfg: config.Config) -> bool:
         note = "" if found.startswith(pinned[tool]) else f" (last tested: {pinned[tool]})"
         works = re.match(r"\d+(\.\d+)+", found) is not None
         check(works, f"{tool} {found[:40] or 'printed no version'}{note}")
-    if runs_claude(cfg):
-        there = claude.program(cfg.home).exists()
-        check(there, f"{claude.ADAPTER} {claude.pinned()}, which runs Claude Code (cabana sync)")
+    for name in needed_adapters(cfg):
+        there = adapters.program(cfg.home, name).exists()
+        check(there, f"{name} {adapters.pinned(name)} (cabana sync)")
     said = run("cursor-agent", "--list-models") if cursor else ""
     listed = {line.split(" - ")[0] for line in said.splitlines()}
     if cursor and cfg.harness == "cursor":

@@ -24,8 +24,9 @@ class AgentError(RunnerError):
     def __init__(self, label: str, method: str, error: dict):
         data = error.get("data")
         more = data.get("message") if isinstance(data, dict) else None
-        super().__init__(f"{label} {method}: {more or error.get('message', 'failed')}")
-        self.number = error.get("code")
+        self.said = more or error.get("message", "failed")
+        super().__init__(f"{label} {method}: {self.said}")
+        self.number, self.data = error.get("code"), data if isinstance(data, dict) else None
 
 
 class Agent:

@@ -752,7 +752,7 @@ class Ops:
             self.store.set("task", task_id, branch=branch)
             if agent:
                 self.store.set("task", task_id, lead=None, lead_agent=agent)
-        if fast:
+        if fast and project.runner == "ao":
             try:
                 if tree := worktree_for(project.path, branch):
                     keep_fast(tree)

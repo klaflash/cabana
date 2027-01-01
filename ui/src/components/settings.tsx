@@ -540,17 +540,11 @@ function ProjectModels({ hidden, footer, saved, setSaved, project, draft: change
           <span className="flex items-center gap-2"><AgentLogo agent={shown.agent} />{agentName(saved, shown.agent)}</span>
         )}
       </Row>
-      {shown.agent !== 'codex' && (
-        <>
-          <Row label="Runs in" hint="New tasks">
-            <Segments label="Runs in" value={runner} of={RUNNERS} onPick={(v) => setRunner(v as Runner)} />
-          </Row>
-          {runner === 'acp' && (
-            <p className="text-sm/5 text-muted-foreground">
-              Cabana runs Cursor and Claude Code itself, which is new. Tasks on Codex still run in Orchestrator.
-            </p>
-          )}
-        </>
+      <Row label="Runs in" hint="New tasks">
+        <Segments label="Runs in" value={runner} of={RUNNERS} onPick={(v) => setRunner(v as Runner)} />
+      </Row>
+      {runner === 'acp' && (
+        <p className="text-sm/5 text-muted-foreground">Cabana runs the agents itself, which is new.</p>
       )}
       <div className="grid gap-3.5 border-t pt-4">
         {ROLES.map(([role, label, hint]) => (

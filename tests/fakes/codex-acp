@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""Speaks ACP like `codex-acp`, with messages copied from version 2.18.0. A prompt's lines are what
+it does:
+
+say TEXT, run SECONDS, exit CODE, env NAME, picked, history, limit
+"""
+
+import json
+import os
+import shlex
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+SAVED = Path(os.environ["CABANA_HOME"]) / "codex-session.json"
+MODELS = {"gpt-6.3-astra": "6.3 Astra", "big-9": "9 Big", "gpt-6-luna": "6 Luna"}
+EFFORTS = ["low", "medium", "high"]
+given = json.loads(os.environ.get("CODEX_CONFIG", "{}"))
+state = {
+    "model": given.get("model", "big-9"),
+    "reasoning_effort": given.get("model_reasoning_effort", "high"),
+    "fast-mode": given.get("service_tier", "off"),
+    "mode": "read-only",
+}
+lock, cancel = threading.Lock(), threading.Event()
+
+
+def out(**message):
+    with lock:
+        print(json.dumps({"jsonrpc": "2.0", **message}), flush=True)
+
+
+def update(what, **fields):
+    fields = {"sessionUpdate": what, **fields}
+    out(method="session/update", params={"sessionId": "s", "update": fields})
+
+
+def say(text):
+    update("agent_message_chunk", content={"type": "text", "text": text})
+
+
+def options():
+    of = {
+        "model": [{"value": v, "name": n} for v, n in MODELS.items()],
+        "reasoning_effort": [{"value": v, "name": v.title()} for v in EFFORTS],
+        "fast-mode": [{"value": v, "name": v} for v in ("off", "fast")],
+        "mode": [{"value": v, "name": v} for v in ("read-only", "agent")],
+    }
+    return [{"id": k, "currentValue": state[k], "options": o} for k, o in of.items()]
+
+
+def tool(number, command):
+    id_ = f"exec-{time.time()}-{number}"
+    raw = {"command": f"/bin/zsh -lc {shlex.quote(command)}", "cwd": os.getcwd()}
+    about = {"name": "exec_command", "kind": "execute", "title": command}
+    update("tool_call", toolCallId=id_, **about, status="in_progress", rawInput=raw)
+    p = subprocess.Popen(
+        ["/bin/sh", "-c", command], stdout=subprocess.PIPE, text=True, start_new_session=True
+    )
+    while p.poll() is None and not cancel.is_set():
+        time.sleep(0.02)
+    if cancel.is_set():
+        os.killpg(p.pid, 9)
+    for piece in p.stdout.read().splitlines(keepends=True):
+        update("tool_call_update", toolCallId=id_, _meta={"terminal_output_delta": {"data": piece}})
+    code = p.wait()
+    status = "failed" if code else "completed"
+    ended = {"terminal_exit": {"exit_code": code, "signal": None}}
+    update("tool_call_update", toolCallId=id_, status=status, _meta=ended)
+
+
+def turn(id_, text):
+    saved = json.loads(SAVED.read_text())
+    SAVED.write_text(json.dumps([*saved, text]))
+    for number, line in enumerate(text.splitlines()):
+        word, _, rest = line.partition(" ")
+        if cancel.is_set():
+            break
+        if word == "say":
+            say(rest)
+        elif word == "run":
+            tool(number, f"sleep {rest}; echo one; echo two")
+        elif word == "exit":
+            tool(number, line)
+        elif word == "env":
+            say(f"{rest}={os.environ.get(rest)} ")
+        elif word == "picked":
+            say(" ".join(state.values()) + " ")
+        elif word == "history":
+            say(json.dumps(saved))
+        elif word == "limit":
+            why = "You’ve hit your usage limit. Try again later."
+            data = {"poolId": "codex", "resetsAt": "2027-01-01T20:00:00Z"}
+            return out(id=id_, error={"code": -32003, "message": why, "data": data})
+    counts = {"inputTokens": 1_000_000, "cachedInputTokens": 1_000_000, "outputTokens": 1_000_000}
+    used = [{"model": state["model"], "token_count": counts}]
+    reason = "cancelled" if cancel.is_set() else "end_turn"
+    out(id=id_, result={"stopReason": reason, "_meta": {"quota": {"model_usage": used}}})
+
+
+def main():
+    for line in sys.stdin:
+        m = json.loads(line)
+        method, params, id_ = m.get("method"), m.get("params", {}), m.get("id")
+        if method == "initialize":
+            out(id=id_, result={"protocolVersion": 1})
+        elif method == "session/new":
+            if not SAVED.exists():
+                SAVED.write_text("[]")
+            out(id=id_, result={"sessionId": "s", "configOptions": options()})
+        elif method == "session/load":
+            if not SAVED.exists():
+                out(id=id_, error={"code": -32002, "message": "Session not found: s"})
+                continue
+            out(id=id_, result={"configOptions": options()})
+        elif method == "session/set_config_option":
+            state[params["configId"]] = params["value"]
+            out(id=id_, result={"configOptions": options()})
+        elif method == "session/cancel":
+            cancel.set()
+        elif method == "session/prompt":
+            cancel.clear()
+            threading.Thread(target=turn, args=(id_, params["prompt"][0]["text"])).start()
+
+
+main()

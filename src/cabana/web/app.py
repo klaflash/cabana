@@ -656,7 +656,7 @@ def view_settings(now: Settings, home: Path) -> dict:
                 "agent": now.harness_for(name),
                 "models": now.models_for(name),
                 "own": bool(p.harness or p.models),
-                "runner": p.runner,  # of its tasks, except those on Codex
+                "runner": p.runner,
             }
             for name, p in sorted(now.projects.items())
         },

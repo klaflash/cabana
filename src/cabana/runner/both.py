@@ -11,7 +11,7 @@ from dataclasses import replace
 
 from cabana.config import Config, Project
 from cabana.runner import chats
-from cabana.runner.acp import AcpRunner
+from cabana.runner.acp import ADAPTED, AcpRunner
 from cabana.runner.ao import AoRunner
 from cabana.runner.base import (
     Cost,
@@ -143,7 +143,6 @@ class BothRunners:
     # by agent
     def models(self, agent: str) -> list[Model]:
         own = agent == "cursor" or (
-            agent == "claude-code"
-            and any(p.runner == "acp" for p in self.cfg.now.projects.values())
+            agent in ADAPTED and any(p.runner == "acp" for p in self.cfg.now.projects.values())
         )
         return self.by["acp" if own else "ao"].models(agent)

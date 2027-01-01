@@ -44,8 +44,8 @@ automerge_after = 10
 # harness = "claude-code"
 # models = {lead = "claude-opus-5-6@low", cheap = "claude-sonnet-5-6@high", strong = "claude-opus-5-6@medium", review = "claude-opus-5-6@medium"}
 #
-# What runs its agents. "acp" runs Cursor and Claude Code without Orchestrator, which is new. A started
-# task keeps what it began with. Claude Code then needs Node 22 or newer.
+# What runs its agents. "acp" is cabana itself, without Orchestrator, which is new. A started task keeps
+# what it began with. Claude Code and Codex then need Node 22 or newer.
 # Change it under "Models" in the app, or set it for a new project with `cabana project add --runner acp`.
 # runner = "ao"
 # With both of these, one failed test is tried again before it counts (README, "Tests before a push").

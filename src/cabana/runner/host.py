@@ -8,7 +8,6 @@ that only the user can open. It never touches the database.
 import hashlib
 import json
 import os
-import re
 import secrets
 import shutil
 import socket
@@ -21,7 +20,7 @@ from contextlib import suppress
 from pathlib import Path
 
 from cabana.config import lock
-from cabana.runner import chats, claude, cursor, processes
+from cabana.runner import chats, claude, codex, cursor, processes
 from cabana.runner.base import RunnerError, SessionLost, SessionStatus
 from cabana.runner.chats import LINE, PREFIX, Chat, agent_of, now
 from cabana.runner.client import Agent
@@ -31,7 +30,7 @@ LAST_SECONDS = 2  # for those who still wait when the host ends
 SAMPLE_SECONDS = 2  # between looks at what the agents started
 TOGETHER_SECONDS = 1  # sub-agents that end this close together wake the lead once
 CANCEL_SECONDS = 3  # for a turn to end by itself before its process is ended
-AGENTS = {"cursor": cursor, "claude-code": claude}
+AGENTS = {"cursor": cursor, "claude-code": claude, "codex": codex}
 START_TRIES = 3  # Cursor sometimes refuses a new chat, and accepts it a second later
 OURS = {"AO_SESSION_ID", "CABANA_CHAT_ID", "XPC_SERVICE_NAME"}
 ENDED = {"completed", "failed"}  # tool calls
@@ -40,7 +39,7 @@ ENDED = {"completed", "failed"}  # tool calls
 def version() -> str:
     """Of the code that a running host keeps in memory."""
     here = Path(__file__).parent
-    names = ("host", "chats", "claude", "client", "cursor", "processes")
+    names = ("host", "adapters", "chats", "claude", "client", "codex", "cursor", "processes")
     return hashlib.sha256(b"".join((here / f"{n}.py").read_bytes() for n in names)).hexdigest()
 
 
@@ -98,7 +97,7 @@ class Live:
             cwd, own = Path(self.meta["cwd"]), self.chat.path / name
             if self.meta["state"] == "gone" or not own.is_dir() or not cwd.is_dir():
                 raise SessionLost(f"{self.id} is gone.")
-            env = kind.env(own, {**self.host.env, **NO_PUSH, "CABANA_CHAT_ID": self.id})
+            env = kind.env(own, {**self.host.env, **NO_PUSH, "CABANA_CHAT_ID": self.id}, self.meta)
             log = self.chat.path / f"{name}.log"
             command = kind.command(self.host.home)
             agent = Agent(kind.LABEL, command, cwd, env, log, self._update, self._exited)
@@ -202,13 +201,19 @@ class Live:
 
     def _turn(self, agent: Agent, text: str) -> None:
         self.chat.add(role="user", text=text)
-        error, reason = "", ""
+        error, reason, limit = "", "", None
         try:
             prompt = [{"type": "text", "text": text}]
             params = {"sessionId": self.meta["session"], "prompt": prompt}
-            reason = agent.request("session/prompt", params, timeout=None).get("stopReason", "")
+            reply = agent.request("session/prompt", params, timeout=None)
+            reason = reply.get("stopReason", "")
+            if cost := self.kind.spent(reply, self.meta):
+                known = cost[1] and self.meta.get("cost_known", True)
+                self.chat.save(cost=self.meta.get("cost", 0) + cost[0], cost_known=known)
         except RunnerError as e:
-            error = str(e)
+            error, limit = str(e), self.kind.limit(e)
+            if limit is not None:
+                error = e.said  # how the page knows a limit of the whole plan
         with self.lock:
             self._flush()
             for call in list(self.calls.values()):
@@ -217,7 +222,8 @@ class Live:
             self.past.clear()
             cancelled = self.cancelled or reason == "cancelled"
             if error and not cancelled:
-                self.chat.add(role="error", text=error)
+                more = {} if limit is None else {"limit": True, "resets": limit}
+                self.chat.add(role="error", text=error, **more)
             self.turn = False
             if not self.parent:
                 self.chat.save(state="idle" if self.agent else "stopped")
@@ -254,7 +260,7 @@ class Live:
                 self.text.append(update["content"].get("text") or "")
             elif kind in ("tool_call", "tool_call_update"):
                 self._flush()
-                self._call(update)
+                self._call(self.kind.tidy(update))
             elif kind == "usage_update" and (cost := update.get("cost")):
                 self._spent(cost["amount"])
 
@@ -287,6 +293,10 @@ class Live:
         for key in ("title", "kind", "status", "rawInput", "rawOutput", "content", "locations"):
             if update.get(key):
                 call[names.get(key, key)] = update[key]
+        if "more" in update:  # it arrives in pieces
+            call["output"] = call.get("output", "") + update["more"]
+        if "exit" in update:
+            call["exit"] = update["exit"]
         if call.get("status") in ENDED:
             self.past.add(id_)
             self._call_ended(self.calls.pop(id_), call["status"])
@@ -297,9 +307,7 @@ class Live:
         call |= {"status": status, "ended_at": now()}
         self.chat.write_tool(call["number"], call)
         output = call.get("output")
-        code = output.get("exitCode") if isinstance(output, dict) else None
-        if isinstance(output, str) and (failed := re.match(r"Exit code (\d+)", output)):
-            code = failed[1]  # how Claude Code says it
+        code = output.get("exitCode") if isinstance(output, dict) else call.get("exit")
         does = {"tool": f"{call['number']:04}", "kind": call.get("kind", ""), "for": aim(call)}
         self.chat.add(**does, result=status if code is None else f"exit {code}")
         self.recent.append({"kind": does["kind"], "for": aim(call, full=True)})
@@ -403,6 +411,7 @@ class Host:
         model: str,
         prompt: str,
         agent: str = "cursor",
+        fast: bool = False,
         parent: str | None = None,
         tree: str | None = None,
     ) -> str:
@@ -410,6 +419,8 @@ class Host:
         if parent and not self.live(parent).agent:
             raise RunnerError("The lead's chat is closed.")
         about = {"name": name, "project": project, "cwd": cwd, "model": model, "agent": agent}
+        if fast:
+            about["fast"] = True
         id_ = PREFIX + secrets.token_hex(4)
         chat = Chat.create(self.home, id_, **about, parent=parent, tree=tree)
         live = self.lives[id_] = Live(self, chat)

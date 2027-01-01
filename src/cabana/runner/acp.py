@@ -1,5 +1,4 @@
-"""Runs Cursor and Claude Code without Orchestrator, for projects with `runner = "acp"`. Talks to
-host.py."""
+"""Runs agents without Orchestrator, for projects with `runner = "acp"`. Talks to host.py."""
 
 import json
 import os
@@ -12,8 +11,8 @@ import time
 from pathlib import Path
 
 from cabana import repos
-from cabana.config import CabanaError, Config, Project, locked
-from cabana.runner import chats, claude, cursor, host
+from cabana.config import FAST_MODE, CabanaError, Config, Project, locked
+from cabana.runner import adapters, chats, claude, codex, cursor, host
 from cabana.runner.base import (
     Cost,
     Model,
@@ -31,7 +30,8 @@ ANSWER_SECONDS = 30
 OPEN_SECONDS = 5 * 60  # starting or loading a chat
 BOOT_SECONDS = 15
 SETUP_SECONDS = 15 * 60
-MODELS_SECONDS = 60 * 60  # asking Claude Code for its models takes a few seconds
+ADAPTED = {"claude-code": claude, "codex": codex}
+MODELS_SECONDS = 60 * 60  # asking an adapter for the models takes a few seconds
 TAIL = 400  # characters of each of the last messages
 
 
@@ -42,7 +42,7 @@ class Closing(Exception):
 class AcpRunner:
     def __init__(self, cfg: Config):
         self.cfg, self.home = cfg, cfg.home
-        self._models: tuple[float, list[Model]] | None = None  # of Claude Code, and when it said so
+        self._models: dict[str, tuple[float, list[Model]]] = {}  # by agent, and when it said so
 
     # the host
     def _ask(self, do: str, args: dict, timeout: float):
@@ -125,6 +125,8 @@ class AcpRunner:
             block_push(folder)
             self._setup(project, folder)
             about = {"name": name, "project": project.name, "model": model}
+            if fast and project.harness in FAST_MODE:
+                about["fast"] = True
             return self._open(prompt, folder, project.harness, **about)
         except BaseException:
             if new:
@@ -161,8 +163,8 @@ class AcpRunner:
                 raise RunnerError(f"`{command}` failed: {p.stdout.strip()[-300:]}")
 
     def _open(self, text: str, cwd: Path, agent: str, **about) -> str:
-        if agent == "claude-code":
-            claude.install(self.home)
+        if kind := ADAPTED.get(agent):
+            adapters.install(self.home, kind.ADAPTER)
         if agent != "cursor":  # a host from before an update, which still works, knows no other
             about["agent"] = agent
         return self._call("start", OPEN_SECONDS, cwd=str(cwd), prompt=text, **about)
@@ -219,7 +221,7 @@ class AcpRunner:
     def costs(self) -> dict[str, Cost]:
         """Cursor leaves it out of ACP."""
         known = chats.read(self.home).items()
-        return {id_: Cost(m["cost"], True) for id_, m in known if "cost" in m}
+        return {id_: Cost(m["cost"], m.get("cost_known", True)) for id_, m in known if "cost" in m}
 
     def start_subagent(
         self, project: Project, name: str, brief: str, model: str, worktree: bool = False
@@ -288,17 +290,21 @@ class AcpRunner:
             [
                 (None if x["role"] == "user" else x["text"][-TAIL:], x["role"] == "error")
                 for x in said
-            ]
+            ],
+            limited=bool(said and said[-1].get("limit")),
+            resets=said[-1].get("resets", "") if said else "",
         )
 
     def online(self, runner_id: str) -> bool:
         return reaches(chats.agent_of(chats.read(self.home).get(runner_id, {})))
 
     def models(self, agent: str) -> list[Model]:
-        if agent == "claude-code":
-            if not self._models or time.monotonic() - self._models[0] > MODELS_SECONDS:
-                self._models = time.monotonic(), claude.models(self.home)
-            return self._models[1]
+        if kind := ADAPTED.get(agent):
+            at, known = self._models.get(agent, (0, None))
+            if known is None or time.monotonic() - at > MODELS_SECONDS:
+                known = kind.models(self.home)
+                self._models[agent] = time.monotonic(), known
+            return known
         if agent != "cursor":
             raise RunnerError(f"cabana's own runner does not know {agent}.")
         return cursor.models()

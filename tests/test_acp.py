@@ -19,7 +19,7 @@ from conftest import FakeRunner, sh
 from cabana import cli, config, projects, takeover
 from cabana.config import CabanaError, Config, Project, Settings
 from cabana.ops import Ops
-from cabana.runner import chats, claude, cursor, host, processes
+from cabana.runner import adapters, chats, codex, cursor, host, processes
 from cabana.runner.acp import AcpRunner
 from cabana.runner.base import Model, RunnerError, SessionLost, SessionStatus, Tail
 from cabana.runner.both import BothRunners
@@ -380,7 +380,7 @@ def test_one_in_its_own_worktree(acp, home, lead, app, monkeypatch):
 def test_what_it_does_now(acp, home, lead):
     assert acp.doing() == {}
     acp.send(lead, f"say looking\nrun {N8}")
-    now = until(lambda: (d := acp.doing().get(lead)) and d["since"] and d)
+    now = until(lambda: (d := acp.doing().get(lead)) and d["for"] and d)
     assert now["for"] == f"sleep {N8}; echo done" and now["kind"] == "execute"
     assert now["recent"] == [{"text": "hello"}, {"text": "looking"}]
 
@@ -393,17 +393,29 @@ def test_a_command_that_has_not_arrived_has_no_name(acp, app, lead):
 
 
 # Claude Code
+def adapt(home, adapter, tool):
+    """Put a fake adapter and its agent where cabana looks for them."""
+    bin_ = adapters.program(home, adapter)
+    bin_.parent.mkdir(parents=True)
+    shutil.copy(FAKES / adapter, bin_)
+    (home / "bin").mkdir(exist_ok=True)
+    (home / "bin" / tool).write_text("#!/bin/sh\n")
+    (home / "bin" / tool).chmod(0o755)
+    os.environ["PATH"] = f"{home / 'bin'}:{os.environ['PATH']}"  # `home` puts it back
+
+
 @pytest.fixture
 def claude_app(home, app):
-    bin_ = claude.program(home)
-    bin_.parent.mkdir(parents=True)
-    shutil.copy(FAKES / "claude-agent-acp", bin_)
-    (home / "bin").mkdir()
-    (home / "bin" / "claude").write_text("#!/bin/sh\n")
-    (home / "bin" / "claude").chmod(0o755)
-    os.environ["PATH"] = f"{home / 'bin'}:{os.environ['PATH']}"  # `home` puts it back
+    adapt(home, "claude-agent-acp", "claude")
     models = {r: "claude-opus-5-6@low" for r in config.ROLES}
     return replace(app, harness="claude-code", models=models)
+
+
+@pytest.fixture
+def codex_app(home, app):
+    adapt(home, "codex-acp", "codex")
+    models = {r: "gpt-6-luna@low" for r in config.ROLES}
+    return replace(app, harness="codex", models=models)
 
 
 @pytest.fixture
@@ -528,16 +540,116 @@ def test_the_adapter_is_installed_once(home, monkeypatch):
         (bin_ / name).write_text(text)
         (bin_ / name).chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_}:/usr/bin:/bin")
-    assert claude.install(home) is True and claude.install(home) is False
-    assert (home / "installs").read_text() == "x\n" and claude.program(home).exists()
-    shutil.rmtree(claude.folder(home))
+    assert (
+        adapters.install(home, "claude-agent-acp") is True
+        and adapters.install(home, "claude-agent-acp") is False
+    )
+    assert (home / "installs").read_text() == "x\n" and adapters.program(
+        home, "claude-agent-acp"
+    ).exists()
+    shutil.rmtree(adapters.folder(home, "claude-agent-acp"))
     (bin_ / "npm").write_text("#!/bin/sh\necho no network >&2\nexit 1\n")
     with pytest.raises(RunnerError, match="no network"):
-        claude.install(home)
+        adapters.install(home, "claude-agent-acp")
     (bin_ / "node").write_text("#!/bin/sh\necho v20.0.0\n")
     with pytest.raises(RunnerError, match="Node 22"):
-        claude.install(home)
+        adapters.install(home, "claude-agent-acp")
     assert list((home / "adapters").iterdir()) == []
+
+
+# Codex
+@pytest.fixture
+def luna(acp, codex_app):
+    """An idle chat."""
+    id_ = acp.start(codex_app, "T1 x", "say hello", "gpt-6-luna@low", "cabana/T1-x")
+    until(lambda: acp.status()[id_] is IDLE)
+    return id_
+
+
+def test_codex_runs_a_turn(acp, home, luna):
+    acp.send(luna, "picked\nenv CABANA_CHAT_ID\nrun 0\nexit 3")
+    until(lambda: acp.status()[luna] is IDLE and len(said(home, luna)) == 2)
+    assert "gpt-6-luna low off agent" in said(home, luna)[-1]
+    assert f"CABANA_CHAT_ID={luna}" in said(home, luna)[-1]
+    calls = [x for x in chats.lines(home, luna) if "tool" in x]
+    assert [(c["for"], c["result"]) for c in calls] == [
+        ("sleep 0; echo one; echo two", "exit 0"),
+        ("exit 3", "exit 3"),
+    ]
+    full = json.loads((folder(home, luna) / "tools" / "0001.json").read_text())
+    assert full["output"] == "one\ntwo\n"  # it came in two pieces
+
+
+def test_codex_keeps_its_model_and_effort_when_loaded(acp, home, luna):
+    acp.stop(luna)
+    acp.resume(luna)
+    acp.send(luna, "picked\nhistory")
+    until(lambda: len(said(home, luna)) == 2)
+    assert "gpt-6-luna low off agent" in said(home, luna)[-1]
+    assert "say hello" in said(home, luna)[-1]
+
+
+def test_a_quick_task_on_codex_is_fast_also_when_loaded(acp, home, codex_app):
+    id_ = acp.start(codex_app, "x", "picked", "gpt-6-luna@low", "b", fast=True)
+    until(lambda: said(home, id_) == ["gpt-6-luna low fast agent"])
+    until(lambda: acp.costs()[id_].usd == pytest.approx(1.22))  # twice the price
+    acp.stop(id_)
+    acp.resume(id_)
+    acp.send(id_, "picked")
+    until(lambda: said(home, id_)[1:] == ["gpt-6-luna low fast agent"])
+
+
+def test_the_cost_of_codex_adds_up(acp, home, luna, codex_app):
+    until(lambda: acp.costs()[luna].usd == pytest.approx(0.61))  # 0.1 + 0.01 + 0.5
+    acp.stop(luna)
+    acp.resume(luna)
+    acp.send(luna, "say more")
+    until(lambda: acp.costs()[luna].usd == pytest.approx(1.22))
+    assert acp.costs()[luna].complete
+    other = acp.start(codex_app, "x", "say x", "big-9@low", "b")
+    until(lambda: other in acp.costs())
+    assert not acp.costs()[other].complete  # no known price
+
+
+def test_codex_without_usage_left(acp, home, luna):
+    acp.send(luna, "limit")
+    until(lambda: said(home, luna, "error"))
+    tail = acp.tail(luna)
+    assert tail.limit and tail.every and tail.resets == "2027-01-01T20:00:00Z"
+    assert tail.error.startswith("You’ve hit your usage limit")
+    acp.send(luna, "say back")
+    until(lambda: said(home, luna)[-1] == "back")
+    assert not acp.tail(luna).limit
+
+
+def test_a_lost_chat_of_codex(acp, home, luna):
+    acp.stop(luna)
+    (home / "codex-session.json").unlink()
+    with pytest.raises(SessionLost):
+        acp.resume(luna)
+
+
+@pytest.mark.parametrize("model", ["gpt-9@low", "gpt-6-luna@huge"])
+def test_codex_never_starts_on_another_model(acp, home, codex_app, model):
+    with pytest.raises(RunnerError, match="Codex has no"):
+        acp.start(codex_app, "x", "say x", model, "cabana/T2-y")
+    assert chats.read(home) == {}
+
+
+def test_the_models_of_codex(acp, codex_app):
+    efforts = ["low", "medium", "high"]
+    assert acp.models("codex") == [
+        Model("gpt-6.3-astra", "GPT-6.3 Astra", efforts),
+        Model("big-9", "GPT-9 Big", efforts),
+        Model("gpt-6-luna", "GPT-6 Luna", efforts),
+    ]
+
+
+def test_codex_gets_nothing_of_the_chat_that_started_the_host(codex_app, home):
+    given = {"PATH": os.environ["PATH"], "CODEX_SANDBOX": "x", "CODEX_HOME": "/c"}
+    env = codex.env(home, given, {"model": "gpt-6-luna"})
+    assert "CODEX_SANDBOX" not in env and env["CODEX_HOME"] == "/c"
+    assert json.loads(env["CODEX_CONFIG"]) == {"model": "gpt-6-luna"}  # your own effort counts
 
 
 # beside Orchestrator
@@ -611,10 +723,11 @@ def test_a_started_task_keeps_its_runner(both, app):
     assert both._setup(both.store.task(new)).runner == "ao"
 
 
-def test_another_agent_runs_on_orchestrator(both):
+@pytest.mark.parametrize("agent", ["claude-code", "codex"])
+def test_another_agent_also_runs_without_orchestrator(both, agent):
     task = both.store.new_task("One", "app", name="One")
-    both.store.set("task", task, lead_agent="codex")
-    assert both._setup(both.store.task(task)).runner == "ao"
+    both.store.set("task", task, lead_agent=agent)
+    assert both._setup(both.store.task(task)).runner == "acp"
 
 
 def test_another_agent_makes_the_project_known_to_orchestrator(both):
@@ -657,6 +770,8 @@ def test_the_models_come_from_cursor(both, monkeypatch):
         Model("auto", "Auto", []),
         Model("big-1-low", "Big 1 - Low", []),
     ]
+    now = both.cfg.now
+    both.cfg.now = replace(now, projects={"app": replace(now.projects["app"], runner="ao")})
     with pytest.raises(RunnerError, match="ao is down"):
         both.runner.models("codex")
     monkeypatch.setenv("FAKE_LOGGED_OUT", "1")
@@ -675,7 +790,7 @@ def test_a_lost_chat_goes_on_in_a_new_one(both, home):
     assert new != old and new.startswith("acp-")
 
 
-def test_a_stopped_task_goes_on_with_another_agent(both, app, monkeypatch):
+def test_a_stopped_task_goes_on_with_another_agent(both, app, codex_app, home, monkeypatch):
     task = both.store.new_task("One", "app", name="One")
     both.start(task)
     lead, branch = both.store.session(task)["runner_id"], both.store.task(task)["branch"]
@@ -690,14 +805,16 @@ def test_a_stopped_task_goes_on_with_another_agent(both, app, monkeypatch):
     both.store.end_turn(task)
     both.store.add_item(task, "stopped", "Stopped early twice", "last words")
     takeover.start(both, task, "codex")
-    _, prompt, on = both.runner.by["ao"].started[-1]
-    assert on == branch and worktree_for(app.path, branch) is None
+    s = both.store.session(task)
+    assert s["runner_id"] != lead and both.runner.by["ao"].started == []
+    prompt = said(home, s["runner_id"], "user")[0]
+    assert worktree_for(app.path, branch)
     assert git(app.path, "show", f"{branch}:own.txt") == "x"
     assert git(app.path, "show", f"{new}:part.txt") == "x"
     assert repo_has(app, same)  # the runner deletes it with the chat
     assert f"- `{new}` (Builder: new): 1 commit not on yours, the last one unfinished" in prompt
     assert f"- `{same}` (Builder: same): all of it is on yours" in prompt
-    assert both.store.session(task)["agent"] == "codex"
+    assert s["agent"] == "codex"
 
 
 def test_no_host_for_projects_on_orchestrator(home, cfg):
@@ -739,7 +856,7 @@ def test_the_setting(tmp_path):
     with pytest.raises(CabanaError, match="must be ao or acp"):
         config.parse(tmp_path, text + '"other"')
     more = "\nharness = \"codex\"\nmodels = {lead='a', cheap='a', strong='a', review='a'}"
-    config.parse(tmp_path, text + '"acp"' + more)  # its tasks go to Orchestrator
+    config.parse(tmp_path, text + '"acp"' + more)
 
 
 @pytest.mark.parametrize("ends", ["\n", "\r\n"])
