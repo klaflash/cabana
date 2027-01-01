@@ -203,7 +203,16 @@ def _tip(repo: Path, branch: str) -> str | None:
 
 def fetch(repo: Path, *branches: str) -> None:
     specs = [f"+refs/heads/{b}:refs/remotes/origin/{b}" for b in branches]
-    _remote(repo, "fetch", "--no-tags", "origin", *specs)
+    for wait in (0.5, 1, None):
+        try:
+            _remote(repo, "fetch", "--no-tags", "origin", *specs)
+            return
+        except RunnerError as e:
+            # Another fetch in this repository moved the same branch: a second task that starts, or
+            # an agent in its worktree.
+            if wait is None or "unable to update local ref" not in str(e):
+                raise
+            time.sleep(wait)
 
 
 def _commits(repo: Path, tip: str, without: str) -> int:

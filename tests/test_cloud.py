@@ -995,3 +995,46 @@ def test_the_cloud_prompt_leaves_out_the_command(world):
     text = world.agent.body["prompt"]["text"]
     assert "`cabana step`, `cabana check`, `cabana parts`" in text
     assert "cabana runs the checks itself when you send" in text
+
+
+@pytest.fixture
+def behind(repo, tmp_path):
+    """A repository whose remote has a new commit, and what `origin/main` must become."""
+    server, other = tmp_path / "server.git", tmp_path / "other"
+    sh("git", "clone", "-q", "--bare", str(repo), str(server), cwd=tmp_path)
+    sh("git", "remote", "add", "origin", str(server), cwd=repo)
+    cloud.fetch(repo, "main")
+    sh("git", "clone", "-q", str(server), str(other), cwd=tmp_path)
+    me = ("-c", "user.name=t", "-c", "user.email=t@example.com")
+    sh("git", *me, "commit", "-q", "--allow-empty", "-m", "new", cwd=other)
+    sh("git", "push", "-q", "origin", "HEAD:main", cwd=other)
+    return repo, git(other, "rev-parse", "HEAD").strip()
+
+
+def test_a_fetch_waits_for_another_one_of_the_same_branch(behind, monkeypatch):
+    repo, new = behind
+    lock = repo / ".git/refs/remotes/origin/main.lock"
+    lock.touch()
+    waits = []
+    monkeypatch.setattr(cloud.time, "sleep", lambda s: (waits.append(s), lock.unlink()))
+    cloud.fetch(repo, "main")
+    assert len(waits) == 1
+    assert git(repo, "rev-parse", "origin/main").strip() == new
+
+
+def test_a_fetch_gives_up_on_a_lock_that_stays(behind, monkeypatch):
+    repo, _ = behind
+    (repo / ".git/refs/remotes/origin/main.lock").touch()
+    waits = []
+    monkeypatch.setattr(cloud.time, "sleep", waits.append)
+    with pytest.raises(RunnerError, match="unable to update local ref"):
+        cloud.fetch(repo, "main")
+    assert len(waits) == 2
+
+
+def test_a_fetch_that_fails_otherwise_says_so_at_once(behind, monkeypatch):
+    repo, _ = behind
+    sh("git", "remote", "set-url", "origin", str(repo / "gone"), cwd=repo)
+    monkeypatch.setattr(cloud.time, "sleep", lambda s: pytest.fail("it waited"))
+    with pytest.raises(RunnerError):
+        cloud.fetch(repo, "main")
