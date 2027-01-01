@@ -51,7 +51,7 @@ interface Ui {
     project?: string; // empty: "No project" was picked
     name?: string;
     mockup?: boolean;
-    cloud?: boolean; // on Cursor's servers, which have their own models
+    cloud?: boolean; // on its provider's servers, which have their own models. Always, if hosted
     merge?: 'auto' | 'ask'; // of routine pushes. Without it, as the settings say
     workflow?: string;
     agent?: string; // replaces the project's agent
@@ -99,6 +99,7 @@ const listeners = new Set<() => void>();
 export const getUi = () => ui;
 export function set(change: Partial<Ui>): void {
   ui = { ...ui, ...change };
+  if (ui.server?.hosted && !ui.fresh.cloud) ui = { ...ui, fresh: { ...ui.fresh, cloud: true } };
   for (const f of listeners) f();
 }
 function subscribe(f: () => void) {

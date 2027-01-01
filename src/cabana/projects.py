@@ -8,7 +8,16 @@ from itertools import islice
 from pathlib import Path
 
 from cabana import forge, local
-from cabana.config import CabanaError, Config, Project, append_project, check_name, locked
+from cabana.config import (
+    NOWHERE,
+    CabanaError,
+    Config,
+    Project,
+    append_project,
+    check_name,
+    locked,
+    save_commands,
+)
 from cabana.runner.base import Runner
 from cabana.worktree import git
 
@@ -228,6 +237,42 @@ def _where(cfg: Config, remote: dict, kind: str | None, host: str | None) -> tup
     if not remote["host"]:
         raise CabanaError(f"{remote['problem']} Set --forge-host too.")
     return kind, remote["host"]
+
+
+def add_away(cfg: Config, project: Project) -> None:
+    """Add a project that has only `repo`, which is its name on the server. `forge.away` must reach it."""
+    if not re.fullmatch(r"\w[\w.-]*(/\w[\w.-]*)+", project.repo, re.ASCII):
+        raise CabanaError("Give the repository as owner/name.")
+    with locked(cfg.home, "projects"):
+        cfg.reload()
+        check_name(project.name)
+        if project.name in cfg.projects:
+            raise CabanaError(f"Project '{project.name}' already exists. Pick another name.")
+        for name, p in cfg.projects.items():
+            same = (p.forge, p.forge_host) == (project.forge, project.forge_host)
+            if same and p.repo.lower() == project.repo.lower():
+                raise CabanaError(f"Already added as {name}.")
+        project = replace(project, path=NOWHERE, **_cleaned(project))
+        _check_base_away(project)
+        append_project(cfg.home, project)
+        cfg.reload()
+
+
+def change_away(cfg: Config, project: Project) -> None:
+    """Save the base branch and the commands of such a project, as they are in `project`."""
+    with locked(cfg.home, "projects"):
+        _check_base_away(project)
+        save_commands(cfg.home, project.name, project.base, **_cleaned(project))
+        cfg.reload()
+
+
+def _cleaned(project: Project) -> dict[str, list[str]]:
+    return {k: _commands(getattr(project, k)) for k in COMMANDS}
+
+
+def _check_base_away(project: Project) -> None:
+    if not forge.forge_for(project).tip(project.base):
+        raise CabanaError(f"{project.repo} has no branch '{project.base}'.")
 
 
 def _commands(given: list[str]) -> list[str]:

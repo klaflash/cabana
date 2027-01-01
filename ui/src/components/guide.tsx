@@ -42,8 +42,8 @@ const STATUSES: [MarkName, Tone, string][] = [
 
 /** What you would not find by looking. It should fit in about two heights of the settings, which a test checks. */
 export function Guide({ toModels }: { toModels: () => void }) {
-  const { agents: named = {}, workflows = [], workflow_problems: problems = [] } = useUi().server ?? {};
-  const agents = Object.keys(named);
+  const { agents: named = {}, workflows = [], workflow_problems: problems = [], hosted, cloud_agent } = useUi().server ?? {};
+  const agents = hosted ? [] : Object.keys(named);
   const auto = workflows.filter((w) => w.auto).map((w) => w.name);
   return (
     <div className="@container">
@@ -64,7 +64,7 @@ export function Guide({ toModels }: { toModels: () => void }) {
           <Command name={<><span>/after T12</span> <span>/at 9am</span></>}>Start after a task, or at a time</Command>
           <Command name="/name">Name a task</Command>
           <Command name="/mockup">Preview a design first</Command>
-          <Command name="/cloud">Run on Cursor’s servers</Command>
+          {!hosted && <Command name="/cloud">Run on {cloud_agent?.label}’s servers</Command>}
           <Command name={<><span>/automerge</span> <span>/ask</span></>}>Merge routine work, or always ask</Command>
           <Command name="/done">Search completed tasks</Command>
         </dl>
@@ -87,9 +87,11 @@ export function Guide({ toModels }: { toModels: () => void }) {
             </Command>
           ))}
         </dl>
-        <p className="font-sans text-sm/5 text-muted-foreground">
-          Add or edit them in <code className="font-mono text-xs">~/.cabana/workflows</code>
-        </p>
+        {!hosted && (
+          <p className="font-sans text-sm/5 text-muted-foreground">
+            Add or edit them in <code className="font-mono text-xs">~/.cabana/workflows</code>
+          </p>
+        )}
         {problems.map((says) => (
           <p key={says} role="status" className="mt-2 font-sans text-sm/5 text-pretty wrap-anywhere text-bad">
             {says}

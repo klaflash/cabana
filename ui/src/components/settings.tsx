@@ -134,6 +134,7 @@ export function Settings({ agent, at: first = 'Models', workflow, closed }: { ag
 /** The agents and models of all projects, or of one. Each keeps its unsaved changes until the dialog
     closes, also while another section shows. */
 function Models({ hidden, agent }: { hidden: boolean; agent?: string }) {
+  const { server } = useUi();
   const [saved, setSaved] = useState<Saved | null>(null);
   const [error, setError] = useState('');
   const [project, setProject] = useState(ALL);
@@ -150,6 +151,13 @@ function Models({ hidden, agent }: { hidden: boolean; agent?: string }) {
     return (
       <Section title="Models" hidden={hidden}>
         {error && <p role="alert" className="text-sm text-bad wrap-anywhere">{error}</p>}
+      </Section>
+    );
+  }
+  if (server?.hosted) {
+    return (
+      <Section title="Models" hidden={hidden} footer={<div ref={setFooter} />}>
+        <SharedModels {...{ hidden, footer, saved, setSaved, setTab }} tab={CLOUD} account={server.hosted.account} draft={shared} setDraft={setShared} />
       </Section>
     );
   }
@@ -251,8 +259,10 @@ interface Part {
   setSaved: (saved: Saved) => void;
 }
 
-/** The default agent, and one tab with the models of each agent and of the cloud. */
-function SharedModels({ hidden, footer, saved, setSaved, tab: picked, setTab, draft, setDraft }: Part & {
+/** The default agent, and one tab with the models of each agent and of the cloud. With `account`, the
+    page of a hosted Cabana, only the cloud's. */
+function SharedModels({ hidden, footer, saved, setSaved, tab: picked, setTab, draft, setDraft, account }: Part & {
+  account?: string;
   tab?: string;
   setTab: (id: string) => void;
   draft: Shared;
@@ -298,8 +308,8 @@ function SharedModels({ hidden, footer, saved, setSaved, tab: picked, setTab, dr
   };
   const note = inCloud
     ? connected
-      ? 'Used for new /cloud tasks in every project. A task that has started keeps its models.'
-      : 'Add a key to change the models.'
+      ? `Used for new ${account ? '' : '/cloud '}tasks in every project. A task that has started keeps its models.`
+      : `Add a key${account ? ' under Account' : ''} to change the models.`
     : tab === standard
       ? 'Used for new chats and sub-agents. A task that has started keeps its agent.'
       : `Used when you switch a task to it, for example with /${commandOf(tab)}.`;
@@ -307,29 +317,33 @@ function SharedModels({ hidden, footer, saved, setSaved, tab: picked, setTab, dr
   return (
     <>
       <Save footer={footer} disabled={disabled} onClick={() => void save()} />
-      <Row label="Default agent" hint="Runs new tasks">
-        <AgentSelect
-          label="Default agent"
-          value={standard}
-          saved={saved}
-          onChange={(id) => {
-            setDraft({ ...draft, agent: id });
-            if (!isWhole(models(id))) setTab(id); // it needs some first
-          }}
-        />
-      </Row>
+      {!account && (
+        <Row label="Default agent" hint="Runs new tasks">
+          <AgentSelect
+            label="Default agent"
+            value={standard}
+            saved={saved}
+            onChange={(id) => {
+              setDraft({ ...draft, agent: id });
+              if (!isWhole(models(id))) setTab(id); // it needs some first
+            }}
+          />
+        </Row>
+      )}
       <Tabs value={tab} onValueChange={(id) => setTab(id as string)}>
+        {!account && (
         <TabsList aria-label="Models of" className="flex-wrap gap-x-5 max-sm:gap-x-3">
           {[...saved.agents.map((a) => a.id), CLOUD].map((id) => (
             <TabsTrigger key={id} value={id} className="flex items-center gap-1.5 py-2.5 transition-colors ease-out">
-              <span aria-hidden="true" className="flex max-sm:hidden"><AgentLogo agent={id === CLOUD ? 'cursor' : id} /></span>
+              <span aria-hidden="true" className="flex max-sm:hidden"><AgentLogo agent={id === CLOUD ? server?.cloud_agent.id ?? id : id} /></span>
               {agentName(saved, id)}
               {id === standard && <Badge className="px-1.75 text-2xs/4 text-foreground max-[390px]:sr-only">Default</Badge>}
             </TabsTrigger>
           ))}
         </TabsList>
+        )}
         <TabsContent value={tab} tabIndex={-1} className="grid gap-3.5 pt-4 outline-none">
-          {inCloud && (
+          {inCloud && !account && (
             <div className="rounded-2xl border">
               <CloudItem
                 connected={connected}

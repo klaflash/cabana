@@ -126,6 +126,10 @@ def runner_of(runner_id: str) -> str:
     return "acp" if runner_id.startswith("acp-") else "ao"
 
 
+class KeyRefused(RunnerError):
+    """There is no key for the cloud, or it does not accept it. Trying again would not help."""
+
+
 class SessionLost(RunnerError):
     """This chat cannot be resumed. Continue in a new one."""
 

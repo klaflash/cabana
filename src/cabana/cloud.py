@@ -1,4 +1,4 @@
-"""Tasks whose agent runs on Cursor's servers. It cannot reach cabana, so it ends each turn with one
+"""Tasks whose agent runs on the servers of its provider, such as Cursor. It cannot reach cabana, so it ends each turn with one
 JSON report, which goes through the same checks as the `cabana` commands of an agent on this computer."""
 
 import json
@@ -16,8 +16,15 @@ from typing import TYPE_CHECKING
 from cabana import away, forge, needed, prompts
 from cabana.config import NOWHERE, REPO, CabanaError, Project, locked
 from cabana.gate import CheckFailed
-from cabana.runner.base import NO_USAGE, RunnerError, SessionLost, SessionStatus, is_limit
-from cabana.runner.cursor_cloud import Helper, KeyRefused, Refused
+from cabana.runner.base import (
+    NO_USAGE,
+    KeyRefused,
+    RunnerError,
+    SessionLost,
+    SessionStatus,
+    is_limit,
+)
+from cabana.runner.cursor_cloud import Helper, Refused
 from cabana.skills import Skill
 from cabana.store import now, older_than, parse_part
 from cabana.workflows import Catalog
@@ -58,7 +65,7 @@ These commands become extra fields of the report:
   `"helpers"`: `[{"role": "builder", "doing": "a few words"}]`, once, in the report of the turn it ran in.
   There is no `--worktree` here, so run sub-agents that change files one after another.
 - `cabana repo` and `cabana request-project`: not possible here. This task changes one repository. If another must
-  change too, say so with `ask` or `tell`, so that the user can start a task for it on their computer.
+  change too, say so with `ask` or `tell`, so that the user can start a task for it.
 - `cabana step`, `cabana check`, `cabana parts`, `cabana finds`, `cabana context` and `cabana answered`: leave them out.
   cabana runs the checks itself when you send `"request-push"`. If one fails, you get its output as the next message.
 
@@ -102,13 +109,19 @@ def _no_access(e: Refused, project: Project) -> bool:
 def ready(ops: "Ops", project: str) -> None:
     """Raises if a task of this project cannot run in the cloud. Empty: it has none yet."""
     if not ops.cloud.key():
-        raise CabanaError("Connect Cursor's cloud on the setup page first.")
+        raise CabanaError(
+            f"Connect {ops.cloud.label}'s cloud on the {_plain_link(ops.cloud.key_page)} first."
+        )
     if project:
         address(p := ops.cfg.project(project))
         if p.repo and (p.test or p.lint) and not ops.pipeline:
             raise CabanaError(
                 f"Nothing can run the tests of {project}, which is not on this computer."
             )
+
+
+def _plain_link(link: str) -> str:
+    return link[1:].partition("]")[0]
 
 
 class Checks:
@@ -132,8 +145,10 @@ class Checks:
             return {}
         projects = self.ops.cfg.now.projects
         urls = {n: _plain(url) for n, p in projects.items() if (url := _address(p))}
-        # Cursor's list leaves out GitLab, also what its agents can use.
-        self._list({url for n, url in urls.items() if projects[n].forge == "github"})
+        # Cursor's list leaves out GitLab, also what its agents can use. cabana itself gives the
+        # agents access to a project without a folder here.
+        listed = [n for n in urls if projects[n].forge == "github" and not projects[n].repo]
+        self._list({urls[n] for n in listed})
         return {n: self._check(p, urls.get(n)) for n, p in projects.items()}
 
     def _check(self, project: Project, url: str | None) -> dict:
@@ -145,7 +160,8 @@ class Checks:
         elif not self._has_base(project):
             out["problem"] = f"No {project.base} branch on {site}"
         else:
-            listed = project.forge != "github" or self.listed is None or url in self.listed
+            ours = project.forge != "github" or project.repo
+            listed = ours or self.listed is None or url in self.listed
             if not listed:
                 text = f"Cursor may not have access to {url.partition('/')[2]}."
                 out["warnings"].append({"text": text, "url": INTEGRATIONS})
@@ -635,7 +651,7 @@ class Watch:
         self.seen: dict[int, str] = {}  # each task's last error, because an outage repeats
 
     def round(self) -> str | None:
-        """One look at every cloud task. Returns why Cursor cannot be asked, if it cannot."""
+        """One look at every cloud task. Returns why the cloud cannot be asked, if it cannot."""
         problem = None
         sends = [(t, lambda t=t: self._send(t)) for t in self._due()]
         reads = [
@@ -688,14 +704,15 @@ class Watch:
         if run.active:
             return
         save_cost(self.ops, s)
+        name = self.ops.cloud.label
         if run.finished and is_limit(run.result or ""):  # another turn would end the same way
-            self._stopped(s, NO_USAGE.format("Cursor"), f"Cursor said: {run.result.strip()}", True)
+            self._stopped(s, NO_USAGE.format(name), f"{name} said: {run.result.strip()}", True)
         elif run.finished:
             self._take(s, run.result)
         elif run.status == "CANCELLED":
-            self._stopped(s, "Stopped at Cursor", "Its turn was cancelled on Cursor's page.")
+            self._stopped(s, f"Stopped at {name}", f"Its turn was cancelled on {name}'s page.")
         else:
-            self._ended(s, f"Its turn ended as {run.status.lower()} at Cursor.")
+            self._ended(s, f"Its turn ended as {run.status.lower()} at {name}.")
 
     def _current(self, s) -> bool:
         """You did not close, cancel or finish it meanwhile. Call it in a transaction."""
@@ -744,7 +761,7 @@ class Watch:
         with self.store.tx():
             if self._current(s):
                 if limit:
-                    self.store.add_limit("cursor", s["model"])
+                    self.store.add_limit(self.ops.cloud.agent, s["model"])
                 self._idle(s)
                 self.store.add_item(s["task_id"], "stopped", title, brief)
 
@@ -757,8 +774,8 @@ class Watch:
             self.store.add_item(
                 task_id,
                 "reminder",
-                "Cursor needs a new API key",
-                f"{why} Replace it on the [setup page](#setup). Your cloud tasks then go on by themselves.",
+                f"{self.ops.cloud.label} needs a new API key",
+                f"{why} Replace it on the {self.ops.cloud.key_page}. Your cloud tasks then go on by themselves.",
                 payload=json.dumps({"label": "Cloud key", "cloud_key": True}),
             )
         self.told = True

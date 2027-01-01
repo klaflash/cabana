@@ -333,7 +333,10 @@ export interface ServerState {
   // What a workflow on the quick model runs on: this agent if it has standard models, or else the project's.
   quick: { agent: string | null; models: Record<string, string> }; // models: only of agents with a fast one
   repos: Record<string, { url: string; forge: Forge }>; // by project, only those with a web page
-  cloud: boolean; // Cursor's cloud is connected
+  cloud: boolean; // the cloud is connected
+  cloud_agent: { id: string; label: string }; // whose servers and models it uses, like Cursor
+  // Set if Cabana runs on a server with accounts. These are its own pages. null: it runs on this computer.
+  hosted: { login: string; account: string; add_project: string } | null;
   // By project. A problem stops it from running in the cloud, a warning does not. Missing: not checked yet.
   cloud_checks: Record<string, { problem: string | null; warnings: { text: string; url: string | null }[] }>;
   undelivered: { task: number; name: string; error: string }[];
@@ -449,6 +452,8 @@ export interface Checked {
   remote: Remote;
 }
 
+const LOGIN = '/login'; // only a hosted Cabana asks for one
+
 /** Throws a message to show if it fails. */
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let r: Response;
@@ -457,6 +462,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   } catch {
     throw new Error(`cabana serve is not running.${init ? ' Nothing was saved.' : ''}`);
   }
+  if (r.status === 401) location.assign(LOGIN);
   const out = await r.json().catch(() => null);
   if (!r.ok) throw new Error(typeof out?.detail === 'string' ? out.detail : `Failed (${r.status}).`);
   return out;
@@ -476,6 +482,7 @@ export const send = (path: string, data: object, task: number | null) =>
   post<ServerState>(path + (task ? `?task=${task}` : ''), data);
 
 let stream: EventSource | undefined;
+const RETRY_MS = 3000;
 
 /** One stream per page, because a task page adds that task's details. */
 export function listen(
@@ -485,12 +492,21 @@ export function listen(
   onShow: (item: number) => void,
 ): void {
   stream?.close();
-  stream = new EventSource(`/api/stream${query}`);
+  const own = (stream = new EventSource(`/api/stream${query}`));
   let first = true;
   stream.onmessage = (e) => {
     onState(JSON.parse(e.data), first);
     first = false;
   };
-  stream.onerror = onLost;
+  stream.onerror = () => {
+    onLost();
+    // The browser tries again by itself, unless a server in front of Cabana answered with an error.
+    if (own.readyState !== EventSource.CLOSED) return;
+    setTimeout(() => {
+      if (stream !== own) return;
+      void get('/api/settings').catch(() => {}); // goes to the login if that is why
+      listen(query, onState, onLost, onShow);
+    }, RETRY_MS);
+  };
   stream.addEventListener('show', (e) => onShow(Number(e.data)));
 }

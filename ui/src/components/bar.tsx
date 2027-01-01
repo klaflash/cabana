@@ -392,6 +392,7 @@ export function Bar({ state }: { state: ServerState }) {
   const { drafts, fresh, busy, dialog, completed: shipped } = useUi();
   const open = dialog?.kind === 'bar';
   const { completed } = fresh;
+  const { hosted, cloud_agent: server } = state;
   useCompleted(open && !!completed);
   const text = drafts.new ?? '';
   const form = useRef<HTMLFormElement>(null);
@@ -430,13 +431,13 @@ export function Bar({ state }: { state: ServerState }) {
   const standards = standardsOf(state, chosen, fresh.workflow);
   // Those without models come last. Picking one opens its settings.
   const agentKeys = Object.keys(standards).sort((a, b) => +!standards[a] - +!standards[b]);
-  const ready = agentKeys.filter((a) => standards[a]);
+  const ready = hosted ? [] : agentKeys.filter((a) => standards[a]);
   const { choices } = offer(chosen, standard.agent, fresh.workflow);
   const current = (lead ?? standard).model;
   const [currentId, picked] = split(current);
   const { list } = useModels(open ? standard.agent : undefined);
   const model = list?.models.find((m) => m.id === currentId);
-  const logo = fresh.cloud ? 'cursor' : standard.agent;
+  const logo = fresh.cloud ? server.id : standard.agent;
   const effort = picked || (model?.standard ?? '');
   const efforts = effortsOf(model, effort);
   const asked = hidden || !open || menu || completed ? undefined : command(choices, text, caret);
@@ -516,7 +517,7 @@ export function Bar({ state }: { state: ServerState }) {
           </>
         ),
         // Closing the dialog returns to the text, which opens the bar again.
-        pick: () => set({ dialog: { kind: 'project', added: (project) => change({ project }) } }),
+        pick: () => (hosted ? location.assign(hosted.add_project) : set({ dialog: { kind: 'project', added: (project) => change({ project }) } })),
       },
     ],
     options: () => [
@@ -539,7 +540,7 @@ export function Bar({ state }: { state: ServerState }) {
           ask('/model ');
         },
       },
-      ...agentKeys.map((a) => ({
+      ...(hosted ? [] : agentKeys).map((a) => ({
         key: commandOf(a),
         show: (
           <>
@@ -551,20 +552,20 @@ export function Bar({ state }: { state: ServerState }) {
         ),
         pick: () => pickAgent(a),
       })),
-      {
+      ...(hosted ? [] : [{
         key: 'cloud',
         off: state.cloud && !fresh.cloud && !!problemOf(chosen),
         show: commandRow(
           'cloud',
           '/cloud',
-          !state.cloud ? 'Connect Cursor’s cloud first' : fresh.cloud ? 'Run it on this computer' : problemOf(chosen) ?? 'Run it on Cursor’s servers',
+          !state.cloud ? `Connect ${server.label}’s cloud first` : fresh.cloud ? 'Run it on this computer' : problemOf(chosen) ?? `Run it on ${server.label}’s servers`,
         ),
         pick: () => {
           if (state.cloud) return change({ cloud: !fresh.cloud });
           close();
           goTo('setup');
         },
-      },
+      }]),
       ...(['auto', 'ask'] as const).map((merge) => {
         const key = MERGE[merge].command;
         return {
@@ -609,7 +610,11 @@ export function Bar({ state }: { state: ServerState }) {
         show: commandRow('guide', '/guide', 'How Cabana works'),
         pick: () => set({ dialog: { kind: 'settings', at: 'Guide' } }),
       },
-      {
+      hosted ? {
+        key: 'account',
+        show: commandRow('account', '/account', 'Keys, repositories and projects'),
+        pick: () => location.assign(hosted.account),
+      } : {
         key: 'setup',
         show: commandRow('check', '/setup', 'Agents, GitHub and GitLab'),
         pick: () => {
@@ -688,7 +693,7 @@ export function Bar({ state }: { state: ServerState }) {
   const hint = hidden || !open || tagRows.length || completed ? undefined : suggested(choices, text, caret);
   const modelRows = hint?.rows.slice(0, FEW).map((c) => modelRow(hint, c, true)) ?? [];
   // Several lines, a link or an option can only mean a new task.
-  const optioned = fresh.mockup || fresh.cloud || fresh.merge || fresh.workflow || fresh.save || waits || lead || switched || named;
+  const optioned = fresh.mockup || (fresh.cloud && !hosted) || fresh.merge || fresh.workflow || fresh.save || waits || lead || switched || named;
   const typed = text.trim();
   const forced = !completed && !!(typed.includes('\n') || links.length || optioned || making);
   const hits = forced
@@ -844,7 +849,7 @@ export function Bar({ state }: { state: ServerState }) {
   useEffect(() => {
     if (!open) return;
     opened++;
-    for (const agent of [...Object.keys(state.agents), ...(state.cloud ? ['cloud'] : [])]) loadModels(agent);
+    for (const agent of [...(hosted ? [] : Object.keys(state.agents)), ...(state.cloud ? ['cloud'] : [])]) loadModels(agent);
     // The browser would scroll to hide that the bar pushes the page down.
     const main = form.current!.closest('main')!;
     main.style.overflowAnchor = 'none';
@@ -1046,7 +1051,7 @@ export function Bar({ state }: { state: ServerState }) {
     const remove = () => change({ mockup: false });
     tags.push({ key: 'mockup', tone: 'need', icon: 'layout', label: 'Mockup first', onOpen: remove, onRemove: remove });
   }
-  if (fresh.cloud) {
+  if (fresh.cloud && !hosted) {
     const remove = () => change({ cloud: false });
     tags.push({ key: 'cloud', tone: 'work', icon: 'cloud', label: 'Cloud', onOpen: remove, onRemove: remove });
   }
@@ -1116,7 +1121,7 @@ export function Bar({ state }: { state: ServerState }) {
     if (completed || !draftOf('new') || (!chosen && !save) || blocked || unset || sending) return;
     const { workflow, mockup, cloud, merge, after, at } = fresh;
     const own = lead ?? (switched ? standard : undefined);
-    const data = { title: text, project: chosen ?? '', name: (fresh.name ?? '').trim(), mockup: !!mockup, cloud: !!cloud, automerge: merge && merge === 'auto', workflow, lead: own && cloud ? { ...own, agent: 'cursor' } : own, links, after, at: at?.at, repeats: at?.repeats };
+    const data = { title: text, project: chosen ?? '', name: (fresh.name ?? '').trim(), mockup: !!mockup, cloud: !!cloud, automerge: merge && merge === 'auto', workflow, lead: own && cloud ? { ...own, agent: server.id } : own, links, after, at: at?.at, repeats: at?.repeats };
     if (await task.create(data, !save && !waits)) close();
     else box.current?.focus(); // the disabled button lost it
   }
@@ -1412,7 +1417,9 @@ export function Bar({ state }: { state: ServerState }) {
           )}
           {blocked && !choosing && (
             <p role="status" className={cn(panel, 'px-4 py-3 text-xs text-need')}>
-              {chosen} cannot run in the cloud: {blocked}. Pick another project or remove Cloud.
+              {hosted
+                ? `Tasks in ${chosen} cannot run: ${blocked}. Pick another project or change it under Account.`
+                : `${chosen} cannot run in the cloud: ${blocked}. Pick another project or remove Cloud.`}
             </p>
           )}
           {warnings.length > 0 && !choosing && (
@@ -1532,9 +1539,9 @@ export function Bar({ state }: { state: ServerState }) {
               {fresh.workflow ? labelOf(state, fresh.workflow) : 'Auto'}
             </Tool>
             <div className="ml-auto flex max-w-full items-center">
-              <span className="mr-0.5 shrink-0 text-xs text-muted-foreground">{fresh.cloud ? 'Cloud lead' : 'Lead agent'}</span>
+              <span className="mr-0.5 shrink-0 text-xs text-muted-foreground">{fresh.cloud && !hosted ? 'Cloud lead' : 'Lead agent'}</span>
               {fresh.cloud ? (
-                <span title="Runs on Cursor’s servers" className="flex shrink-0 items-center pl-1.5">
+                <span title={`Runs on ${server.label}’s servers`} className="flex shrink-0 items-center pl-1.5">
                   <AgentLogo agent={logo} />
                 </span>
               ) : (

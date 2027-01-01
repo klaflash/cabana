@@ -10,6 +10,7 @@ from datetime import timedelta
 
 from cabana import after, cloud, forge, prompts, suite, update
 from cabana.config import AGENTS, CabanaError, lock, locked
+from cabana.hosted import Site
 from cabana.notify import notify
 from cabana.ops import Ops
 from cabana.runner.base import (
@@ -43,8 +44,9 @@ ENDED = {SessionStatus.IDLE, SessionStatus.STOPPED, SessionStatus.GONE}
 
 
 class Supervisor:
-    def __init__(self, ops: Ops, notify: Callable | None = None):
+    def __init__(self, ops: Ops, notify: Callable | None = None, site: Site | None = None):
         self.notify = notify  # called with an item, its task and the port
+        self.site = site  # None: the page is only for this computer
         self.ops, self.store, self.runner = ops, ops.store, ops.runner
         self.starting = after.Starting()
         self.error: str | None = None  # why the last status check failed, shown in the UI
@@ -251,8 +253,9 @@ def watch_prs(ops: Ops, seen: dict[int, str], pace: Pace | None = None) -> None:
             seen[t["id"]] = str(e)
 
 
-def watch_loop(ops: Ops) -> None:
-    """In its own thread, so a slow network never holds up an answer."""
+def watch_loop(ops: Ops, updates: bool = True) -> None:
+    """In its own thread, so a slow network never holds up an answer. Without `updates`, something
+    else decides which version runs."""
     ops = Ops(ops.cfg, Store(ops.cfg.home / "cabana.db"), ops.runner, ops.cloud, ops.pipeline)
     seen: dict[int, str] = {}
     pace = Pace()
@@ -266,12 +269,13 @@ def watch_loop(ops: Ops) -> None:
             if time.monotonic() >= prune:
                 prune = time.monotonic() + PRUNE_SECONDS
                 ops.forget_details()
-            update.start(ops)
+            if updates:
+                update.start(ops)
             # An agent at work calls cabana, so a new version waits until all are done. Those in the
             # cloud do not.
             idle = not any(s["turn_open"] for s in ops.store.open_sessions())
             # `monotonic` stands still while a Mac sleeps. Below 0, the clock was set back.
-            if idle and not 0 <= time.time() - looked < wait:
+            if updates and idle and not 0 <= time.time() - looked < wait:
                 looked, wait = time.time(), VERSION_SECONDS
                 try:
                     update.follow(ops)
@@ -356,24 +360,32 @@ def attempt(step: Callable[[], None], last: dict[str, str]) -> None:
         last[step.__name__] = str(e)
 
 
-def serve(ops: Ops) -> None:
+def serve(
+    ops: Ops,
+    sock: socket.socket | None = None,
+    tell: Callable = notify,
+    site: Site | None = None,
+) -> None:
+    """Runs until the process ends. What hosts cabana gives the `sock` to listen on, `tell` for each
+    new item that needs you, and the `site`."""
     held = lock(ops.cfg.home)
     if held is None:
         raise CabanaError("cabana serve is already running.")
     try:
-        sock = socket.create_server(("127.0.0.1", ops.cfg.port))
+        sock = sock or socket.create_server(("127.0.0.1", ops.cfg.port))
     except OSError as e:
         raise CabanaError(f"Port {ops.cfg.port} is not free ({e.strerror}).") from e
     from cabana.web.app import run  # only this command needs the web packages
 
-    supervisor = Supervisor(ops, notify)
+    supervisor = Supervisor(ops, tell, site)
     threading.Thread(target=run, args=(supervisor, sock), daemon=True).start()
-    threading.Thread(target=watch_loop, args=(ops,), daemon=True).start()
+    threading.Thread(target=watch_loop, args=(ops, False) if site else (ops,), daemon=True).start()
     threading.Thread(target=test_loop, args=(ops,), daemon=True).start()
     threading.Thread(target=cloud_loop, args=(supervisor,), daemon=True).start()
     threading.Thread(target=start_loop, args=(supervisor,), daemon=True).start()
     threading.Thread(target=check_loop, args=(supervisor,), daemon=True).start()
-    print(f"cabana serve: running at http://127.0.0.1:{ops.cfg.port}", flush=True)
+    address = site.address if site else f"http://127.0.0.1:{ops.cfg.port}"
+    print(f"cabana serve: running at {address}", flush=True)
     last: dict[str, str] = {}
     while True:
         with locked(ops.cfg.home, "work", shared=True):  # an update waits for a delivery

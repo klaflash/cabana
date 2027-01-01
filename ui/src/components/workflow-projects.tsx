@@ -21,7 +21,7 @@ function reveal(panel: HTMLDivElement | null) {
 /** Which pushes ask you, what each workflow does and which projects it is for, all applied at once.
     `shown`: opens at its steps. */
 export function WorkflowProjects({ shown }: { shown?: string }) {
-  const { workflows = [], workflow_problems: problems = [], projects = [] } = useUi().server ?? {};
+  const { workflows = [], workflow_problems: problems = [], projects = [], hosted } = useUi().server ?? {};
   const [saved, setSaved] = useState<Settings['automerge']>();
   const [error, setError] = useState('');
   useEffect(() => {
@@ -67,11 +67,17 @@ export function WorkflowProjects({ shown }: { shown?: string }) {
         ))}
       </ul>
       <p className="border-t pt-4 text-sm/5 text-muted-foreground">
-        A change to a workflow’s projects counts from the next task you start. Edit workflows or add your own in{' '}
-        <button type="button" className="font-mono text-xs text-foreground underline underline-offset-3" onClick={() => void openWorkflows()}>
-          ~/.cabana/workflows
-        </button>
-        . What automerge still asks about is in <code className="font-mono text-xs">~/.cabana/automerge.md</code>. For one task, type /automerge or /ask.
+        A change to a workflow’s projects counts from the next task you start.{' '}
+        {!hosted && (
+          <>
+            Edit workflows or add your own in{' '}
+            <button type="button" className="font-mono text-xs text-foreground underline underline-offset-3" onClick={() => void openWorkflows()}>
+              ~/.cabana/workflows
+            </button>
+            . What automerge still asks about is in <code className="font-mono text-xs">~/.cabana/automerge.md</code>.{' '}
+          </>
+        )}
+        For one task, type /automerge or /ask.
       </p>
     </>
   );

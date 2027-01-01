@@ -35,7 +35,7 @@ def stop_card(store, task_id: int):
 
 def offers(ops, t) -> dict[str, str]:
     """The other agents that a stopped task can go on with, each with the lead model it would get.
-    No model: it has none set. Empty in the cloud, which has only Cursor."""
+    No model: it has none set. Empty in the cloud, which has only one."""
     s, settings = ops.store.session(t["id"]), ops.cfg.now
     if t["cloud"] or not s or t["project"] not in settings.projects or t["state"] == "done":
         return {}
@@ -58,7 +58,7 @@ def start(ops, task_id: int, agent: str) -> str:
         if agent not in names:
             raise CabanaError(f"Unknown agent '{agent}'. Known: {', '.join(names)}.")
         if t["cloud"]:
-            raise CabanaError("A task in the cloud runs on Cursor.")
+            raise CabanaError(f"A task in the cloud runs on {ops.cloud.label}.")
         if t["state"] == "done" or not stop_card(store, task_id):
             raise CabanaError(f"T{task_id} has not stopped early, so it stays on its agent.")
         models = offers(ops, t)

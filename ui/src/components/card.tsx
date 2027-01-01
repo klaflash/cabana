@@ -93,7 +93,7 @@ function Acts({ item: i, page }: { item: Asked; page: boolean }) {
   const chat = !page && i.chat_url && (
     i.cloud ? (
       <External className={link} href={i.chat_url}>
-        Open in Cursor
+        Open in {ui.server?.cloud_agent.label}
       </External>
     ) : (
       <a className={link} href={i.chat_url}>

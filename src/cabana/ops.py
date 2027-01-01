@@ -677,8 +677,8 @@ class Ops:
 
     def _pick_cloud_lead(self, t, agent: str, model: str, models: dict[str, str]) -> None:
         """The same in the cloud, which has its own models. Its sub-agents stay on those."""
-        if agent != "cursor":
-            raise CabanaError("A task in the cloud runs on Cursor.")
+        if agent != self.cloud.agent:
+            raise CabanaError(f"A task in the cloud runs on {self.cloud.label}.")
         setting = self.files(t["id"]).setting(t["workflow"])
         if setting == "quick" and model != models["quick"]:
             setting = "lead"
@@ -703,7 +703,7 @@ class Ops:
         """What a task that has not started will run on. No model if its agent has none set."""
         setting = self.files(t["id"]).setting(t["workflow"])
         if t["cloud"]:
-            return {"agent": "cursor", "model": t["lead"] or self.cfg.now.cloud[setting]}
+            return {"agent": self.cloud.agent, "model": t["lead"] or self.cfg.now.cloud[setting]}
         standard = self.cfg.now.standard(t["project"], setting, t["lead_agent"])
         return standard | ({"model": t["lead"]} if t["lead"] else {})
 
@@ -716,7 +716,8 @@ class Ops:
         if t["cloud"]:
             if t["project"] not in now.projects:
                 return now.project(t["project"])  # refuses it
-            return replace(now.projects[t["project"]], harness="cursor", models=now.cloud)
+            project = now.projects[t["project"]]
+            return replace(project, harness=self.cloud.agent, models=now.cloud)
         if agent:
             s = None  # a new chat, on the runner that its project names
         agent = agent or (s and s["agent"]) or t["lead_agent"]

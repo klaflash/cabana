@@ -92,7 +92,9 @@ const cancelTask = (t: Task, d: Detail) =>
 
 function TaskMenu({ t, d, commit, pr, workflow }: { t: Task; d: Detail; commit?: string; pr?: string; workflow?: string }) {
   const { copied, copy } = useCopy();
-  const off = useUi().busy.has(`T${t.id}`) || t.line === 'Starting';
+  const { busy, server } = useUi();
+  const label = server?.cloud_agent.label;
+  const off = busy.has(`T${t.id}`) || t.line === 'Starting';
   const done = isOver(t);
   const cancel = !done && d.chat && !d.merged;
   const remove = !done && !d.chat;
@@ -123,7 +125,7 @@ function TaskMenu({ t, d, commit, pr, workflow }: { t: Task; d: Detail; commit?:
             )}
             {d.chat_url && (
               <Menu.LinkItem className={item} href={d.chat_url} target={t.cloud ? '_blank' : undefined} rel="noreferrer" closeOnClick>
-                {t.cloud ? 'Open in Cursor' : 'Open in Orchestrator'}
+                {t.cloud ? `Open in ${label}` : 'Open in Orchestrator'}
               </Menu.LinkItem>
             )}
             {d.chat_path && (
@@ -611,9 +613,9 @@ export function TaskPage({ id, state }: { id: number; state: ServerState }) {
             <ModelName agent={d.agent} model={d.model} title="Lead model" />
           </Mute>
         )}
-        {t.cloud && (
+        {t.cloud && !state.hosted && (
           <Mute>
-            <span title="Runs on Cursor’s servers" className="inline-flex items-center gap-1.5">
+            <span title={`Runs on ${state.cloud_agent.label}’s servers`} className="inline-flex items-center gap-1.5">
               <Icon name="cloud" className="size-3.5" />
               Cloud
             </span>

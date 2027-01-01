@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
-import { set, task, useUi } from '@/state';
+import { getUi, set, task, useUi } from '@/state';
 import { type Repeat, whenOf } from '@/when';
 
 const close = () => set({ dialog: null });
@@ -117,7 +117,10 @@ function StartAt({ id, at, repeats }: { id: number; at: string | null; repeats: 
           </label>
         ))}
       </RadioGroup>
-      <p className="mt-3.5 mb-3.5 text-sm text-muted-foreground">If this computer is asleep at that time, you are asked before it starts.</p>
+      {/* A server never sleeps. */}
+      {!getUi().server?.hosted && (
+        <p className="mt-3.5 mb-3.5 text-sm text-muted-foreground">If this computer is asleep at that time, you are asked before it starts.</p>
+      )}
     </Form>
   );
 }

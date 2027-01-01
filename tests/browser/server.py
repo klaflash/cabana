@@ -207,7 +207,7 @@ def start_in_cloud(ops: Ops, task_id: int, text: str | None = None) -> str:
     """Like the real one, without GitHub."""
     agent = f"bc-{task_id}"
     model = ops.lead(ops.store.task(task_id))["model"]
-    s = ops.store.add_session(task_id, agent, model, "cursor")
+    s = ops.store.add_session(task_id, agent, model, ops.cloud.agent)
     ops.store.set("session", s, run_id="run-1", status=SessionStatus.WORKING)
     ops.store.set("task", task_id, branch=ops.branch_name(ops.store.task(task_id)))
     return agent

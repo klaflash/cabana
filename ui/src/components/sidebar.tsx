@@ -218,16 +218,22 @@ function Tasks({ state }: { state: ServerState }) {
             {label} <span id={`count-${value}`} className="text-2xs font-normal text-muted-foreground tabular-nums">{byTab.get(value)?.length ?? 0}</span>
           </button>
         ))}
-        <button
-          type="button"
-          title="Add project"
-          aria-label="Add project"
-          aria-haspopup="dialog"
-          onClick={() => openDialog('project')}
-          className={cn(SMALL, '-mr-1.5')}
-        >
-          <Icon name="plus" />
-        </button>
+        {state.hosted ? (
+          <a href={state.hosted.add_project} title="Add project" aria-label="Add project" className={cn(SMALL, '-mr-1.5')}>
+            <Icon name="plus" />
+          </a>
+        ) : (
+          <button
+            type="button"
+            title="Add project"
+            aria-label="Add project"
+            aria-haspopup="dialog"
+            onClick={() => openDialog('project')}
+            className={cn(SMALL, '-mr-1.5')}
+          >
+            <Icon name="plus" />
+          </button>
+        )}
       </div>
       <div
         ref={list}
@@ -300,6 +306,7 @@ export function Sidebar({ state }: { state: ServerState | null }) {
               <Icon name="models" />
               <span className={FADE}>Settings</span>
             </button>
+            {state.hosted && <Page href={state.hosted.account} icon="account" on={false} label="Account" />}
           </div>
         </div>
       )}

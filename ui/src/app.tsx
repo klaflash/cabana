@@ -10,7 +10,10 @@ import { Queue } from '@/components/queue';
 import { Scoreboard } from '@/components/scoreboard';
 import { SetupPage } from '@/components/setup-page';
 import { Sidebar } from '@/components/sidebar';
+import { Sketch } from '@/components/sketch';
 import { TaskPage } from '@/components/task-page';
+import { Empty, Title } from '@/components/text';
+import { buttonVariants } from '@/components/ui/button';
 import { Toaster } from '@/components/ui/sonner';
 import { age, isOver } from '@/format';
 import { cn } from '@/lib/utils';
@@ -28,6 +31,7 @@ const Banner = ({ title, children }: { title: string; children: string }) => (
 
 function Banners() {
   const { server, lost, outdated } = useUi();
+  if (lost && server?.hosted) return <Banner title="Disconnected.">This page reconnects by itself.</Banner>;
   if (lost && server?.update.running) {
     return (
       <Banner title="Updating Cabana.">
@@ -58,6 +62,16 @@ function Banners() {
     </>
   );
 }
+
+/** A hosted Cabana has its setup on its own pages. */
+const FirstProject = ({ at }: { at: string }) => (
+  <Empty>
+    <Sketch scene="new" />
+    <Title serif>No projects yet…</Title>
+    <p className="mx-auto mt-2 mb-5 max-w-90 text-muted-foreground">Connect a repository, then describe a task for it. An agent starts on it.</p>
+    <a href={at} className={buttonVariants()}>Add project</a>
+  </Empty>
+);
 
 /** Shortcuts for the whole page. A text box handles its own Enter and Esc, and arrows.ts the arrow keys. */
 function onKey(e: KeyboardEvent): void {
@@ -122,8 +136,9 @@ export function App() {
   const id = taskId();
   const waiting = server && waitingOn(server.tasks);
   // The first page, until there is a project to work on.
-  const setup = onSetup() || (onQueue() && !!server && !server.projects.length);
-  const queue = onQueue() && !setup;
+  const first = onQueue() && !!server?.hosted && !server.projects.length;
+  const setup = !server?.hosted && (onSetup() || (onQueue() && !!server && !server.projects.length));
+  const queue = (onQueue() || onSetup()) && !setup && !first;
   const dots = !id && !setup && 'dotted';
 
   useEffect(() => {
@@ -188,6 +203,7 @@ export function App() {
           </header>
           {server && id && <TaskPage key={hash} id={id} state={server} />}
           {server && setup && <SetupPage state={server} />}
+          {server?.hosted && first && <FirstProject at={server.hosted.add_project} />}
           {server && onLinks() && <LinksPage state={server} />}
           {server && onCompleted() && <CompletedPage state={server} />}
           {server && queue && (

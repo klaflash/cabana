@@ -81,6 +81,7 @@ const SHAPES = {
 
 /** The navigation icons: larger, on a 20px grid, with a line that stays 1px wide at every size. */
 const THIN = {
+  account: <path d="M10 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm-7 7c.5-3.5 3-5 7-5s6.5 1.5 7 5" />,
   plan: <path d="M7 4H4a1 1 0 0 0-1 1v12h14V5a1 1 0 0 0-1-1h-3M7 2h6v4H7zM6 10h8m-8 3h5" />,
   code: <path d="m6 5-5 5 5 5m8-10 5 5-5 5M12 2 8 18" />,
   layers: <path d="m2 6 8-4 8 4-8 4zM2 10l8 4 8-4M2 14l8 4 8-4" />,

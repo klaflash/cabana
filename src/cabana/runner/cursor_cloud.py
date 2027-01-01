@@ -10,16 +10,12 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from cabana import keychain
 from cabana.config import CabanaError
-from cabana.runner.base import Cost, Model, RunnerError, SessionLost
+from cabana.runner.base import Cost, KeyRefused, Model, RunnerError, SessionLost
 
 API = "https://api.cursor.com"
 SECONDS = 30
 CANCEL_SECONDS = 10  # for a cancelled turn to count as over
 ACTIVE = {"CREATING", "RUNNING", "WAITING_FOR_BACKGROUND_WORK"}
-
-
-class KeyRefused(RunnerError):
-    """There is no key, or Cursor does not accept it. Trying again would not help."""
 
 
 class Refused(RunnerError):
@@ -82,6 +78,9 @@ def _standard(efforts: list[str]) -> str:
 
 
 class CursorCloud:
+    agent, label = "cursor", "Cursor"  # whose models it runs, and its name for a person
+    key_page = "[setup page](#setup)"  # where you replace its key
+
     def __init__(self, key: Callable[[], str | None] = keychain.read, api: str = API):
         self.read, self.api = key, api
         self.known: str | None = None  # the page asks every second, and the Keychain is slower

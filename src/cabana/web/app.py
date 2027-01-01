@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Literal
 
 import uvicorn
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from markdown_it import MarkdownIt
@@ -679,7 +679,8 @@ def view(
     starting: frozenset[int] = frozenset(),
 ) -> dict:
     """The queue and the sidebar, plus one task's page when it is open."""
-    store, now = ops.store, ops.cfg.now
+    store, now, site = ops.store, ops.cfg.now, supervisor.site
+    agents = {ops.cloud.agent: ops.cloud.label} if site else agents_known(now)
     files = workflows.Catalog(ops.cfg.home)
     asks_all = bool(automerge.load(ops.cfg.home).problem)
     counts = earned.streaks(ops)
@@ -731,7 +732,7 @@ def view(
     return {
         "runner": {"error": supervisor.error, "checked_at": supervisor.checked_at},
         "projects": sorted(now.projects),
-        "agents": agents_known(now),
+        "agents": agents,
         # Each agent's standard model for each setting. "" is for a task without a project.
         "standards": {
             r: {
@@ -771,6 +772,9 @@ def view(
         "undelivered": undelivered,
         "limits": [dict(x) for x in store.limits()],
         "cloud": ops.cloud.connected(),
+        "cloud_agent": {"id": ops.cloud.agent, "label": ops.cloud.label},
+        "hosted": site
+        and {"login": site.login, "account": site.account, "add_project": site.add_project},
         "cloud_checks": supervisor.cloud_checks,
         "items": [view_item(ops, i) for i in items],
         "tasks": tasks,
@@ -812,7 +816,7 @@ class NewTask(BaseModel):
     name: str = ""
     links: list[str] = []
     mockup: bool = False
-    cloud: bool = False  # on Cursor's servers
+    cloud: bool = False  # on its provider's servers
     automerge: bool | None = None  # None: as the settings say
     workflow: str | None = None  # None: the lead chooses
     after: int | None = None  # it starts once this task is done
@@ -935,8 +939,11 @@ def version() -> str:
 
 
 def create_app(supervisor: Supervisor) -> FastAPI:
-    cfg, runner = supervisor.ops.cfg, supervisor.ops.runner
-    hosts = {f"127.0.0.1:{cfg.port}", f"localhost:{cfg.port}"}
+    cfg, runner, site = supervisor.ops.cfg, supervisor.ops.runner, supervisor.site
+    # Where the page is reached, by the host that its requests name.
+    origins = {h: f"http://{h}" for h in (f"127.0.0.1:{cfg.port}", f"localhost:{cfg.port}")}
+    if site:
+        origins = {site.host: site.address}
     starting, starting_lock = supervisor.starting.tasks, supervisor.starting.lock
     page = version()
     jobs = onboard.Jobs(cfg, runner)
@@ -951,6 +958,7 @@ def create_app(supervisor: Supervisor) -> FastAPI:
             yield
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, dependencies=[Depends(working)])
+    here = APIRouter()  # what reads or changes this computer, so a hosted cabana has none of it
 
     @contextmanager
     def opened() -> Iterator[Ops]:
@@ -978,10 +986,10 @@ def create_app(supervisor: Supervisor) -> FastAPI:
     async def only_this_page(request: Request, call_next):
         # A site you visit can send requests here, and with DNS rebinding can read replies.
         host = request.headers.get("host")
-        if host not in hosts:
+        if host not in origins:
             return JSONResponse({"detail": "Unknown host."}, 403)
         if request.method not in ("GET", "HEAD") and (
-            request.headers.get("origin") != f"http://{host}"
+            request.headers.get("origin") != origins[host]
         ):
             return JSONResponse({"detail": "Unknown origin."}, 403)
         response = await call_next(request)
@@ -1118,6 +1126,7 @@ def create_app(supervisor: Supervisor) -> FastAPI:
 
     @app.post("/api/tasks")
     def new(body: NewTask, task: int | None = None):
+        body.cloud = body.cloud or site is not None
         with opened() as ops:
             if body.project:
                 cfg.project(body.project)
@@ -1316,13 +1325,15 @@ def create_app(supervisor: Supervisor) -> FastAPI:
     def cloud_models():
         return supervisor.ops.cloud.models()
 
-    @app.get("/api/models/{agent}")
+    @here.get("/api/models/{agent}")
     def models(agent: str):
         return runner.models(agent)
 
     # The supervisor's next round tells the runner about a new agent.
     @app.post("/api/settings")
     def save(body: AllModels, task: int | None = None):
+        if site:  # no other models are used
+            body = AllModels(agent=cfg.now.harness, cloud=body.cloud)
         save_all(cfg.home, body.agent, body.models, body.quick, body.cloud)
         cfg.reload()
         with opened() as ops:
@@ -1342,7 +1353,7 @@ def create_app(supervisor: Supervisor) -> FastAPI:
         with opened() as ops:
             return shown(ops, task)
 
-    @app.post("/api/settings/workflows/open")
+    @here.post("/api/settings/workflows/open")
     def open_workflows(task: int | None = None):
         folder = cfg.home / "workflows"
         folder.mkdir(parents=True, exist_ok=True)
@@ -1351,89 +1362,89 @@ def create_app(supervisor: Supervisor) -> FastAPI:
         with opened() as ops:
             return shown(ops, task)
 
-    @app.post("/api/settings/project")
+    @here.post("/api/settings/project")
     def save_project(body: ProjectModels, task: int | None = None):
         save_models(cfg.home, body.project, body.agent, body.models, body.runner)
         cfg.reload()
         with opened() as ops:
             return shown(ops, task) | {"settings": settings_of(ops)}
 
-    @app.get("/api/repositories")
+    @here.get("/api/repositories")
     def repositories():
         cfg.reload()
         return projects.nearby(cfg)
 
-    @app.get("/api/repositories/remote")
+    @here.get("/api/repositories/remote")
     def remote_repositories():
         return onboard.repositories(cfg)
 
-    @app.post("/api/repositories/clone")
+    @here.post("/api/repositories/clone")
     def clone(body: Remote):
         return projects.clone(cfg, body.forge, body.host, body.name.strip())
 
     # The setup page. The first asks every tool, the second is quick enough to repeat.
-    @app.get("/api/setup")
+    @here.get("/api/setup")
     def setup():
         cfg.reload()
         at_cursor = {"cloud": supervisor.ops.cloud.connected()}
         return onboard.state(cfg, runner) | at_cursor | {"jobs": jobs.view()}
 
-    @app.get("/api/setup/jobs")
+    @here.get("/api/setup/jobs")
     def setup_jobs():
         return jobs.view()
 
-    @app.post("/api/setup/agent/{agent}")
+    @here.post("/api/setup/agent/{agent}")
     def setup_agent(agent: str):
         jobs.agent(agent)
         return jobs.view()
 
-    @app.post("/api/setup/github")
+    @here.post("/api/setup/github")
     def setup_github():
         jobs.github()
         return jobs.view()
 
-    @app.post("/api/setup/gitlab")
+    @here.post("/api/setup/gitlab")
     def setup_gitlab(body: GitLab):
         jobs.gitlab(body.host, body.token)
         return jobs.view()
 
     # Checked and saved at once. The page never gets it back.
-    @app.post("/api/setup/cloud")
+    @here.post("/api/setup/cloud")
     def setup_cloud(body: Key):
         supervisor.ops.cloud.connect(body.key)
         return jobs.view()
 
-    @app.post("/api/setup/cloud/remove")
+    @here.post("/api/setup/cloud/remove")
     def setup_cloud_remove():
         supervisor.ops.cloud.disconnect()
         return jobs.view()
 
-    @app.post("/api/setup/cancel/{step}")
+    @here.post("/api/setup/cancel/{step}")
     def setup_cancel(step: str):
         jobs.cancel(step)
         return jobs.view()
 
-    @app.post("/api/setup/git")
+    @here.post("/api/setup/git")
     def setup_git(body: Identity):
         onboard.save_identity(body.name, body.email)
         return jobs.view()
 
-    @app.post("/api/setup/notifications")
+    @here.post("/api/setup/notifications")
     def setup_notifications():
         onboard.allow_notifications()
         return jobs.view()
 
-    @app.post("/api/setup/orchestrator")
+    @here.post("/api/setup/orchestrator")
     def setup_orchestrator():
         onboard.open_orchestrator()
         return jobs.view()
 
     # Changes nothing, but runs Git in the given folder, so other sites must not reach it.
-    @app.post("/api/projects/check")
+    @here.post("/api/projects/check")
     def check_repository(body: Repository):
         return projects.check(cfg, body.path.strip())
 
-    @app.post("/api/projects")
+    @here.post("/api/projects")
     def add_project(body: NewProject, task: int | None = None):
         projects.add(
             *(cfg, runner, body.path, body.name.strip(), body.base.strip(), body.forge),
@@ -1445,6 +1456,8 @@ def create_app(supervisor: Supervisor) -> FastAPI:
         with opened() as ops:
             return shown(ops, task)
 
+    if not site:
+        app.include_router(here)
     app.mount("/static", StaticFiles(directory=STATIC))
     return app
 

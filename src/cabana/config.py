@@ -381,6 +381,7 @@ def append_project(home: Path, p: Project) -> None:
     check_name(p.name)
     values = {**p.__dict__, "path": str(p.path)}
     del values["name"]
+    del values["path" if p.repo else "repo"]
     # A new project starts on the global agent and models.
     del values["harness"], values["models"]
     del values["finds"]  # you add this by hand
@@ -427,6 +428,20 @@ def save_models(
             text = edited_agent(text, agent, old.models_for(project))
         if runner is not None:
             text = edited_runner(text, project, runner)
+        parse(home, text)
+        write_whole(home / "config.toml", text)
+
+
+def save_commands(
+    home: Path, project: str, base: str, test: list[str], lint: list[str], setup: list[str]
+) -> None:
+    """Change the base branch and the commands of a project that is not on this computer."""
+    with locked(home):
+        text = read(home)
+        if not parse(home, text).now.project(project).repo:
+            raise CabanaError(f"{project} has a folder on this computer.")
+        values = {"base": base, "test": test, "lint": lint, "setup": setup}
+        text = edited_project(text, project, values)
         parse(home, text)
         write_whole(home / "config.toml", text)
 
@@ -716,6 +731,19 @@ def edited_runner(text: str, project: str, runner: str) -> str:
     lines = text.split("\n")
     end = lines.pop() if lines[-1] == "" else None
     _put(lines, ("projects", project), "runner", value)
+    return _joined(lines, end, want)
+
+
+def edited_project(text: str, project: str, values: dict) -> str:
+    """The same for several keys of a project."""
+    if "\r\n" in text and text.count("\r\n") == text.count("\n"):
+        return edited_project(text.replace("\r\n", "\n"), project, values).replace("\n", "\r\n")
+    want = copy.deepcopy(tomllib.loads(text))
+    want["projects"][project] |= values
+    lines = text.split("\n")
+    end = lines.pop() if lines[-1] == "" else None
+    for key, value in values.items():
+        _put(lines, ("projects", project), key, value)
     return _joined(lines, end, want)
 
 
