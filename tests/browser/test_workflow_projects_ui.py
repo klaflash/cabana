@@ -74,3 +74,29 @@ def test_open_the_folder(w, ui, monkeypatch):  # noqa: F811
         button(dialog, "~/.cabana/workflows").click()
     assert got.value.ok
     assert ran == [["open", str(w.ops.cfg.home / "workflows")]]
+
+
+def test_the_steps_of_a_workflow(w, ui):  # noqa: F811
+    w.workflow("lock-audit", "Look (planner, ask)", "Fix (check: make locks)", projects=["app"])
+    page = ui()
+    dialog = opened(page)
+
+    def steps(name):
+        return dialog.get_by_role("list", name=f"Steps of {name}").get_by_role("listitem")
+
+    button(dialog, "Steps of Simple").click()
+    expect(steps("Simple").first).to_contain_text("Builder")
+    button(dialog, "Steps of Lock audit").click()
+    expect(steps("Simple")).to_have_count(0)  # one at a time
+    mine = steps("Lock audit")
+    expect(mine).to_have_count(4)
+    expect(mine.nth(0)).to_contain_text("Asks you")
+    expect(mine.nth(2)).to_contain_text("Run tests")
+    expect(mine.nth(3)).to_contain_text("Your approval")
+    button(dialog, "Check: make locks").hover()
+    expect(page.get_by_text("make locks", exact=True)).to_be_visible()
+    button(dialog, "Pushes").click()
+    segment = dialog.get_by_role("group", name="Routine pushes in app", exact=True)
+    button(segment, "Automerge").click()
+    button(dialog, "Workflows").click()
+    expect(mine.nth(3)).to_contain_text("Automatic approval")

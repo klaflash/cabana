@@ -11,9 +11,10 @@ from datetime import datetime
 from itertools import zip_longest
 
 from cabana import gate, revert
-from cabana.ops import Ops
+from cabana.config import Settings
+from cabana.ops import Ops, checks_name
 from cabana.store import Store, testing
-from cabana.workflows import Catalog, Step
+from cabana.workflows import Catalog, Step, Workflow, listed
 
 UNSIZED = (Step("Build", "builder"),)  # until the workflow is known, or if its file is gone
 YOURS = "Your approval"
@@ -25,6 +26,34 @@ CHANGES = ("Make changes", "Next part")  # after a push request
 BRIEF = 20
 # What follows the workflow's own steps, counted from its last one.
 FIX, TESTS, APPROVAL, OVER = range(4)
+
+
+def plan_of(flow: Workflow, files: Catalog, now: Settings, asks_all: bool) -> list[dict]:
+    """The steps of a workflow before any task: its own, then what cabana adds in the projects it is
+    for. `asks_all`: the automerge rules cannot be read, so every push asks you."""
+
+    def box(name: str, who: str, note: str | None = None, s: Step | None = None) -> dict:
+        marks = {k: getattr(s, k, None) for k in ("ask", "optional", "parts", "check", "skill")}
+        return {"name": name, "who": who, "note": note, "added": s is None, **marks}
+
+    def some(names: list[str]) -> str:
+        return listed(names) if len(names) < 3 else f"{len(names)} of {len(projects)} projects"
+
+    projects = {n: p for n, p in sorted(now.projects.items()) if flow.fits(n)}
+    out = [
+        box(s.name, files.roles[s.role].label if s.role else "Lead", None, s) for s in flow.steps
+    ]
+    gated = any(s.check for s in flow.steps)
+    if name := checks_name(projects.values(), gated):
+        tested = [n for n, p in projects.items() if gated or p.test or p.lint]
+        only = len(tested) < len(projects)
+        out.append(box(name, "Cabana", f"Only in {some(tested)}" if only else None))
+    alone = [n for n in projects if now.automerge_for(n) and not asks_all]
+    if alone and len(alone) == len(projects):
+        out.append(box(BY_ITSELF, "Cabana", "Asks you if the work is not routine"))
+    else:
+        out.append(box(YOURS, "You", f"Automatic in {some(alone)}" if alone else None))
+    return out
 
 
 def progress(agent: dict) -> str:

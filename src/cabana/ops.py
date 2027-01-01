@@ -214,6 +214,15 @@ def _question_problems(q: dict, decided: list) -> list[str]:
     return problems
 
 
+def checks_name(projects: Iterable[Project], gated: bool) -> str | None:
+    """What the step is called in which cabana runs the projects' commands, or those of the
+    workflow's own checks. None if there are none."""
+    found = [p for p in projects if p.test or p.lint]
+    if found:
+        return "Run tests" if any(p.test for p in found) else "Run lint"
+    return "Run checks" if gated else None
+
+
 class Ops:
     def __init__(self, cfg: Config, store: Store, runner: Runner, cloud: CursorCloud | None = None):
         self.cfg, self.store, self.runner = cfg, store, runner
@@ -841,9 +850,7 @@ class Ops:
         there are none."""
         names = [t["project"], *(r["project"] for r in self.store.repos(t["id"]))]
         found = [p for n in names if (p := self.cfg.projects.get(n)) and (p.test or p.lint)]
-        if found:
-            return "Run tests" if any(p.test for p in found) else "Run lint"
-        return "Run checks" if self._gated(t) else None
+        return checks_name(found, bool(self._gated(t)))
 
     def _gated(self, t) -> tuple[Step, ...]:
         """The steps with a check that the task must pass. A revert needs none."""

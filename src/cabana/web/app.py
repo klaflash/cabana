@@ -52,7 +52,7 @@ from cabana.runner.base import FINISHED, RUNNING, SessionStatus, runner_of
 from cabana.store import Store, automatic, older_than, testing
 from cabana.supervisor import Supervisor
 from cabana.visuals import framed
-from cabana.web.steps import stage_of, steps_of
+from cabana.web.steps import plan_of, stage_of, steps_of
 
 STATIC = Path(__file__).parent / "static"
 STREAM_SECONDS = 1
@@ -639,6 +639,7 @@ def view(
     """The queue and the sidebar, plus one task's page when it is open."""
     store, now = ops.store, ops.cfg.now
     files = workflows.Catalog(ops.cfg.home)
+    asks_all = bool(automerge.load(ops.cfg.home).problem)
     items = sorted(needs_you(store), key=lambda i: (RANK[i["kind"]], i["id"]))
     undelivered = []
     for m in store.pending():
@@ -701,6 +702,7 @@ def view(
                 "auto": w.auto,
                 "model": w.model,
                 "projects": list(w.projects),
+                "steps": plan_of(w, files, now, asks_all),
             }
             for w in files.workflows.values()
         ],

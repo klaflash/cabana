@@ -108,7 +108,7 @@ Sub-agent roles are files in `~/.cabana/agents/`, with the keys `description`, `
 
 `cabana workflows` lists them and says what is wrong with a file. An update never replaces a file you changed: it tells you there is a newer version. Delete your copy and run `cabana sync` to get the original back.
 
-Under Settings > Workflows you pick the projects of each workflow. For your own, and for one of `cabana`'s that you changed, this edits `projects` in the file. For one you did not change, the list is saved in `~/.cabana/workflow-projects.json`, so the file keeps getting updates. Once you change that file, the saved list moves into it, unless you added `projects` there yourself: then yours counts.
+Under Settings > Workflows, click a workflow to see its steps, with the tests and the approval that follow in its projects. There you also pick the projects of each workflow. For your own, and for one of `cabana`'s that you changed, this edits `projects` in the file. For one you did not change, the list is saved in `~/.cabana/workflow-projects.json`, so the file keeps getting updates. Once you change that file, the saved list moves into it, unless you added `projects` there yourself: then yours counts.
 
 ## When an agent stops early
 

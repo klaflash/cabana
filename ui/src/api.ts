@@ -233,6 +233,20 @@ export interface Workflow {
   auto: boolean; // the lead may choose it
   model: Role | 'quick'; // the setting that says what the lead runs on
   projects: string[]; // the ones it is for. Empty: all
+  steps: PlannedStep[];
+}
+
+/** A step of a workflow, before any task. */
+export interface PlannedStep {
+  name: string;
+  who: string;
+  note: string | null;
+  added: boolean; // by cabana, after the steps in the file
+  ask: boolean | null;
+  optional: boolean | null;
+  parts: boolean | null;
+  check: string | null; // its command
+  skill: string | null;
 }
 
 /** What an agent does right now. */

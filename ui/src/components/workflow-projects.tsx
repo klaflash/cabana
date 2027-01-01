@@ -1,6 +1,10 @@
+import { useState } from 'react';
 import type { Workflow } from '@/api';
+import { Chevron } from '@/components/icons';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Combobox, ComboboxContent, ComboboxItem, ComboboxTrigger } from '@/components/ui/combobox';
 import { ItemNote } from '@/components/ui/select';
+import { WorkflowDiagram } from '@/components/workflow-diagram';
 import { matches } from '@/format';
 import { openWorkflows, saveWorkflowProjects, useUi } from '@/state';
 
@@ -8,9 +12,10 @@ const ALL = '*'; // never the name of a project
 const LIST = new Intl.ListFormat('en-US');
 const nameOf = (project: string) => (project === ALL ? 'All projects' : project);
 
-/** Which projects each workflow is for, applied at once. */
+/** What each workflow does, and which projects it is for, applied at once. */
 export function WorkflowProjects() {
   const { workflows = [], workflow_problems: problems = [], projects = [] } = useUi().server ?? {};
+  const [open, setOpen] = useState(''); // one at a time
   return (
     <>
       <p className="text-sm/5 text-muted-foreground">
@@ -25,12 +30,22 @@ export function WorkflowProjects() {
       ))}
       <ul className="grid gap-4 border-t pt-4">
         {workflows.map((w) => (
-          <li key={w.name} className="grid grid-cols-[1fr_13rem] items-center gap-4 text-sm max-sm:grid-cols-1 max-sm:gap-1.5">
-            <div className="min-w-0">
-              <span className="font-semibold wrap-anywhere">{w.label}</span>
-              <span className="block text-xs text-pretty wrap-anywhere text-muted-foreground">{w.description}</span>
-            </div>
-            <Projects of={w} known={projects} />
+          <li key={w.name} className="text-sm">
+            <Collapsible open={open === w.name} onOpenChange={(on) => setOpen(on ? w.name : '')}>
+              <div className="grid grid-cols-[1fr_13rem] items-center gap-4 max-sm:grid-cols-1 max-sm:gap-1.5">
+                <CollapsibleTrigger aria-label={`Steps of ${w.label}`} className="group -ml-2 flex min-w-0 items-start gap-1.5 rounded-lg px-2 py-1 text-left hover:bg-accent">
+                  <span className="grid h-5 shrink-0 place-items-center"><Chevron /></span>
+                  <span className="min-w-0">
+                    <span className="font-semibold wrap-anywhere">{w.label}</span>
+                    <span className="block text-xs text-pretty wrap-anywhere text-muted-foreground">{w.description}</span>
+                  </span>
+                </CollapsibleTrigger>
+                <Projects of={w} known={projects} />
+              </div>
+              <CollapsibleContent className="pt-3">
+                <WorkflowDiagram label={w.label} steps={w.steps} />
+              </CollapsibleContent>
+            </Collapsible>
           </li>
         ))}
       </ul>

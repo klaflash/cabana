@@ -1,6 +1,7 @@
 """Which projects a workflow is for, changed in the settings: in its file, or outside it for a shipped one."""
 
 import json
+from dataclasses import replace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -8,8 +9,9 @@ from test_steps import sup  # noqa: F401
 from test_workflows import HOST, put, with_app
 
 from cabana import notify, workflows
-from cabana.config import CabanaError
+from cabana.config import CabanaError, Project
 from cabana.web.app import create_app
+from cabana.web.steps import plan_of
 from cabana.workflows import Catalog, save_projects, with_projects
 
 SIMPLE = "workflows/simple.md"
@@ -170,3 +172,35 @@ def test_open_the_folder(ops, sup, monkeypatch):  # noqa: F811
     assert ran == [["open", str(ops.cfg.home / "workflows")]] * 2
     assert (ops.cfg.home / "workflows").is_dir()
     assert bad.status_code == 409 and "open: exit 1" in bad.text
+
+
+def test_the_plan_of_a_workflow(ops):
+    steps = "steps:\n  - Look (planner, ask, optional)\n  - Fix (skill: tidy, check: make a, b)\n"
+    put(ops.cfg.home, "workflows/mine.md", f"---\ndescription: Mine\n{steps}---\nDo it.\n")
+    put(ops.cfg.home, "workflows/plain.md", PLAIN)
+    files = Catalog(ops.cfg.home)
+    app, web, api = (
+        Project(name, ops.cfg.home, test=test, automerge=auto)
+        for name, test, auto in (("app", ["t"], True), ("web", [], None), ("api", [], None))
+    )
+
+    def plan(name, *projects, asks_all=False, automerge=False, only=()):
+        now = replace(ops.cfg.now, projects={p.name: p for p in projects}, automerge=automerge)
+        return plan_of(replace(files.workflow(name), projects=only), files, now, asks_all)
+
+    def added(*args, **kw):
+        return [(b["name"], b["note"]) for b in plan(*args, **kw) if b["added"]]
+
+    look, fix, checks, yours = plan("mine", web)
+    assert (look["who"], look["ask"], look["optional"]) == ("Planner", True, True)
+    assert (fix["who"], fix["skill"], fix["check"]) == ("Lead", "tidy", "make a, b")
+    assert (checks["name"], yours["name"], yours["who"]) == ("Run checks", "Your approval", "You")
+    alone = ("Automatic approval", "Asks you if the work is not routine")
+    assert added("plain", web) == [("Your approval", None)]
+    assert added("plain", app) == [("Run tests", None), alone]
+    some = [("Run tests", "Only in app"), ("Your approval", "Automatic in app")]
+    assert added("plain", app, web, api) == some
+    assert added("plain", app, web, only=("app",)) == [("Run tests", None), alone]
+    assert added("plain", app, web, automerge=True)[1] == alone
+    assert added("plain", app, asks_all=True)[1] == ("Your approval", None)
+    assert added("plain") == [("Your approval", None)]
