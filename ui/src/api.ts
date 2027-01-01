@@ -129,6 +129,7 @@ export interface Item {
   thread: Message[];
   waiting: 'sending' | 'replying' | 'failed' | null;
   error: string | null;
+  others: Record<string, string>; // the agents a stopped task can go on with. '' if it has no model set
   has_chat: boolean;
   cloud: boolean; // its agent runs on Cursor's servers
   chat_url: string | null;

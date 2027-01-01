@@ -202,6 +202,7 @@ class AcpRunner:
                 state="working" if m["state"] == "starting" else m["state"],
                 started_at=m["created_at"],
                 active_at=m.get("finished_at", ""),
+                branch=m.get("tree") or "",
             )
             for id_, m in chats.read(self.home).items()
             if m.get("parent") and parent in (None, m["parent"])

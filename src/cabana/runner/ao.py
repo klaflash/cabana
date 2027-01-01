@@ -166,6 +166,7 @@ class AoRunner:
                 state=s.get("state", "unknown"),
                 started_at=s.get("createdAt", ""),
                 active_at=s.get("lastActivityAt", ""),
+                branch=s.get("branch") or "",
             )
             for s in sorted(out["data"], key=lambda s: s.get("createdAt", ""))
             if parent is None or s.get("parentSessionId", "") == parent

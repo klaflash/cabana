@@ -80,3 +80,33 @@ def test_the_bar_warns_before_a_start(w, ui):  # noqa: F811
     page.keyboard.press("Enter")
     expect(button(page, "Stop")).to_be_visible()
     assert w.runner.started
+
+
+def test_continue_a_stopped_task_on_another_agent(w, ui):  # noqa: F811
+    t = w.task()
+    w.stopped(t)
+    page = ui(f"#task/{t}")
+    button(page, "Continue on…").click()
+    expect(page.get_by_role("menuitem")).to_have_count(2)  # not the one it stopped on
+    page.get_by_role("menuitem", name="Codex").click()
+    expect(page.get_by_text("Continued on Codex")).to_be_visible()
+    expect(button(page, "Continue on…")).to_have_count(0)
+    assert w.store.session(t)["agent"] == "codex" and len(w.runner.started) == 2
+
+
+def test_an_agent_without_models_opens_its_settings(w, ui, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("cabana.config.STANDARD", {})
+    t = w.task()
+    w.stopped(t)
+    page = ui()
+    button(page, "Continue on…").click()
+    page.get_by_role("menuitem", name="Codex Set up its models").click()
+    expect(page.get_by_role("dialog")).to_be_visible()
+    assert len(w.runner.started) == 1
+
+
+def test_a_failed_pipeline_has_no_continue_on(w, ui):  # noqa: F811
+    w.failed(w.task())
+    page = ui()
+    expect(button(page, "Ask agent to fix")).to_be_visible()
+    expect(button(page, "Continue on…")).to_have_count(0)
