@@ -1,7 +1,6 @@
 """Take back what a finished task merged, with real repositories and a fake server."""
 
 import json
-from types import SimpleNamespace
 
 import pytest
 from conftest import sh
@@ -263,14 +262,10 @@ def test_a_chat_that_is_gone_is_replaced(ops, task, tree, server, sup):
     assert rid == "s2" and branch == ops.store.task(task)["branch"] and text in prompt
 
 
-def test_a_task_in_the_cloud(world, monkeypatch):  # noqa: F811
+def test_a_task_in_the_cloud(world):  # noqa: F811
     ops, store = world.ops, world.store
     world.start()
     world.end(world.push())
-    host = SimpleNamespace(
-        find_pr=lambda b: None, create_pr=lambda *a: "https://github.com/me/app/pull/1"
-    )
-    monkeypatch.setattr(forge, "forge_for", lambda p: host)
     [item] = store.open_items(world.task)
     ops.approve(item["id"])
     store.set("task", world.task, pr=json.dumps({"state": "merged", "checks": "passed"}))

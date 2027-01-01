@@ -106,10 +106,41 @@ class FakeCursor(CursorCloud):
         return runs[-1]["id"]
 
 
+class FakeHost:
+    """GitHub, as far as the branches in this bare repository go."""
+
+    url = "https://github.com/me/app/pull/1"
+
+    def __init__(self, remote):
+        self.remote, self.made = remote, []
+
+    def _git(self, *args):
+        return forge.run(self.remote, "git", *args).strip()
+
+    def tip(self, branch):
+        return self._git("for-each-ref", "--format=%(objectname)", f"refs/heads/{branch}") or None
+
+    def create_branch(self, branch, commit):
+        self._git("branch", branch, commit)
+
+    def delete_branch(self, branch, commit):
+        if (tip := self.tip(branch)) != commit:
+            return tip is None
+        self._git("branch", "-D", branch)
+        return True
+
+    def find_pr(self, branch):
+        return None
+
+    def create_pr(self, branch, base, title, body):
+        self.made.append((branch, base, title))
+        return self.url
+
+
 class World:
     def __init__(self, ops, remote, work):
         self.ops, self.store, self.cursor = ops, ops.store, ops.cloud
-        self.remote, self.work = remote, work
+        self.remote, self.work, self.host = remote, work, FakeHost(remote)
         self.watch = cloud.Watch(ops)
 
     def start(self, title="Add login", **kw):
@@ -176,7 +207,9 @@ def world(ops, repo, tmp_path, monkeypatch):
     for k, v in (("email", "a@example.com"), ("name", "agent")):
         sh("git", "config", f"user.{k}", v, cwd=work)
     monkeypatch.setattr(forge, "repo_url", lambda p: "https://github.com/me/app")
-    return World(Ops(ops.cfg, ops.store, ops.runner, FakeCursor()), remote, work)
+    world = World(Ops(ops.cfg, ops.store, ops.runner, FakeCursor()), remote, work)
+    monkeypatch.setattr(forge, "forge_for", lambda p: world.host)
+    return world
 
 
 def project(world, **kw):
@@ -433,11 +466,9 @@ def test_a_push_is_tested_here_and_approved_as_usual(world, repo, monkeypatch):
     assert p["commit"] == commit and p["checks"] == ["Tests"] and p["added"] == 1
     assert not (world.ops.cfg.home / "files" / "T1" / "tests").exists()
     assert len(git(repo, "worktree", "list").splitlines()) == 1
-    host = SimpleNamespace(
-        find_pr=lambda b: None, create_pr=lambda *a: "https://github.com/me/app/pull/1"
-    )
-    monkeypatch.setattr(forge, "forge_for", lambda p: host)
-    world.ops.approve(item["id"])
+    monkeypatch.setattr(forge, "push", lambda *a: pytest.fail("the agent did that"))
+    assert world.ops.approve(item["id"]) == world.host.url
+    assert world.host.made == [("cabana/T1-add-login", "main", "Add a login page")]
     assert world.agent.archived and world.session["closed_at"]
 
 
@@ -482,6 +513,29 @@ def test_an_approval_covers_only_the_commit_you_saw(world):
     world.commit("more.txt")
     with pytest.raises(CabanaError, match="moved"):
         world.ops.approve(item["id"])
+
+
+def test_an_approval_after_the_branch_is_gone(world):
+    world.start()
+    commit = world.commit()
+    world.end(world.push(commit))
+    [item] = world.store.open_items(world.task)
+    world.host.delete_branch("cabana/T1-add-login", commit)
+    with pytest.raises(CabanaError, match="no longer on the server"):
+        world.ops.approve(item["id"])
+
+
+@pytest.mark.parametrize("more", [False, True])
+def test_the_branch_goes_after_the_merge_unless_it_has_more(world, more):
+    world.start()
+    world.end(world.push())
+    [item] = world.store.open_items(world.task)
+    world.ops.approve(item["id"])
+    world.store.set("task", world.task, pr=json.dumps({"state": "merged", "checks": "none"}))
+    if more:
+        world.commit("more.txt")
+    world.ops.done(world.task, force=True)
+    assert world.branches() == ({"cabana/T1-add-login"} if more else set())
 
 
 def test_github_being_away_is_not_the_agents_fault(world, monkeypatch):
@@ -775,7 +829,7 @@ def test_offline_stops_nothing(world, checks, repo, monkeypatch):
         raise RunnerError("offline")
 
     project(world, base="next")
-    monkeypatch.setattr(cloud, "_remote", offline)
+    monkeypatch.setattr(forge, "run", offline)
     world.cursor.repositories = offline
     assert checks.round() == {"app": {"problem": None, "warnings": []}}
 

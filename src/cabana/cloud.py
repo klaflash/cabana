@@ -170,7 +170,7 @@ class Checks:
         at, found = self.bases.get((repo, base), (float("-inf"), True))
         if time.monotonic() - at >= self.BASE_SECONDS:
             with suppress(RunnerError):
-                found = _tip(repo, base) is not None
+                found = tip(project, base) is not None
             self.bases[repo, base] = time.monotonic(), found
         return found
 
@@ -195,10 +195,19 @@ def _remote(repo: Path, *args: str, timeout: int = 120) -> str:
         raise RunnerError(forge.without_logins(str(e))) from e
 
 
-def _tip(repo: Path, branch: str) -> str | None:
+@contextmanager
+def _asking() -> Iterator[None]:
+    """The same for a request to GitHub or GitLab."""
+    try:
+        yield
+    except CabanaError as e:
+        raise RunnerError(forge.without_logins(str(e))) from e
+
+
+def tip(project: Project, branch: str) -> str | None:
     """The branch's commit on the server."""
-    found = _remote(repo, "ls-remote", "origin", f"refs/heads/{branch}", timeout=30).split()
-    return found[0] if found else None
+    with _asking():
+        return forge.forge_for(project).tip(branch)
 
 
 def fetch(repo: Path, *branches: str) -> None:
@@ -291,8 +300,9 @@ def start(ops: "Ops", task_id: int, text: str | None = None) -> str:
     found = ops.found_skills(task_id, [s for w in files.workflows.values() for s in w.steps])
     files = files.with_skills(found, t["workflow"])
     base = git(repo, "rev-parse", f"refs/remotes/origin/{project.base}").strip()
-    if new := _tip(repo, branch) is None:
-        _remote(repo, "push", "--no-verify", "origin", f"{base}:refs/heads/{branch}", timeout=600)
+    if new := tip(project, branch) is None:
+        with _asking():
+            forge.forge_for(project).create_branch(branch, base)
     # The same for each try, so that Cursor knows a repeated one.
     seed = f"{ops.cfg.home}/{t['created_at']}/{task_id}/{len(store.sessions(task_id))}"
     agent = f"bc-{uuid.uuid5(uuid.NAMESPACE_URL, seed)}"
@@ -309,7 +319,7 @@ def start(ops: "Ops", task_id: int, text: str | None = None) -> str:
     except Refused as e:
         if new:  # nothing runs on it
             with suppress(CabanaError):
-                forge.delete_branch(repo, base, branch)
+                forge.forge_for(project).delete_branch(branch, base)
         if _no_access(e, project):
             place = INTEGRATIONS.removeprefix("https://")
             how = f"Allow it under Integrations at {place}."
@@ -533,13 +543,13 @@ def tree(ops: "Ops", t, commit: str, name: str = "checks") -> Iterator[Path]:
     """A fresh folder with the commit the agent wants to push, for the project's tests."""
     project = ops.cfg.project(t["project"])
     repo, branch, site = project.path, t["branch"], _site(project)
-    tip = _tip(repo, branch)
-    if tip is None:
+    there = tip(project, branch)
+    if there is None:
         raise CabanaError(f"Push request rejected: {branch} is not on {site}. Push it and retry.")
-    if tip != commit:
+    if there != commit:
         raise CabanaError(
             f"Push request rejected: it names commit {commit[:12]}, but {branch} on {site} is at "
-            f"{tip}. Push your work and name that branch's last commit."
+            f"{there}. Push your work and name that branch's last commit."
         )
     bring(repo, project.base, branch)
     path = ops.cfg.home / "files" / f"T{t['id']}" / name
@@ -568,14 +578,13 @@ def clear(ops: "Ops", t) -> str | None:
     """Delete a cancelled task's branch, unless it holds work. Says what stays."""
     project = ops.cfg.project(t["project"])
     repo, branch, site = project.path, t["branch"], _site(project)
-    tip = _tip(repo, branch)
-    if tip:
+    if there := tip(project, branch):
         fetch(repo, project.base, branch)
-        if _commits(repo, tip, f"refs/remotes/origin/{project.base}"):
+        if _commits(repo, there, f"refs/remotes/origin/{project.base}"):
             return (
                 f"Branch {branch} was kept on {site}, because it has commits that are not merged."
             )
-        if not forge.delete_branch(repo, tip, branch):
+        if not forge.forge_for(project).delete_branch(branch, there):
             return f"Branch {branch} was kept on {site}, because it just changed."
     if git(repo, "for-each-ref", f"refs/heads/{branch}").strip():
         git(repo, "branch", "-D", branch)

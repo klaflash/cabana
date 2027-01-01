@@ -350,6 +350,9 @@ class Forge(Protocol):
     def status(self, url: str) -> PrStatus: ...
     def merge(self, url: str, commit: str) -> None: ...  # refuses if the PR has another head
     def failed_logs(self, name: str, url: str) -> list[JobLog]: ...  # of one PrStatus.failed
+    def tip(self, branch: str) -> str | None: ...  # its commit on the server
+    def create_branch(self, branch: str, commit: str) -> None: ...  # a commit the server has
+    def delete_branch(self, branch: str, commit: str) -> bool: ...  # False if it is at another one
 
 
 class Api(Protocol):
@@ -411,6 +414,9 @@ GITHUB_MERGE_NOW = """mutation($input: MergePullRequestInput!) {
 GITHUB_ENQUEUE = """mutation($input: EnqueuePullRequestInput!) {
   enqueuePullRequest(input: $input) { clientMutationId } }"""
 
+GITHUB_UPDATE = """mutation($input: UpdateRefsInput!) {
+  updateRefs(input: $input) { clientMutationId } }"""
+
 
 class GitHub:
     def __init__(self, project: Project, api: Api | None = None):
@@ -466,6 +472,26 @@ class GitHub:
             return []  # another service, such as Vercel
         raw = self.api.text(f"{self.repo}/actions/jobs/{m[1]}/logs")
         return [JobLog(name, url, clean_log(GITHUB_TIME.sub("", raw)))]
+
+    def tip(self, branch: str) -> str | None:
+        # Unlike the request for one branch, this does not fail if there is none.
+        path = f"{self.repo}/git/matching-refs/heads/{quote(branch, safe='/')}"
+        found = self.api.call("GET", path)
+        ref = f"refs/heads/{branch}"  # others can begin with the same name
+        return next((r["object"]["sha"] for r in found if r["ref"] == ref), None)
+
+    def create_branch(self, branch: str, commit: str) -> None:
+        fields = {"ref": f"refs/heads/{branch}", "sha": commit}
+        self.api.call("POST", f"{self.repo}/git/refs", fields)
+
+    def delete_branch(self, branch: str, commit: str) -> bool:
+        if (tip := self.tip(branch)) != commit:
+            return tip is None  # the server can be set to do this itself
+        # GitHub refuses it if someone pushes in between.
+        update = {"name": f"refs/heads/{branch}", "beforeOid": commit, "afterOid": "0" * 40}
+        what = {"repositoryId": self.api.call("GET", self.repo)["node_id"], "refUpdates": [update]}
+        self._graphql(GITHUB_UPDATE, input=what)
+        return True
 
 
 class GitLab:
@@ -595,6 +621,28 @@ class GitLab:
             ]
         except UNREADABLE as e:
             raise CabanaError(f"GitLab: cannot read the jobs of {url}.") from e
+
+    def tip(self, branch: str) -> str | None:
+        # Not from the list of branches: GitLab keeps that for a while, with their old commits.
+        try:
+            return self._get(self._branch(branch))["commit"]["id"]
+        except CabanaError as e:
+            if "404 Branch Not Found" in str(e):  # not the same as a project it does not find
+                return None
+            raise
+
+    def _branch(self, branch: str) -> str:
+        return f"{self.repo}/repository/branches/{quote(branch, safe='')}"
+
+    def create_branch(self, branch: str, commit: str) -> None:
+        self.api.call("POST", f"{self.repo}/repository/branches", {"branch": branch, "ref": commit})
+
+    def delete_branch(self, branch: str, commit: str) -> bool:
+        if (tip := self.tip(branch)) != commit:
+            return tip is None  # the server can be set to do this itself
+        # GitLab cannot make sure that nobody pushes in between.
+        self.api.call("DELETE", self._branch(branch))
+        return True
 
 
 def forge_for(project: Project) -> Forge:

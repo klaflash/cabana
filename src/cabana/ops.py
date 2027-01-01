@@ -1300,8 +1300,12 @@ class Ops:
         others = {r["project"]: r["branch"] for r in self.store.repos(task_id)}
         branch, kept, in_use = others.get(name, t["branch"]), [], False
         try:
-            repo = self.cfg.project(name).path
-            if not forge.delete_branch(repo, commit, branch):
+            project = self.cfg.project(name)
+            if t["cloud"]:
+                deleted = forge.forge_for(project).delete_branch(branch, commit)
+            else:
+                deleted = forge.delete_branch(project.path, commit, branch)
+            if not deleted:
                 kept.append("on the server: it has other commits")
         except CabanaError as e:
             kept.append(f"on the server: {forge.without_logins(str(e))}")
@@ -1523,8 +1527,10 @@ class Ops:
         landed = again and host.status(t["pr_url"]).state == "merged"
         if not p.get("pushed") and not landed:
             if t["cloud"]:
-                cloud.bring(project.path, branch)
-            tip = git(project.path, "rev-parse", f"refs/heads/{branch}").strip()
+                if not (tip := cloud.tip(project, branch)):
+                    raise CabanaError(f"Not pushed. {branch} is no longer on the server.")
+            else:
+                tip = git(project.path, "rev-parse", f"refs/heads/{branch}").strip()
             if tip != p["commit"]:
                 moved = f"The branch moved from {p['commit'][:7]} to {tip[:7]} after this request."
                 self.answer(item_id, f"{moved} Check the new commits.")
@@ -1535,7 +1541,8 @@ class Ops:
             if not p.get("pushed") and not landed:
                 if url:  # before the push, because the checks it starts can read the text
                     host.update_pr(url, *text)
-                forge.push(project.path, p["commit"], branch)
+                if not t["cloud"]:  # its agent pushed this commit
+                    forge.push(project.path, p["commit"], branch)
                 p["pushed"] = True
             url = url or host.create_pr(branch, project.base, *text)
         except CabanaError as e:
