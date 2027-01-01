@@ -400,3 +400,93 @@ def test_changed_tests_alone_do_not_ask(ops, task, tree, repo, remote, host):
     sh("git", "commit", "-am", "weaker", cwd=tree)
     item = ops.store.item(ops.request_push(task, request()))
     assert json.loads(item["payload"])["tests_changed"] == ["test_a.py"] and automatic(item)
+
+
+# a conflict after you approved
+
+
+@pytest.fixture
+def conflicted(ops, task, tree, remote, host, repo, tmp_path):
+    """You approved a push with a picture, and the agent merged main to resolve its conflict."""
+    picture = tmp_path / "v.png"
+    picture.write_bytes(b"x")
+    q = ops.request_push(task, request(visual=str(picture)))
+    ops.approve(q)
+    (repo / "login.txt").write_text("from main\n")
+    sh("git", "add", ".", cwd=repo)
+    sh("git", "commit", "-m", "other", cwd=repo)
+    sh("git", "push", "origin", "main", cwd=repo)
+    with ops.store.tx():
+        assert ops._resolve_conflict(task, ops._approved(task), ops.cfg.project("app"))
+    ops.store.drop_pending(task, "delivered")
+    sh("git", "fetch", "origin", cwd=tree)
+    sh("git", "merge", "-s", "ours", "--no-commit", "origin/main", cwd=tree)
+    (tree / "login.txt").write_text("from main\na\nb\n")
+    sh("git", "add", ".", cwd=tree)
+    sh("git", "commit", "-m", "merge main", cwd=tree)
+    return q
+
+
+def again(ops, task, tmp_path, **changes):
+    q = ops.request_push(task, request(**{"visual": str(tmp_path / "v.png")} | changes))
+    item = ops.store.item(q)
+    return item, json.loads(item["payload"])
+
+
+@pytest.mark.parametrize("automerge_on", [True, False])
+def test_your_approval_outlives_a_conflict(
+    ops, task, tree, repo, remote, host, tmp_path, automerge_on
+):
+    ops.store.set("task", task, automerge=int(automerge_on))
+    (tmp_path / "v.png").write_bytes(b"x")
+    first = ops.request_push(task, request(visual=str(tmp_path / "v.png")))
+    ops.approve(first)
+    (repo / "other.txt").write_text("from main\n")
+    sh("git", "add", ".", cwd=repo)
+    sh("git", "commit", "-m", "other", cwd=repo)
+    sh("git", "push", "origin", "main", cwd=repo)
+    for _ in range(2):  # also when it conflicts once more
+        with ops.store.tx():
+            assert ops._resolve_conflict(task, ops._approved(task), ops.cfg.project("app"))
+        ops.store.drop_pending(task, "delivered")
+        sh("git", "fetch", "origin", cwd=tree)
+        sh("git", "merge", "--no-edit", "origin/main", cwd=tree)
+        item, p = again(ops, task, tmp_path)
+        assert automatic(item) and p["approved_as"] == first
+        ops.approve_routine()
+        p = json.loads(ops.store.item(item["id"])["payload"])
+        assert pushed(remote, ops, task) and p["auto"]
+
+
+def test_a_conflict_fix_that_changes_your_lines_asks(ops, task, conflicted, tmp_path, capsys):
+    item, p = again(ops, task, tmp_path)
+    assert not automatic(item) and p["approved_as"] == conflicted
+    cli.show_item(ops.store, item)
+    assert f"You approved Q{conflicted}. This adds a conflict fix." in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("why", ["picture", "no picture", "steps", "major", "message", "undo"])
+def test_these_ask_again_after_a_conflict(ops, task, tree, remote, host, tmp_path, why):
+    (tmp_path / "v.png").write_bytes(b"x")
+    first = ops.request_push(task, request(visual=str(tmp_path / "v.png")))
+    ops.approve(first)
+    with ops.store.tx():
+        assert ops._resolve_conflict(task, ops._approved(task), ops.cfg.project("app"))
+    ops.store.drop_pending(task, "delivered")
+    changes = {}
+    if why == "picture":
+        (tmp_path / "v.png").write_bytes(b"y")
+    elif why == "no picture":
+        changes = {"visual": None}
+    elif why == "steps":
+        changes = {"before_merge": "Add the secret."}
+    elif why == "major":
+        changes = {"major_risks": ["Deletes logins."]}
+    elif why == "message":
+        ops.note(task, "Also make it blue.")
+        ops.store.drop_pending(task, "delivered")
+    else:
+        p = json.loads(ops.store.item(first)["payload"])
+        ops.store.set("item", first, payload=json.dumps(p | {"resolving": False, "keeps": False}))
+    item, _ = again(ops, task, tmp_path, **changes)
+    assert not automatic(item)

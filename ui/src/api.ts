@@ -35,6 +35,7 @@ export interface Push {
   base: string | null;
   automerge: boolean;
   review_reason: string | null;
+  approved_as?: number | null; // the push you approved before the agent resolved its conflict
   repo: string | null; // the project it is for, if the task changes several
   more: boolean; // the agent goes on with the task after the merge
   automatic: boolean; // cabana approved it by itself

@@ -333,6 +333,7 @@ def test_browser_shows_the_facts_and_approves(ops, task, tree, remote, host, sup
         "base": "main",
         "automerge": False,
         "review_reason": None,
+        "approved_as": None,
         "checks": ["Lint"],
         "testing": None,
         "flaky": [],

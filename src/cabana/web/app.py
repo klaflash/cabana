@@ -165,6 +165,7 @@ def view_push(now: Settings, t, p: dict) -> dict:
         "base": p.get("local") or (project.base if project else None),
         "automerge": enabled,
         "review_reason": reason if enabled and not p.get("automatic") else None,
+        "approved_as": p.get("approved_as"),
         "commit": p["commit"][:7],
         "pushed": p.get("pushed", False),
         "local": p.get("local"),

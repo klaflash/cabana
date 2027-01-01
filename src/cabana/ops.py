@@ -148,6 +148,15 @@ def diff_size(tree: Path, base: str, alone: bool = False) -> dict[str, int]:
     return counts
 
 
+def changed_lines(tree: Path, base: str, commit: str) -> list[str]:
+    """What a commit adds to and removes from the base branch, by file, without where in the file.
+    So it stays the same if the base branch changed something else."""
+    since = _since(tree, base, False).removesuffix("HEAD") + commit
+    how = ("-U0", "--binary", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv")
+    lines = git(tree, "diff", *how, since).split("\n")
+    return [x for x in lines if not x.startswith(("@@ ", "index "))]
+
+
 TEST_FOLDERS = {"tests", "__tests__"}
 TEST_FILES = ("test_*", "*_test.*", "*.test.*", "*.spec.*", "conftest.py")
 
@@ -888,6 +897,8 @@ class Ops:
         if self.store.pr_open(task_id):
             push = self._approved(task_id)
             p = json.loads(push["payload"])
+            if p.get("keeps"):  # the agent resolves a conflict, and may now do more than that
+                self.store.set("item", push["id"], payload=json.dumps(p | {"keeps": False}))
             if p.get("auto"):
                 self.store.set("item", push["id"], payload=json.dumps(p | {"auto": False}))
                 if not self.store.pipeline_item(task_id):
@@ -898,6 +909,30 @@ class Ops:
         if pushes := [i for i in self.store.answered(task_id) if i["kind"] == "push"]:
             return pushes[-1]
         raise CabanaError(f"T{task_id} has no approved push.")  # you used Undo meanwhile
+
+    def _before_conflict(self, task_id: int, project: str):
+        """The push you approved, if the agent was then sent to resolve its conflict."""
+        try:
+            push = self._approved(task_id)
+        except CabanaError:
+            return None
+        p = json.loads(push["payload"])
+        yours = not p.get("automatic") or p.get("approved_as")
+        same = (p.get("repo") or self.store.task(task_id)["project"]) == project
+        return push if p.get("resolving") and yours and same else None
+
+    def _same_change(self, push, tree: Path, base: str, commit: str, visual: Path | None) -> bool:
+        """Whether a commit has the changed lines and the picture of a push you approved."""
+        old = self.cfg.home / "files" / f"T{push['task_id']}" / (push["visual"] or "")
+        try:
+            if bool(push["visual"]) != bool(visual):
+                return False
+            if visual and old.read_bytes() != visual.read_bytes():
+                return False
+            before = changed_lines(tree, base, json.loads(push["payload"])["commit"])
+            return before == changed_lines(tree, base, commit)
+        except (CabanaError, OSError, UnicodeDecodeError):  # it cannot be compared, so you look
+            return False
 
     def _merge_lock(self, task_id: int):
         """Held around each merge of the task's pull request, so that Undo and Change decision can
@@ -1617,10 +1652,18 @@ class Ops:
         own = self.store.task(task_id)["automerge"]
         return self.cfg.now.automerge_for(project) if own is None else bool(own)
 
-    def _routine(self, task_id: int, project: str, payload: dict, visual, judged: str = "") -> bool:
+    def _routine(
+        self,
+        task_id: int,
+        project: str,
+        payload: dict,
+        visual,
+        judged: str = "",
+        approved: bool = False,
+    ) -> bool:
         """Whether a push request can go ahead without you. `judged`: your own rules, as the agent
-        read them."""
-        if not self._automerges(task_id, project):
+        read them. `approved`: you approved the same change before a conflict."""
+        if not approved and not self._automerges(task_id, project):
             return False
         # What you wrote to the agent while it worked would be lost with its chat.
         if self.store.pending(task_id):
@@ -1632,6 +1675,8 @@ class Ops:
         if skipped := payload.get("skipped"):  # neither can they override this
             payload["review_reason"] = f"You skipped {listed(skipped)}."
             return False
+        if approved:
+            return True
         found = {
             "major_risk": payload["major"],
             "visual": visual,
@@ -1944,7 +1989,8 @@ class Ops:
         p, s = json.loads(push["payload"]), self.store.session(task_id)
         if p.get("resolving") or not s or s["held_at"]:
             return False
-        p |= {"auto": False, "resolving": True}
+        # `keeps`: your approval also counts for the same change without the conflict.
+        p |= {"keeps": bool(p.get("auto")), "auto": False, "resolving": True}
         self.store.set("item", push["id"], payload=json.dumps(p))
         known = {"state": "open", "conflict": True, "asked": False}
         self.store.set("task", task_id, pr=json.dumps(known))
@@ -2666,6 +2712,8 @@ class Ops:
                     "Push request rejected: the branch changes nothing. Use `cabana done-step`."
                 )
             proven = self._proof(t, name, commit)
+            earlier = self._before_conflict(task_id, name)
+            same = earlier and self._same_change(earlier, tree, project.base, commit, visual)
             folders, commits = {name: tree}, {name: commit}
             gated = self._gated(t)
             if gated and not t["cloud"]:
@@ -2731,7 +2779,13 @@ class Ops:
             self.store.set("task", task_id, summary=summary)
             self.store.turn_worked(task_id)
             payload |= self._number(task_id, points)
-            if self._routine(task_id, name, payload, visual, judged):
+            kept = False
+            if earlier:
+                old = json.loads(self.store.item(earlier["id"])["payload"])  # you may have written
+                payload["approved_as"] = old.get("approved_as") or earlier["id"]
+                kept = bool(same and old.get("keeps")) and not payload["before_merge"]
+                kept = kept and set(payload["major"]) <= set(old.get("major") or [])
+            if self._routine(task_id, name, payload, visual, judged, kept):
                 payload["automatic"] = True
             item_id = self.store.add_item(
                 task_id, "push", title.strip(), brief, payload=json.dumps(payload)

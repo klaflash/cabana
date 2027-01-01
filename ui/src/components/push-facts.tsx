@@ -63,9 +63,12 @@ function Tests({ says, paths }: { says: string; paths: string[] }) {
 
 /** On the task page the checks sit next to Merge and the commit is in the task menu. */
 export function PushFacts({ push, review = false }: { push: Push; review?: boolean }) {
-  const { commit, error, before_merge, description_extra, local, repo, more, ruling, review_reason, proof, tests_changed: tests } = push;
+  const { commit, error, before_merge, description_extra, local, repo, more, ruling, review_reason, approved_as, proof, tests_changed: tests } = push;
   return (
     <>
+      {approved_as && (
+        <p className="mt-3.5 text-sm">You approved Q{approved_as}. This adds a conflict fix.</p>
+      )}
       {review && review_reason && (
         <div className="mt-8">
           <Sub className="mb-1.5 text-sm/5 font-label">Reason for review</Sub>

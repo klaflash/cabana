@@ -269,6 +269,8 @@ def show_item(store: Store, i) -> None:
         passed = ", ".join(said) or "No tests configured"
         size = f"{p['files']} files, +{p['added']} -{p['removed']}"
         print(f"  {passed}. {size}. Commit {p['commit'][:7]}")
+        if p.get("approved_as"):
+            print(f"  You approved Q{p['approved_as']}. This adds a conflict fix.")
         for name, label in (
             ("flaky", "Passed only on a second try"),
             ("before", "Fails also without this change"),
