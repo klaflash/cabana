@@ -22,6 +22,13 @@
 - To work on it with fake data, run `uv run python tests/browser/server.py`, then `npm run dev` in `ui/`, and open http://localhost:5173/static/.
 - The browser tests in `tests/browser/` run with `uv run python -m pytest`. The first time, run `uv run playwright install chromium`.
 
+## Install page
+
+- The source of https://cabana.work is in `ui/site/`. Pushing to `main` does not publish it, and neither does `cabana release`.
+- After merging a change to `ui/site/`, or to shared UI code that changes how the page looks or works, run `npm run deploy:site` in `ui/`, from a checkout of the latest `main`.
+- Publish it only with that command. Uploading the built files by hand can remove the counter of prompt copies (`ui/site/worker.ts`).
+- It needs a Cloudflare login. If there is none, ask the user to run `npx wrangler login`.
+
 ## Frontend Design Rules
 
 - Existing project design tokens and conventions take precedence.
