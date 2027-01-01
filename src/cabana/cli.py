@@ -21,6 +21,7 @@ from cabana import (
     prompts,
     questions,
     robot,
+    schedule,
     service,
     suite,
     takeover,
@@ -87,6 +88,8 @@ def parser() -> argparse.ArgumentParser:
     g = c.add_mutually_exclusive_group()
     g.add_argument("--start", action="store_true")
     g.add_argument("--after", metavar="TASK", help="start it once this one is done")
+    g.add_argument("--at", metavar="TIME", help="start it then, like 2027-01-05T09:00")
+    c.add_argument("--repeat", choices=schedule.REPEATS, help="with --at: a new task each time")
     c.add_argument("--cloud", action="store_true", help="run it on Cursor's servers")
     g = c.add_mutually_exclusive_group()
     g.add_argument(
@@ -106,7 +109,12 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--title")
     c.add_argument("--body", help="replaces the whole text below the title")
     c.add_argument("--workflow", help="counts as the user's choice. auto: the agent chooses")
-    c.add_argument("--after", metavar="TASK", help="start it once this one is done. none: do not")
+    g = c.add_mutually_exclusive_group()
+    g.add_argument("--after", metavar="TASK", help="start it once this one is done. none: do not")
+    g.add_argument(
+        "--at", metavar="TIME", help="start it then, like 2027-01-05T09:00. none: do not"
+    )
+    c.add_argument("--repeat", choices=schedule.REPEATS, help="with --at: a new task each time")
     c = cmd("link", "save a link on a task", "task", "url")
     c.add_argument("--note", default="")
     c = cmd("links", "search links across tasks")
@@ -338,6 +346,8 @@ def list_tasks(store: Store, include_done: bool) -> None:
         why = f" on {t['waiting_on']}" if t["waiting_on"] else ""
         if t["starts_after"]:
             why += f", starts after T{t['starts_after']}"
+        if t["starts_at"]:
+            why += f", starts {schedule.text(t)}"
         print(
             f"  T{t['id']}  {state_of(t)}{why}  {t['name'] or t['title']}  ({session_line(store.session(t['id']))})"
         )
@@ -376,6 +386,8 @@ def show_task(store: Store, task_id: int) -> None:
         print(f"Waiting on: {t['waiting_on']}")
     if t["starts_after"]:
         print(f"Starts after: T{t['starts_after']}")
+    if t["starts_at"]:
+        print(f"Starts: {schedule.text(t)}")
     if t["wake_at"]:
         print(f"Reminder: {t['wake_at']}")
     print(session_line(store.session(task_id)))
@@ -582,6 +594,8 @@ def run(a) -> None:
     ops = Ops(cfg, store, BothRunners(cfg))
     match a.cmd:
         case "new":
+            if a.repeat and not a.at:
+                raise CabanaError("--repeat needs --at with a time.")
             project = a.project or project_here(cfg)
             cfg.project(project)
             if a.automerge and config.own_chat():
@@ -606,6 +620,8 @@ def run(a) -> None:
                 ops.check_skills(task_id)
                 if a.after:
                     after.choose(ops, task_id, T(a.after))
+                if a.at:
+                    schedule.choose(ops, task_id, a.at, a.repeat)
             print(f"T{task_id}")
             if a.start:
                 warn_of_limit(ops, task_id)
@@ -619,14 +635,20 @@ def run(a) -> None:
                 raise CabanaError(f"{a.task} already has a name. Keep it.")
             store.rename(T(a.task), a.name)
         case "edit":
-            if {a.title, a.body, a.workflow, a.after} == {None}:
-                raise CabanaError("Say what to change: --title, --body, --workflow or --after.")
+            if a.repeat and a.at in (None, "none"):
+                raise CabanaError("--repeat needs --at with a time.")
+            if {a.title, a.body, a.workflow, a.after, a.at} == {None}:
+                raise CabanaError(
+                    "Say what to change: --title, --body, --workflow, --after or --at."
+                )
             with store.tx():
                 ops.describe(T(a.task), a.title, a.body)
                 if a.workflow is not None:
                     ops.pick_workflow(T(a.task), None if a.workflow == "auto" else a.workflow)
                 if a.after is not None:
                     after.choose(ops, T(a.task), None if a.after == "none" else T(a.after))
+                if a.at is not None:
+                    schedule.choose(ops, T(a.task), None if a.at == "none" else a.at, a.repeat)
             print(prompts.context(store, T(a.task)))
         case "link":
             store.add_link(T(a.task), a.url, a.note)

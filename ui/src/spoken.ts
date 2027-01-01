@@ -1,6 +1,7 @@
 import type { Lead, Task } from '@/api';
 import { isOver, matches } from '@/format';
 import { type Choice, mentions, ordered } from '@/models';
+import { spokenTime, type When } from '@/when';
 
 /** Finds the project and options in plain words, such as "in cabana, fix the footer, make it simple".
     Made for dictation apps, which cannot type @ or / well. */
@@ -12,6 +13,7 @@ export type Spoken = { at: number; words: string; phrase: string } & (
   | { kind: 'lead'; value: Lead }
   | { kind: 'agent'; value: string }
   | { kind: 'after'; value: number }
+  | { kind: 'at'; value: When }
   | { kind: 'merge'; value: 'auto' | 'ask' }
   | { kind: 'mockup' | 'save' | 'cloud'; value: true }
 );
@@ -80,6 +82,11 @@ function after(text: string, tasks: number[], ended: boolean, ignore: string[]) 
     const id = Number(m[1]);
     if (tasks.includes(id) && !ignore.includes(keyOf(m[0]))) return cut(text, m.index, m[0].length, { kind: 'after', value: id });
   }
+}
+
+function timed(text: string, ended: boolean, ignore: string[]) {
+  const t = spokenTime(text, ended);
+  if (t && !ignore.includes(keyOf(text.slice(t.from, t.from + t.length)))) return cut(text, t.from, t.length, { kind: 'at', value: t.when });
 }
 
 /** After /after: the unfinished tasks that the longest run of words matches. */
@@ -152,6 +159,7 @@ export function hear(
     // The model comes last, because the project and the agent decide which ones there are.
     const next =
       (done.has('after') ? undefined : after(text, tasks, ended, ignore)) ??
+      (done.has('at') ? undefined : timed(text, ended, ignore)) ??
       option(text, agents, workflows, ended, done, ignore) ??
       (done.has('project') ? undefined : project(text, projects, ended, ignore)) ??
       (done.has('lead') ? undefined : lead(text, offer(chosen, agent, workflow), ended, ignore));

@@ -5,7 +5,7 @@ import re
 import shlex
 from pathlib import Path
 
-from cabana import gate, local, needed, questions
+from cabana import gate, local, needed, questions, schedule
 from cabana.config import CabanaError, Project
 from cabana.skills import Skill
 from cabana.store import NAME_LIMIT, Store
@@ -49,6 +49,8 @@ def context(store: Store, task_id: int) -> str:
         out.append(f"Workflow: {t['workflow']}, chosen by {by}.")
     if t["starts_after"]:
         out.append(f"It starts by itself after T{t['starts_after']}.")
+    if t["starts_at"]:
+        out.append(f"It starts by itself {schedule.text(t)}.")
     if links := store.links(task_id):
         out.append("## Links\n" + "\n".join(f"- {x['url']} {x['note']}".rstrip() for x in links))
     if repos := store.repos(task_id):

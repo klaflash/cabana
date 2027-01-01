@@ -287,6 +287,7 @@ function Acts({ t, d, items, state }: { t: Task; d: Detail; items: Item[]; state
   const canResume =
     (d.chat === 'closed' || (d.chat && (['Idle', 'Stopped'].includes(t.line) || PR_LINES.includes(t.line)))) &&
     !items.some((i) => ['stopped', 'reminder'].includes(i.kind) && !i.ready && !i.reply);
+  const waits = t.after !== null || t.at !== null;
   // Under a card these must not compete with its own buttons.
   const under = items.length > 0;
   const variant = under ? 'quiet' : 'outline';
@@ -324,7 +325,7 @@ function Acts({ t, d, items, state }: { t: Task; d: Detail; items: Item[]; state
       {t.project && !d.chat && !done && (
         // While you edit, Save is the main button. What you changed must not be left out of the start.
         <Button
-          variant={edit === undefined && t.after === null ? 'default' : 'outline'}
+          variant={edit === undefined && !waits ? 'default' : 'outline'}
           disabled={off || (changed && !edit.trim())}
           onClick={async () => {
             if (changed && !(await task.edit(t.id, edit))) return;
@@ -332,11 +333,17 @@ function Acts({ t, d, items, state }: { t: Task; d: Detail; items: Item[]; state
             void task.start(t.id);
           }}
         >
-          {starting ? 'Starting' : changed ? 'Save and start' : t.after === null ? 'Start' : 'Start now'}
+          {starting ? 'Starting' : changed ? 'Save and start' : waits ? 'Start now' : 'Start'}
         </Button>
       )}
       {d.text !== null && <WorkflowPicker t={t} d={d} state={state} disabled={off} />}
       {d.text !== null && t.project && <AfterPicker t={t} state={state} disabled={off} />}
+      {d.text !== null && t.project && (
+        <Button variant="outline" disabled={off} aria-haspopup="dialog" onClick={() => set({ dialog: { kind: 'at', task: t.id, at: t.at, repeats: t.repeats } })}>
+          <Icon name="calendar" className="size-4" />
+          {t.at ? 'Change time' : 'Start at'}
+        </Button>
+      )}
       {d.lead && <LeadPicker cloud={t.cloud} lead={d.lead} standards={standards} disabled={off} onChange={(lead) => void task.lead(t.id, lead)} />}
       {canResume && !done && (
         <Button variant={variant} disabled={off} onClick={() => task.resume(t.id)}>

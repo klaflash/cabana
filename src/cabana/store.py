@@ -35,6 +35,8 @@ CREATE TABLE task (
   cloud INTEGER NOT NULL DEFAULT 0,
   automerge INTEGER,
   starts_after INTEGER,
+  starts_at TEXT,
+  repeats TEXT,
   summary TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -126,7 +128,7 @@ CREATE TABLE plan_limit (
   resets_at TEXT,
   PRIMARY KEY (agent, model)
 );
-PRAGMA user_version = 22;
+PRAGMA user_version = 23;
 """
 # One entry per version: MIGRATIONS[1] turns version 1 into 2.
 MIGRATIONS = {
@@ -227,8 +229,13 @@ MIGRATIONS = {
     20: ["ALTER TABLE message ADD COLUMN question INTEGER"],
     # The task that one which has not started waits for. NULL: you start it.
     21: ["ALTER TABLE task ADD COLUMN starts_after INTEGER"],
+    # When a task that has not started does by itself, and how it repeats, like "daily 09:00".
+    22: [
+        "ALTER TABLE task ADD COLUMN starts_at TEXT",
+        "ALTER TABLE task ADD COLUMN repeats TEXT",
+    ],
 }
-VERSION = 22
+VERSION = 23
 BACKUPS = 3  # copies of the database to keep
 NAME_LIMIT = 28
 POINTS = {"risk": "R", "decided": "D"}  # event kinds that get a code on the cards
@@ -450,6 +457,14 @@ class Store:
             "AND (?1 IS NULL OR starts_after = ?1) "
             "AND NOT EXISTS (SELECT 1 FROM session WHERE task_id = t.id) ORDER BY id",
             first,
+        )
+
+    def due_to_start(self, at: str) -> list[sqlite3.Row]:
+        """The tasks whose set time has come."""
+        return self.all(
+            "SELECT * FROM task t WHERE state != 'done' AND starts_at <= ? "
+            "AND NOT EXISTS (SELECT 1 FROM session WHERE task_id = t.id) ORDER BY starts_at, id",
+            at,
         )
 
     def event(self, task_id: int, kind: str, body: str) -> None:

@@ -8,6 +8,7 @@ import { type Detail, get, type Model, type Item, type Lead, listen, type Past, 
 import { REACTIONS, type Reaction } from '@/components/robot';
 import { isOver } from '@/format';
 import type { Spoken } from '@/spoken';
+import { type Repeat, type When, whenText } from '@/when';
 
 /** An item's ID, one of its questions like 31.2 as text, a task's ID like T5, "new", "settings" or "project". */
 type Key = number | string;
@@ -19,6 +20,7 @@ export type OpenDialog =
   | { kind: 'project'; added?: (name: string) => void } // add one
   | { kind: 'link' | 'delete'; task: number }
   | { kind: 'revert'; task: number }
+  | { kind: 'at'; task: number; at: string | null; repeats: Repeat | null }
   | { kind: 'close' | 'done'; task: number; working: boolean }
   | { kind: 'cancel'; task: number; working: boolean; pr: boolean };
 
@@ -56,6 +58,7 @@ interface Ui {
     lead?: Lead; // counts only while the task is on the same agent. "cloud" is one here
     save?: boolean;
     after?: number; // it starts once this task is done
+    at?: When; // or at this time
     completed?: boolean; // no new task: search only the finished ones
     spoken?: Spoken[]; // set by words in the text, which come back if you remove it
     ignore?: string[]; // words you put back
@@ -222,7 +225,7 @@ const unsaved = () =>
   !!ui.dialog ||
   ui.busy.size > 0 ||
   !!draftOf('new') ||
-  !!ui.server?.tasks.some((t) => (t.line === 'Not started' || t.after !== null) && ui.edits[t.id] !== undefined) ||
+  !!ui.server?.tasks.some((t) => (t.line === 'Not started' || t.after !== null || t.at !== null) && ui.edits[t.id] !== undefined) ||
   // A finished task has no box for its draft any more.
   !!ui.server?.tasks.some((t) => !isOver(t) && draftOf(`T${t.id}`)) ||
   !!ui.server?.items.some((i) => [i, ...partsOf(i)].some(answered));
@@ -485,6 +488,7 @@ export const task = {
   },
   workflow: (id: number, workflow: string | null) => onTask(id, 'workflow', { workflow }, 'Saved'),
   after: (id: number, first: number | null) => onTask(id, 'after', { task: first }, 'Saved'),
+  at: (id: number, when: When | null) => onTask(id, 'at', when ?? { at: null }, 'Saved'),
   lead: (id: number, lead: Lead) => onTask(id, 'lead', lead, 'Saved'),
   start: (id: number) => onTask(id, 'start', {}, 'Started'),
   resume: (id: number) => onTask(id, 'resume', {}, 'Chat open'),
@@ -519,8 +523,9 @@ export const task = {
     const text = draftOf(`T${id}`);
     if (text && (await onTask(id, 'message', { text, now }, 'Saved'))) setDraft(`T${id}`, '');
   },
-  async create(data: { after?: number }, start: boolean) {
-    const saved = data.after === undefined ? 'Saved for later' : `Starts after T${data.after}`;
+  async create(data: { after?: number; at?: string; repeats?: Repeat | null }, start: boolean) {
+    const { after, at, repeats = null } = data;
+    const saved = at ? `Starts ${whenText({ at, repeats })}` : after === undefined ? 'Saved for later' : `Starts after T${after}`;
     const out = await post('new', '/api/tasks', data, start ? undefined : saved);
     if (!out?.created) return false;
     setDraft('new', '');

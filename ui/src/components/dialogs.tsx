@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@/components/u
 import { Input } from '@/components/ui/input';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { set, task, useUi } from '@/state';
+import { type Repeat, whenOf } from '@/when';
 
 const close = () => set({ dialog: null });
 
@@ -85,6 +86,42 @@ function CloseChat({ id, working }: { id: number; working: boolean }) {
   );
 }
 
+/** What a date and time field holds, in your time zone. */
+const fieldOf = (stamp: string) => {
+  const at = new Date(stamp);
+  return new Date(at.getTime() - at.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+};
+
+function StartAt({ id, at, repeats }: { id: number; at: string | null; repeats: Repeat | null }) {
+  const [how, setHow] = useState<string>(repeats ?? 'once');
+  const [first] = useState(() => fieldOf(at ?? whenOf('tomorrow 9am')!.at));
+  const send = (data: Record<string, FormDataEntryValue>) =>
+    task.at(id, how === 'never' ? null : { at: new Date(data.at as string).toISOString(), repeats: how === 'once' ? null : (how as Repeat) });
+  return (
+    <Form title="Start at a set time" label="Save" onSend={send}>
+      <div hidden={how === 'never'}>
+        <Field label="Start">
+          <Input name="at" type="datetime-local" required={how !== 'never'} defaultValue={first} />
+        </Field>
+      </div>
+      <RadioGroup aria-label="Repeat" value={how} onValueChange={(v) => setHow(v as string)}>
+        {[
+          ['once', 'Once'],
+          ['daily', 'Every day'],
+          ['weekdays', 'Every weekday'],
+          ['weekly', 'Every week'],
+          ...(at ? [['never', 'Do not start by itself']] : []),
+        ].map(([value, label]) => (
+          <label key={label} className="flex w-fit items-center gap-2.25">
+            <RadioGroupItem value={value} aria-label={label} /> {label}
+          </label>
+        ))}
+      </RadioGroup>
+      <p className="mt-3.5 mb-3.5 text-sm text-muted-foreground">If this computer is asleep at that time, you are asked before it starts.</p>
+    </Form>
+  );
+}
+
 export function Dialogs() {
   const { dialog } = useUi();
   switch (dialog?.kind) {
@@ -111,6 +148,8 @@ export function Dialogs() {
           </p>
         </Form>
       );
+    case 'at':
+      return <StartAt id={dialog.task} at={dialog.at} repeats={dialog.repeats} />;
     case 'revert':
       return (
         <Form title="Revert this task?" label="Revert" onSend={() => task.revert(dialog.task)}>

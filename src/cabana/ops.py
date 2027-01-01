@@ -29,6 +29,7 @@ from cabana import (
     questions,
     repos,
     revert,
+    schedule,
     skills,
 )
 from cabana.config import FAST_MODE, CabanaError, Config, Project, agents_known, locked
@@ -272,7 +273,8 @@ class Ops:
 
     def _started(self, task_id: int, runner_id: str) -> str:
         with self.store.tx():
-            self.store.set("task", task_id, starts_after=None)
+            schedule.carry_on(self, self.store.task(task_id))  # you started it early
+            self.store.set("task", task_id, starts_after=None, starts_at=None)
             self.store.withdraw_start(task_id)
         return runner_id
 
@@ -1369,6 +1371,8 @@ class Ops:
             waiting_on=None,
             wake_at=None,
             starts_after=None,
+            starts_at=None,
+            repeats=None,
             done_at=self.store.task(task_id)["done_at"] or now(),
         )
         self.store.withdraw(task_id, "decision", "push", "finished", "stopped", "reminder")

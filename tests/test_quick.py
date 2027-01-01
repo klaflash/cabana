@@ -225,7 +225,8 @@ def test_the_upgrade_turns_levels_into_workflows(tmp_path):
             "  level_by TEXT CHECK (level_by IN ('user','lead')),\n",
         )
         .replace(
-            "  cloud INTEGER NOT NULL DEFAULT 0,\n  automerge INTEGER,\n  starts_after INTEGER,\n",
+            "  cloud INTEGER NOT NULL DEFAULT 0,\n  automerge INTEGER,\n"
+            "  starts_after INTEGER,\n  starts_at TEXT,\n  repeats TEXT,\n",
             "",
         )
         .replace(
@@ -238,7 +239,7 @@ def test_the_upgrade_turns_levels_into_workflows(tmp_path):
         .replace(MIGRATIONS[15][0] + ";\n", "")
         .replace("  resets_at TEXT,\n", "")
         .replace(MIGRATIONS[18][0] + ";\n", "")
-        .replace("user_version = 22", "user_version = 12")
+        .replace("user_version = 23", "user_version = 12")
     )
     for level in ("simple", "complex", None):
         db.execute(

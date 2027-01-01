@@ -168,6 +168,7 @@ const THIN = {
       <path d="M10 5.75V10l3 1.75" />
     </>
   ),
+  calendar: <path d="M3 4.5h14v12.5H3zM3 8.5h14M7 2.5v4M13 2.5v4" />,
   models: (
     <>
       <path d="M2.5 6.5h8.25M15.25 6.5h2.25M2.5 13.5h2.25M9.25 13.5h8.25" />

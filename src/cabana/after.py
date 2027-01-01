@@ -1,11 +1,13 @@
-"""Starting a task by itself once another one is done, so also after its pipeline passed."""
+"""Starting a task by itself: once another one is done, so also after its pipeline passed, or at a
+set time (schedule.py)."""
 
 import json
 import threading
 from contextlib import suppress
+from datetime import datetime
 from typing import TYPE_CHECKING
 
-from cabana import cloud, forge, local
+from cabana import cloud, forge, local, schedule
 from cabana.config import CabanaError, locked
 
 if TYPE_CHECKING:
@@ -51,6 +53,7 @@ def choose(ops: "Ops", task_id: int, first: int | None) -> None:
                 raise CabanaError(f"T{first} already waits for T{task_id}.")
             at = store.task(at)["starts_after"]
         store.withdraw_start(task_id)
+        store.set("task", task_id, starts_at=None, repeats=None)
     store.set("task", task_id, starts_after=first)
 
 
@@ -78,6 +81,8 @@ def start_ready(ops: "Ops", starting: Starting) -> None:
                 now = ops.store.task(t["id"])
                 if now["starts_after"] == t["starts_after"] and not ops.store.session(t["id"]):
                     ask(ops, now, said)
+    for t in ops.store.due_to_start(schedule.stamp(schedule.clock())):
+        _start(ops, starting, t["id"])
 
 
 def _start(ops: "Ops", starting: Starting, task_id: int) -> None:
@@ -85,9 +90,13 @@ def _start(ops: "Ops", starting: Starting, task_id: int) -> None:
         return
     try:
         with locked(ops.cfg.home, "work", shared=True):  # an update waits for it
-            t = ops.store.task(task_id)
-            if t["starts_after"] is None or t["state"] == "done" or ops.store.session(task_id):
-                return  # you changed it just now
+            with ops.store.tx():
+                t = ops.store.task(task_id)
+                waits = t["starts_after"] is not None or t["starts_at"] is not None
+                if not waits or t["state"] == "done" or ops.store.session(task_id):
+                    return  # you changed it just now
+                if t["starts_at"] and not _on_time(ops, t):
+                    return
             try:
                 project = ops.cfg.project(t["project"])
                 if not local.no_remote(project.path):
@@ -101,12 +110,33 @@ def _start(ops: "Ops", starting: Starting, task_id: int) -> None:
         starting.drop(task_id)
 
 
+def _on_time(ops: "Ops", t) -> bool:
+    """False if it must not start now. If it missed its time, you are asked. In a transaction."""
+    if datetime.fromisoformat(t["starts_at"]) > schedule.clock():
+        return False  # you changed it just now
+    following = schedule.carry_on(ops, t)  # first, so a start that is cut off does not end the row
+    if not schedule.missed(t):
+        return True
+    brief = (
+        f"It was due {schedule.time_text(t['starts_at'])}, but the computer was asleep or `cabana` "
+        "was not running. Start it now, or dismiss this to keep it for later."
+    )
+    if following:
+        at = schedule.time_text(ops.store.task(following)["starts_at"])
+        brief += f" The next run is T{following}, {at}."
+    _card(ops, t["id"], "It missed its start. Start it now?", brief)
+    return False
+
+
 def _failed(ops: "Ops", t, why: str) -> None:
     with ops.store.tx():
         if ops.store.session(t["id"]):
             return
-        name = _name(ops, t["starts_after"])
-        brief = f"{name} is finished, but this task could not start: {forge.without_logins(why)}"
+        if t["starts_at"]:
+            due = f"It was due {schedule.time_text(t['starts_at'])}"
+        else:
+            due = f"{_name(ops, t['starts_after'])} is finished"
+        brief = f"{due}, but this task could not start: {forge.without_logins(why)}"
         _card(ops, t["id"], "This task could not start", brief)
 
 
@@ -130,4 +160,4 @@ def _card(ops: "Ops", task_id: int, title: str, brief: str) -> None:
     payload = json.dumps({"label": "Did not start", "start": True})
     ops.store.withdraw_start(task_id)
     ops.store.add_item(task_id, "reminder", title, brief, payload=payload)
-    ops.store.set("task", task_id, starts_after=None)
+    ops.store.set("task", task_id, starts_after=None, starts_at=None)

@@ -3346,7 +3346,7 @@ def test_the_agent_hint_names_only_agents_with_models(w, ui, cursor):
     project(page, "app")
     seen = []
     hint = page.locator("form .animate-hint")
-    for _ in range(13):
+    for _ in range(14):
         seen.append(hint.inner_text())
         skip(hint)
         expect(hint).not_to_have_text(seen[-1])

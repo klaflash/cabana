@@ -30,6 +30,7 @@ from cabana import (
     prompts,
     questions,
     revert,
+    schedule,
     takeover,
     undo,
     update,
@@ -477,6 +478,8 @@ def task_status(store: Store, t, items: list, starting: bool) -> tuple[str, str]
     if s is None:
         if t["starts_after"]:
             return "waiting", f"Starts after T{t['starts_after']}"
+        if t["starts_at"]:
+            return "waiting", f"Starts {schedule.text(t)}"
         return "idle", "Not started"
     working = s["turn_open"] or s["status"] == SessionStatus.WORKING
     if due and not working:
@@ -673,6 +676,8 @@ def view(
                 "line": line,
                 "card": bool(own),
                 "after": t["starts_after"],
+                "at": t["starts_at"],
+                "repeats": t["repeats"].split()[0] if t["repeats"] else None,
                 "agent": agent and {"status": agent[0], "line": agent[1]},
                 "working_since": working_since(store, t, doing),
                 "cloud": bool(t["cloud"]),
@@ -776,6 +781,8 @@ class NewTask(BaseModel):
     automerge: bool | None = None  # None: as the settings say
     workflow: str | None = None  # None: the lead chooses
     after: int | None = None  # it starts once this task is done
+    at: str | None = None  # or at this time
+    repeats: str | None = None  # a name in schedule.REPEATS
     lead: Lead | None = None  # None: the standard model
 
 
@@ -789,6 +796,11 @@ class PickedWorkflow(BaseModel):
 
 class After(BaseModel):
     task: int | None  # None: you start it
+
+
+class At(BaseModel):
+    at: str | None  # None: you start it
+    repeats: str | None = None
 
 
 class Assign(BaseModel):
@@ -1098,6 +1110,8 @@ def create_app(supervisor: Supervisor) -> FastAPI:
                 ops.check_skills(task_id)
                 if body.after is not None:
                     after.choose(ops, task_id, body.after)
+                elif body.at is not None:
+                    schedule.choose(ops, task_id, body.at, body.repeats)
             return shown(ops, task) | {"created": task_id}
 
     @app.post("/api/tasks/{task_id}/lead")
@@ -1134,6 +1148,15 @@ def create_app(supervisor: Supervisor) -> FastAPI:
                 raise CabanaError(f"T{task_id} is already starting.")
             with ops.store.tx():
                 after.choose(ops, task_id, body.task)
+            return shown(ops, task)
+
+    @app.post("/api/tasks/{task_id}/at")
+    def start_at(task_id: int, body: At, task: int | None = None):
+        with opened() as ops, starting_lock:
+            if task_id in starting:
+                raise CabanaError(f"T{task_id} is already starting.")
+            with ops.store.tx():
+                schedule.choose(ops, task_id, body.at, body.repeats)
             return shown(ops, task)
 
     @app.post("/api/tasks/{task_id}/project")

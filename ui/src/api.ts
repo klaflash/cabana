@@ -1,4 +1,5 @@
 // The API's shape. It follows view() in src/cabana/web/app.py.
+import type { Repeat } from '@/when';
 
 export type Status =
   | 'need'
@@ -184,6 +185,8 @@ export interface Task {
   line: string;
   card: boolean; // it has one in the queue
   after: number | null; // it has not started, and does once this task is done
+  at: string | null; // or at this time
+  repeats: Repeat | null; // then a new task waits for the next time
   agent: { status: Status; line: string } | null; // while the line above is about an open card
   working_since: string | null;
   cloud: boolean;

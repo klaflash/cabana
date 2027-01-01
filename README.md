@@ -73,6 +73,8 @@ Until a task starts, its page lets you edit its description and pick its workflo
 
 It can also wait for another task: type `/after T12` in the bar when you create it, pick that one under "Start after" on its page, or use `cabana new "..." --after T12` or `cabana edit T12 --after T11`. It then starts by itself once the other one is done, which includes its merge and the pipeline after it. If the other one is cancelled, deleted or ends without merging its pull request, a card asks you whether to start it anyway. `--after none` ends the wait.
 
+Or it can start at a set time: type `/at 9am`, `/at tomorrow 14:00` or `/at every weekday 9am` in the bar, use "Start at" on its page, or add `--at 2027-01-05T09:00` to `cabana new` or `cabana edit`. To repeat it, add `--repeat daily`, `weekdays` or `weekly`. Each run is a task of its own, and a copy waits for the next one. To end that, delete the copy or take away its time. `--at none` does that too. `cabana` must be running and the computer awake. If a task is more than 10 minutes late, it does not start: a card asks you whether to start it anyway. Runs missed in a row are one card.
+
 ## Your own workflows
 
 A workflow says how the lead works on a task. Each is a Markdown file in `~/.cabana/workflows/`, and its file name is its command: `lock-audit.md` becomes `/lock-audit`. Changes count from the next task you start. A started task keeps the version it began with.
