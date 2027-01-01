@@ -126,6 +126,8 @@ export interface Item {
   created_at: string;
   model: string | null;
   agent: string | null; // whose model it is. null for chats from before cabana recorded it
+  workflow: string | null; // of its task. null: the lead has not chosen yet
+  workflow_by: 'user' | 'lead' | null;
   thread: Message[];
   waiting: 'sending' | 'replying' | 'failed' | null;
   error: string | null;

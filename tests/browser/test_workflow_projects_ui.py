@@ -134,3 +134,19 @@ def test_open_the_steps_from_a_task(w, ui):  # noqa: F811
     expect(dialog.get_by_role("list", name=re.compile("^Steps of"))).to_have_count(1)
     button(dialog, "Close").click()
     expect(dialog).to_have_count(0)
+
+
+def test_open_the_steps_from_the_queue(w, ui):  # noqa: F811
+    task = w.task()
+    item = w.ask(task)
+    page = ui()
+    card = page.locator(f"#item{item}")
+    title = card.locator("[data-title]")
+    if title.get_attribute("aria-expanded") == "false":
+        title.click()
+    expect(card.get_by_label("Your message")).to_be_visible()
+    expect(card.get_by_title("Task workflow")).to_have_count(0)  # the lead has not chosen yet
+    w.store.choose_workflow(task, "verified")
+    button(card, "Verified, lead’s choice").click()
+    dialog = page.get_by_role("dialog", name="Settings", exact=True)
+    expect(dialog.get_by_role("list", name="Steps of Verified")).to_be_in_viewport()

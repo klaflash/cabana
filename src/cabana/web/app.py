@@ -271,6 +271,8 @@ def view_item(ops: Ops, i) -> dict:
         "created_at": i["created_at"],
         "model": i["model"],
         "agent": store.agent_of(i),
+        "workflow": t["workflow"],
+        "workflow_by": t["workflow_by"],
         **view_thread(store, s, thread),
         # The other agents a stopped task can go on with, by the lead model each would get.
         "others": takeover.offers(ops, t) if i["kind"] == "stopped" else {},

@@ -15,6 +15,7 @@ import { Larger, Visual } from '@/components/visual';
 import { age, kindOf, projectOf, type Tone } from '@/format';
 import { cn } from '@/lib/utils';
 import { AgentLogo, ModelName } from '@/components/model-name';
+import { WorkflowName } from '@/components/workflow-name';
 import { act, answered, type Asked, choice, draftOf, keyOf, partsOf, set, shownOf, turn, useUi } from '@/state';
 
 const QUICK: Partial<Record<Item['kind'], string[]>> = {
@@ -312,9 +313,10 @@ function Body({ card, page }: { card: Item; page: boolean }) {
       )}
       <Acts item={i} page={page} />
       {i.n && <Together item={card} />}
-      {!page && i.model && (
-        <div className="mt-5 border-t pt-3.5 text-sm/5 text-muted-foreground">
-          <ModelName agent={i.agent} model={i.model} title="Model that wrote this" />
+      {!page && (i.model || i.workflow) && (
+        <div className="mt-5 flex flex-wrap items-center gap-x-3.5 gap-y-1 border-t pt-3.5 text-sm/5 text-muted-foreground">
+          {i.model && <ModelName agent={i.agent} model={i.model} title="Model that wrote this" />}
+          {i.workflow && <WorkflowName name={i.workflow} by={i.workflow_by} />}
         </div>
       )}
     </div>
