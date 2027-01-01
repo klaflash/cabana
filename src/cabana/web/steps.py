@@ -50,7 +50,7 @@ def plan_of(flow: Workflow, files: Catalog, now: Settings, asks_all: bool) -> li
         tested = [n for n, p in projects.items() if gated or p.test or p.lint]
         only = len(tested) < len(projects)
         out.append(box(name, "Cabana", f"Only in {some(tested)}" if only else None))
-    alone = [n for n in projects if now.automerge_for(n) and not asks_all]
+    alone = [n for n in projects if now.automerge_for(n, flow.name) and not asks_all]
     if alone and len(alone) == len(projects):
         out.append(box(BY_ITSELF, "Cabana", "Asks you if the work is not routine"))
     else:

@@ -25,6 +25,7 @@ from cabana import (
     automerge,
     cloud,
     config,
+    earned,
     notify,
     onboard,
     projects,
@@ -46,6 +47,7 @@ from cabana.config import (
     locked,
     save_all,
     save_automerge,
+    save_earned,
     save_models,
 )
 from cabana.ops import Ops
@@ -154,7 +156,7 @@ def view_push(now: Settings, t, p: dict) -> dict:
     enabled = (
         bool(t["automerge"])
         if t["automerge"] is not None
-        else bool(project and now.automerge_for(name))
+        else bool(project and now.automerge_for(name, t["workflow"]))
     )
     reason = p.get("review_reason")
     # Older requests recorded only the agent's ruling.
@@ -187,6 +189,7 @@ def view_push(now: Settings, t, p: dict) -> dict:
             for k in ("steps_checked", "skipped", "tests_changed", "pipeline_changed")
         },
         "partial": p.get("partial", False),
+        "lost": p.get("lost"),
     }
 
 
@@ -277,6 +280,7 @@ def view_item(ops: Ops, i) -> dict:
         "options": view_options(t["id"], json.loads(i["options"])),
         "questions": view_questions(store, i, s, thread),
         "push": view_push(ops.cfg.now, t, payload) if i["kind"] == "push" else None,
+        "earned": earned.offered(ops, i),
         "adds": "project" in payload,
         "check": payload["check"]["step"] if "check" in payload else payload.get("needed"),
         "undo": markdown.renderInline(json.loads(i["payload"] or "{}").get("undo") or "") or None,
@@ -639,6 +643,7 @@ def view_settings(now: Settings, home: Path) -> dict:
         "automerge": {
             "all": now.automerge,
             "projects": {name: p.automerge for name, p in sorted(now.projects.items())},
+            "workflows": {name: p.automerge_workflows for name, p in sorted(now.projects.items())},
             "asks": [says for rule, says in automerge.RULES.items() if rule in rules.asks],
             "own": bool(rules.text),
             "problem": rules.problem,
@@ -867,6 +872,15 @@ class Automerge(BaseModel):
     value: bool | None  # None: the project uses what all do
 
 
+class Earned(BaseModel):
+    project: str
+    workflow: str
+
+
+class Offer(BaseModel):
+    accept: bool
+
+
 class WorkflowProjects(BaseModel):
     workflow: str
     projects: list[str]  # empty: all
@@ -1046,12 +1060,19 @@ def create_app(supervisor: Supervisor) -> FastAPI:
                 text = f"{prompts.option_text(item, body.option)}\n\n{text}".strip()
             each = None if body.answers is None else [a.model_dump() for a in body.answers]
             ops.answer(item_id, text, each)
-            return shown(ops, task)
+            about = json.loads(ops.store.item(item_id)["payload"] or "{}")
+            return shown(ops, task) | {"lost": [x] if (x := about.get("lost")) else []}
 
     @app.post("/api/items/{item_id}/followup")
     def followup(item_id: int, body: Followup, task: int | None = None):
         with opened() as ops:
             ops.followup(item_id, body.text.strip(), body.question)
+            return shown(ops, task)
+
+    @app.post("/api/items/{item_id}/automerge")
+    def answer_offer(item_id: int, body: Offer, task: int | None = None):
+        with opened() as ops:
+            earned.answer(ops, item_id, body.accept)
             return shown(ops, task)
 
     @app.post("/api/items/{item_id}/dismiss")
@@ -1274,8 +1295,8 @@ def create_app(supervisor: Supervisor) -> FastAPI:
     @app.post("/api/tasks/{task_id}/revert")
     def take_back(task_id: int, task: int | None = None):
         with opened() as ops:
-            revert.revert(ops, task_id)
-            return shown(ops, task)
+            lost = revert.revert(ops, task_id)
+            return shown(ops, task) | {"lost": lost}
 
     @app.post("/api/tasks/{task_id}/retry")
     def retry(task_id: int, task: int | None = None):
@@ -1314,6 +1335,13 @@ def create_app(supervisor: Supervisor) -> FastAPI:
     @app.post("/api/settings/automerge")
     def set_automerge(body: Automerge, task: int | None = None):
         save_automerge(cfg.home, body.project, body.value)
+        cfg.reload()
+        with opened() as ops:
+            return shown(ops, task) | {"settings": view_settings(cfg.now, cfg.home)}
+
+    @app.post("/api/settings/automerge/remove")
+    def remove_earned(body: Earned, task: int | None = None):
+        save_earned(cfg.home, body.project, body.workflow, False)
         cfg.reload()
         with opened() as ops:
             return shown(ops, task) | {"settings": view_settings(cfg.now, cfg.home)}

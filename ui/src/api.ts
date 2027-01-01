@@ -50,6 +50,13 @@ export interface Push {
   tests_changed: string[]; // tests that it changes or deletes, if the workflow has a check
   pipeline_changed?: string[]; // files that can change what the pipeline checks, if one runs the tests
   partial?: boolean; // there are more files or lines than the server shows
+  lost?: Lost | null; // sending it back ended automerge here
+}
+
+/** A workflow that no longer merges by itself in a project. */
+export interface Lost {
+  project: string;
+  workflow: string;
 }
 
 /** What a second agent found when it tested the change against your request. */
@@ -114,6 +121,7 @@ export interface Item {
   options: Option[];
   questions: Question[]; // that you answer together. Empty: the card itself asks
   push: Push | null;
+  earned: number | null; // pushes you approved in a row, if the card offers automerge for its workflow
   adds: boolean; // a question that adds a project
   check: string | null; // the step whose check failed too often, or that the agent asks to skip
   undo: string | null; // HTML: the cost of choosing wrong, on questions
@@ -339,6 +347,7 @@ export interface ServerState {
   created?: number; // only after creating a task
   dropped?: string | null; // only after giving a task its project: the workflow that is not for it
   settings?: Settings; // only after saving them
+  lost?: Lost[]; // only after an answer or a revert: where that ended automerge
 }
 
 export type Role = 'lead' | 'cheap' | 'strong' | 'review';
@@ -360,6 +369,7 @@ export interface Settings {
   automerge: {
     all: boolean;
     projects: Record<string, boolean | null>; // null: as `all`
+    workflows: Record<string, string[]>; // by project, those that earned automerge there
     asks: string[]; // what still asks you, by the header of ~/.cabana/automerge.md
     own: boolean; // the file also has rules in your own words
     problem: string | null; // of that file

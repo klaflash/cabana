@@ -6,7 +6,7 @@ import { flushSync } from 'react-dom';
 import { toast } from 'sonner';
 import { type Detail, get, type Model, type Item, type Lead, listen, type Past, type Runner, type ServerState, type Settings, type Setup, send, type Task } from '@/api';
 import { REACTIONS, type Reaction } from '@/components/robot';
-import { isOver } from '@/format';
+import { isOver, labelOf } from '@/format';
 import type { Spoken } from '@/spoken';
 import { type Repeat, type When, whenText } from '@/when';
 
@@ -327,6 +327,9 @@ const quoted = (passage: string) => passage.replace(/\n{2,}/g, '\n').replace(/^/
 
 const PIPELINE = 'Merged, watching the pipeline';
 
+/** Says where automerge ended, after another sentence. */
+const lostIn = (out: ServerState) =>
+  (out.lost ?? []).map(({ project, workflow }) => `. Automerge is off for ${labelOf(out, workflow)} in ${project}`).join('');
 const undoOf = (id: number): Offer => ({ label: 'Undo', run: () => void act.undo(id) });
 
 export const act = {
@@ -385,9 +388,10 @@ export const act = {
     if (document.activeElement === document.body) toTop(); // with the keys, you are on the next card
   },
   async changes(i: Item) {
-    if (!(await post(i.id, `/api/items/${i.id}/answer`, { text: draftOf(i.id) }))) return;
+    const out = await post(i.id, `/api/items/${i.id}/answer`, { text: draftOf(i.id) });
+    if (!out) return;
     react('acknowledging');
-    say('Changes requested', undoOf(i.id));
+    say(`Changes requested${lostIn(out)}`, undoOf(i.id));
   },
   async approve(i: Item) {
     const { local, more, before_merge, testing } = i.push!;
@@ -399,6 +403,9 @@ export const act = {
     if (local) say(`Merged into ${local}, ${more ? 'the agent goes on' : 'task done'}`);
     else say(before_merge ? 'Pushed, PR open' : 'Pushed, merges when checks pass', undoOf(i.id));
   },
+  /** Your answer to a card's offer to automerge its workflow. */
+  offer: (i: Item, accept: boolean) =>
+    post(i.id, `/api/items/${i.id}/automerge`, { accept }, accept ? 'Automerge is on. Remove it under Settings > Pushes' : 'Not now'),
   /** Opens an answered card again. */
   async undo(id: number) {
     if (!(await post(id, `/api/items/${id}/undo`, {}, 'The card is open again'))) return;
@@ -433,6 +440,9 @@ export const dismissLimit = ({ agent, model }: Lead) => post('limit', '/api/limi
 /** Whether routine pushes merge without asking. Without a project, in all of them. */
 export const saveAutomerge = (project: string | null, value: boolean | null) =>
   post('settings', '/api/settings/automerge', { project, value }, 'Saved');
+/** A workflow that earned automerge in a project asks again. */
+export const removeEarned = (project: string, workflow: string) =>
+  post('settings', '/api/settings/automerge/remove', { project, workflow }, 'Removed');
 /** Which projects a workflow is for. None means all. */
 export const saveWorkflowProjects = (workflow: string, projects: string[]) =>
   post('settings', '/api/settings/workflow', { workflow, projects }, 'Saved');
@@ -498,7 +508,9 @@ export const task = {
   finish: (id: number, force: boolean) => onTask(id, 'done', { force }, 'Done'),
   cancel: (id: number) => onTask(id, 'cancel', {}, 'Cancelled'),
   async revert(id: number) {
-    if (!(await onTask(id, 'revert', {}, 'The agent prepares the revert'))) return false;
+    const out = await onTask(id, 'revert', {});
+    if (!out) return false;
+    say(`The agent prepares the revert${lostIn(out)}`);
     // What it shipped changes with the revert, so load that again once it is done.
     const { [id]: _, ...completed } = ui.completed;
     set({ completed });

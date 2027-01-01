@@ -21,6 +21,7 @@ from cabana import (
     away,
     cloud,
     config,
+    earned,
     forge,
     gate,
     local,
@@ -1465,9 +1466,11 @@ class Ops:
             self.store.set("task", task_id, state="active", waiting_on=None, wake_at=None)
 
     # your side of a question
-    def answer(self, item_id: int, text: str, each: list[dict] | None = None) -> None:
+    def answer(
+        self, item_id: int, text: str, each: list[dict] | None = None, yours: bool = True
+    ) -> None:
         """`each` has one answer per question, as `questions.answers` returns them, for a card with
-        several. Without it, the text must name every one."""
+        several. Without it, the text must name every one. `yours`: not cabana's own answer."""
         if not text.strip() and each is None:
             raise CabanaError("The answer is empty.")
         landed = self._landed(item_id)
@@ -1495,6 +1498,9 @@ class Ops:
                 if landed:
                     self._tell_landed(item, landed)
                 self._activate(task_id)
+            if item["kind"] == "push":
+                note = {"lost": earned.lose(self, item)} if yours else {"by_cabana": True}
+                self.store.set("item", item_id, payload=json.dumps(about | note))
         if stops and not self.store.task(task_id)["cloud"]:  # there, its turn is over
             self.cut_off(task_id)
 
@@ -1596,7 +1602,7 @@ class Ops:
                 tip = git(project.path, "rev-parse", f"refs/heads/{branch}").strip()
             if tip != p["commit"]:
                 moved = f"The branch moved from {p['commit'][:7]} to {tip[:7]} after this request."
-                self.answer(item_id, f"{moved} Check the new commits.")
+                self.answer(item_id, f"{moved} Check the new commits.", yours=False)
                 raise CabanaError(f"Not pushed. {moved} The agent will request it again.")
         try:
             text = (item["title"], self._message(item))
@@ -1677,8 +1683,9 @@ class Ops:
                 print(f"T{i['task_id']}: not merged by itself: {e}", file=sys.stderr, flush=True)
 
     def _automerges(self, task_id: int, project: str) -> bool:
-        own = self.store.task(task_id)["automerge"]
-        return self.cfg.now.automerge_for(project) if own is None else bool(own)
+        t = self.store.task(task_id)
+        own = t["automerge"]
+        return self.cfg.now.automerge_for(project, t["workflow"]) if own is None else bool(own)
 
     def _routine(
         self,
@@ -1738,7 +1745,7 @@ class Ops:
                     moved = (
                         f"The branch moved from {p['commit'][:7]} to {tip[:7]} after this request."
                     )
-                    self.answer(item_id, f"{moved} Check the new commits.")
+                    self.answer(item_id, f"{moved} Check the new commits.", yours=False)
                     raise CabanaError(f"Not merged. {moved} The agent will request it again.")
                 ref = f"refs/heads/{base}"
                 p["landed_on"] = git(repo, "for-each-ref", "--format=%(objectname)", ref).strip()
@@ -1759,6 +1766,7 @@ class Ops:
                         item_id,
                         f"{said} Run `git {how} {base}` on this branch and resolve it. "
                         f"Do not change {base} itself.",
+                        yours=False,
                     )
                     raise CabanaError(f"Not merged. {said} The agent will request it again.") from e
                 except CabanaError as e:

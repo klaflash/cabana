@@ -699,6 +699,8 @@ def run(a) -> None:
         case "answer" | "followup":
             if a.cmd == "answer":
                 ops.answer(Q(a.item), answer_text(store, a))
+                if lost := json.loads(store.item(Q(a.item))["payload"] or "{}").get("lost"):
+                    print(f"Automerge is off for {lost['workflow']} in {lost['project']}.")
             else:
                 item_id, question = parse_part(a.item)
                 ops.followup(item_id, a.text, question)

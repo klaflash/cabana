@@ -1,4 +1,6 @@
 import type { Push } from '@/api';
+import { labelOf } from '@/format';
+import { useUi } from '@/state';
 import { CodeBlock } from '@/components/copy-code';
 import { Chevron, Icon } from '@/components/icons';
 import { Proof } from '@/components/proof';
@@ -63,11 +65,17 @@ function Tests({ says, paths }: { says: string; paths: string[] }) {
 
 /** On the task page the checks sit next to Merge and the commit is in the task menu. */
 export function PushFacts({ push, review = false }: { push: Push; review?: boolean }) {
-  const { commit, error, before_merge, description_extra, local, repo, more, ruling, review_reason, approved_as, proof, tests_changed: tests, pipeline_changed: pipeline = [] } = push;
+  const { commit, error, before_merge, description_extra, local, repo, more, ruling, review_reason, approved_as, proof, tests_changed: tests, pipeline_changed: pipeline = [], lost } = push;
+  const { server } = useUi();
   return (
     <>
       {approved_as && (
         <p className="mt-3.5 text-sm">You approved Q{approved_as}. This adds a conflict fix.</p>
+      )}
+      {lost && (
+        <p className="mt-3.5 text-sm">
+          Sending this back turned automerge off for {server ? labelOf(server, lost.workflow) : lost.workflow} in {lost.project}.
+        </p>
       )}
       {review && review_reason && (
         <div className="mt-8">

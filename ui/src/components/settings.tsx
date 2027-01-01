@@ -24,10 +24,10 @@ import {
 } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { WorkflowProjects } from '@/components/workflow-projects';
-import { matches } from '@/format';
+import { labelOf, matches } from '@/format';
 import { effortName, split } from '@/models';
 import { commandOf } from '@/spoken';
-import { loadModels, saveAutomerge, saveModels, saveProject, set, useUi } from '@/state';
+import { loadModels, removeEarned, saveAutomerge, saveModels, saveProject, set, useUi } from '@/state';
 
 const ROLES: [Role, string, string][] = [
   ['lead', 'Lead', 'Runs the task'],
@@ -88,6 +88,7 @@ const ASKS: Values = [['false', 'Ask me'], ['true', 'Automerge']];
 const LIST = new Intl.ListFormat('en-US');
 /** Whether routine pushes merge without asking, in all projects and in each one. */
 function Pushes() {
+  const { server } = useUi();
   const [saved, setSaved] = useState<Saved['automerge']>();
   const [query, setQuery] = useState('');
   const [error, setError] = useState('');
@@ -99,6 +100,12 @@ function Pushes() {
     const out = await saveAutomerge(project, value === 'null' ? null : value === 'true');
     if (out?.settings) setSaved(out.settings.automerge);
   };
+  const remove = async (project: string, workflow: string) => {
+    const out = await removeEarned(project, workflow);
+    if (out?.settings) setSaved(out.settings.automerge);
+  };
+  // A setting for all workflows decides before these.
+  const earned = (name: string) => (saved.all || saved.projects[name] !== null ? [] : saved.workflows[name] ?? []);
   const names = Object.keys(saved.projects);
   const found = names.filter((name) => matches(query, name));
   return (
@@ -130,12 +137,22 @@ function Pushes() {
           {!found.length && <p role="status" className="text-sm text-muted-foreground">No matching projects</p>}
           {found.map((name) => (
             <Row key={name} label={name}>
-              <Segments
-                label={`Routine pushes in ${name}`}
-                value={`${saved.projects[name]}`}
-                of={[['null', 'Same as all'], ...ASKS]}
-                onPick={(v) => void pick(name, v)}
-              />
+              <div className="grid gap-1.5">
+                <Segments
+                  label={`Routine pushes in ${name}`}
+                  value={`${saved.projects[name]}`}
+                  of={[['null', 'Same as all'], ...ASKS]}
+                  onPick={(v) => void pick(name, v)}
+                />
+                {earned(name).map((w) => (
+                  <div key={w} className="flex items-center justify-between gap-3 px-1">
+                    <span className="wrap-anywhere">{server ? labelOf(server, w) : w} merges by itself</span>
+                    <Button variant="quiet" aria-label={`Remove ${w} in ${name}`} onClick={() => void remove(name, w)}>
+                      Remove
+                    </Button>
+                  </div>
+                ))}
+              </div>
             </Row>
           ))}
         </div>

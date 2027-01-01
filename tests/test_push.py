@@ -332,6 +332,7 @@ def test_browser_shows_the_facts_and_approves(ops, task, tree, remote, host, sup
     assert item["push"] == {
         "base": "main",
         "automerge": False,
+        "lost": None,
         "review_reason": None,
         "approved_as": None,
         "checks": ["Lint"],

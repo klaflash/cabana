@@ -28,7 +28,8 @@ review = "grok-4.7@high"
 quick  = "grok-4.7@low"
 
 # With true, routine pushes merge without asking you. What still asks is in ~/.cabana/automerge.md. A project can have
-# its own `automerge`, and /automerge or /ask sets it for one task.
+# its own `automerge`, and /automerge or /ask sets it for one task. `automerge_workflows`
+# in a project lists the workflows that merge by themselves there. The cards offer that.
 [push]
 automerge = false
 

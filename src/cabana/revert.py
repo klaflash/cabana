@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from cabana import prompts
+from cabana import earned, prompts
 from cabana.config import CabanaError
 from cabana.store import Store
 
@@ -41,8 +41,9 @@ def running(store: Store, t) -> bool:
     return t["state"] != "done" and bool(store.events(t["id"], "revert"))
 
 
-def revert(ops: "Ops", task_id: int) -> None:
-    """Open the task again and ask its agent for the revert. It is delivered like any message."""
+def revert(ops: "Ops", task_id: int) -> list[dict[str, str]]:
+    """Open the task again and ask its agent for the revert. It is delivered like any message.
+    Returns where its workflow lost automerge."""
     store = ops.store
     with store.tx():
         t = store.task(task_id)
@@ -73,6 +74,7 @@ def revert(ops: "Ops", task_id: int) -> None:
                 store.drop_repo(r["id"])  # or `cabana repo` would not make it again
         store.release(task_id)
         store.add_message(task_id, "answer", text)
+        return [lost for i in pushes if (lost := earned.lose(ops, i))]
 
 
 def restore(ops: "Ops", task_id: int) -> None:
