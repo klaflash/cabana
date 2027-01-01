@@ -20,8 +20,9 @@ must not wait for a long build and then find it half wrong, so settle the whole 
    in the files yourself.
 5. Ask the user with `cabana ask` to approve the full design: what they get and the number of parts and
    rounds in the brief, its risks in `risks`, and each choice the plan makes for them in `decided`. Give real alternatives as options. If there is
-   only one sensible way, offer "Build it" and "Do not build it". For UI work, attach the mockup as the visual. Put
-   the path of `plan.md` in the summary.
+   only one sensible way, offer "Build it" and "Do not build it". For UI work, attach the mockup as the visual. It
+   does not replace the visuals of other questions on the card: if their options look different on screen, give
+   every option its own. Put the path of `plan.md` in the summary.
 
 Put their answer in the plan. If it opens a new question, ask that too. Start no builder while anything about the
 design is open.
