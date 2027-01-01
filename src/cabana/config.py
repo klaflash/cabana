@@ -16,6 +16,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
+if not (REPO / "workflows").is_dir():  # installed as a package, which has copies of these files
+    REPO = Path(__file__).resolve().parent / "shipped"
 ROLES = ("lead", "cheap", "strong", "review")
 # What the Models menu offers: the agents whose pushes cabana can block (worktree.py).
 AGENTS = {"cursor": "Cursor", "claude-code": "Claude Code", "codex": "Codex"}
