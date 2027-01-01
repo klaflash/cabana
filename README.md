@@ -77,6 +77,8 @@ It can also wait for another task: type `/after T12` in the bar when you create 
 
 A workflow says how the lead works on a task. Each is a Markdown file in `~/.cabana/workflows/`, and its file name is its command: `lock-audit.md` becomes `/lock-audit`. Changes count from the next task you start. A started task keeps the version it began with.
 
+To have an agent write one, type `/workflow` in any Claude Code or Cursor chat and describe it, or ask for an `cabana` workflow in Codex. If the command is missing, run `cabana sync`. To write one yourself:
+
 ```md
 ---
 description: Check the lock files

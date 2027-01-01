@@ -518,7 +518,7 @@ def doctor(cfg: config.Config) -> bool:
                 later=new,
             )
     check(shutil.which("cabana") is not None, "cabana is on PATH")
-    for name in ("cabana-protocol", "cabana-feature", "save"):
+    for name in ("cabana-protocol", "cabana-feature", "save", "workflow"):
         for root in (".agents", ".claude"):
             found = (Path.home() / root / "skills" / name).exists()
             check(found, f"skill {name} in ~/{root} (cabana sync)")
