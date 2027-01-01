@@ -4203,7 +4203,7 @@ def test_sidebar_and_page_fill_the_window(w, ui, tasks):
         assert (box["y"], box["height"]) == (0, page.viewport_size["height"])
 
 
-@pytest.mark.parametrize("logo", [".fill-robot", "[aria-label=Cabana]"])
+@pytest.mark.parametrize("logo", [".robot", "[aria-label=Cabana]"])
 def test_the_logo_opens_the_queue(w, ui, logo):
     w.ask(w.task())
     page = ui("#links")
@@ -4499,7 +4499,7 @@ def test_the_robot_celebrates_a_merge_but_not_a_task_without_one(w, ui):
 @pytest.mark.parametrize(
     ("theme", "body", "light", "cream"),
     [
-        ("Claude", "rgb(188, 101, 83)", "rgb(255, 210, 138)", "rgb(255, 233, 196)"),
+        ("Claude", "rgb(219, 110, 83)", "rgb(255, 210, 138)", "rgb(255, 233, 196)"),
         ("Medium", "rgb(89, 119, 154)", "rgb(118, 237, 242)", "rgb(215, 250, 249)"),
     ],
 )
@@ -4507,7 +4507,8 @@ def test_the_robot_follows_the_theme(w, ui, page, theme, body, light, cream):
     w.task()
     ui()
     look(page, theme)
-    expect(side(page).locator(".fill-robot")).to_have_css("fill", body)
+    expect(side(page).locator(".robot .figure")).to_have_css("fill", re.compile(r"url\(.*#.+\)"))
+    expect(side(page).locator(".robot stop").nth(1)).to_have_css("stop-color", body)
     expect(side(page).locator(".fill-robot-light")).to_have_css("fill", light)
     expect(page.locator("[data-sketch]")).to_be_visible()
     name = side(page).get_by_role("img", name="Cabana")

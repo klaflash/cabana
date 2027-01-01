@@ -1,6 +1,9 @@
 /* The moves of the robot, from `mockup/robot/Robot.css`. One pixel is a square of the drawing. */
 .robot {
   overflow: visible;
+  filter: drop-shadow(0 1px 1px #000a);
+
+  .visor { filter: drop-shadow(0 0 .26px color-mix(in srgb, var(--robot-light) 40%, transparent)); }
 
   &[data-pose="offline"] {
     opacity: 0.4;
@@ -8,6 +11,7 @@
   }
   &[data-pose="error"] .visor {
     fill: var(--robot-bad);
+    filter: none;
     animation: robot-fade 5s steps(25) infinite;
   }
   &[data-pose="attention"] {
@@ -46,7 +50,7 @@
 }
 
 @keyframes robot-alert {
-  0%, 50% { fill: var(--robot); }
+  0%, 50% { fill: var(--robot-top); }
   25%, 75% { fill: var(--robot-alert); }
 }
 @keyframes robot-scan {
@@ -82,7 +86,7 @@
 }
 @keyframes robot-light {
   22.222% { fill: var(--robot-light); }
-  55.556% { fill: var(--robot); }
+  55.556% { fill: var(--robot-top); }
 }
 @keyframes robot-spread {
   22.222% { transform: translateX(var(--spread)); }

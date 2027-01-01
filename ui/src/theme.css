@@ -99,7 +99,9 @@
   --major: #ff6b80;
   --board-border: color-mix(in srgb, var(--foreground) 43%, var(--background));
   --status-bad: #f4545b; /* beside --need, --bad looks too much like it */
-  --robot: #bc6553; /* its "sunset" palette */
+  --robot-top: #eb8061;
+  --robot: #db6e53; /* its "sunset" palette */
+  --robot-bottom: #c9614b;
   --robot-light: #ffd28a;
   --robot-cream: #ffe9c4;
   --robot-alert: #ffb547; /* its antenna when something needs you */
@@ -133,7 +135,9 @@
   --code: var(--foreground);
   --bar: var(--field);
   --selection: var(--work);
+  --robot-top: #7193ba;
   --robot: #59779a; /* its "original" palette */
+  --robot-bottom: #4c6686;
   --robot-light: #76edf2;
   --robot-cream: #d7faf9;
   --robot-bad: #ff5252;
@@ -174,7 +178,6 @@
   --color-major: var(--major);
   --color-board-border: var(--board-border);
   --color-status-bad: var(--status-bad);
-  --color-robot: var(--robot);
   --color-robot-light: var(--robot-light);
   --color-robot-cream: var(--robot-cream);
   --color-selection: var(--selection);

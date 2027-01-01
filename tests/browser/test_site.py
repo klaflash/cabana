@@ -100,8 +100,8 @@ def test_browsers_and_phones_find_an_icon(site, page):
     # Some places ask for these two without reading the page.
     asked = {f"{site}/favicon.ico", f"{site}/apple-touch-icon.png"}
     linked = set(links.evaluate_all("all => all.map(l => l.href)"))
-    assert asked < linked
-    assert all(page.request.get(url).ok for url in linked)
+    assert asked < {url.partition("?")[0] for url in linked}
+    assert all(page.request.get(url).ok for url in linked | asked)
 
 
 def test_each_copy_is_counted(site, page):
