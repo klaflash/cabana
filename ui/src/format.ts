@@ -37,6 +37,7 @@ const KIND: Record<Item['kind'], [Tone, string]> = {
 
 export function kindOf(i: Item): [Tone, string] {
   if (i.failed) return ['bad', i.failed];
+  if (i.start) return ['need', 'Did not start'];
   if (i.ready) return ['need', 'Ready to merge'];
   if (i.manual) return ['need', 'Pipeline needs a click'];
   if (i.approval) return ['need', 'Needs approval'];

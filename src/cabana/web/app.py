@@ -5,7 +5,6 @@ import hashlib
 import json
 import re
 import socket
-import threading
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext, suppress
 from datetime import timedelta
@@ -21,6 +20,7 @@ from markdown_it import MarkdownIt
 from pydantic import BaseModel
 
 from cabana import (
+    after,
     automerge,
     cloud,
     config,
@@ -264,6 +264,7 @@ def view_item(ops: Ops, i) -> dict:
         "problem": payload.get("problem"),
         "reply": is_reply(i),
         "ready": payload.get("ready"),
+        "start": "start" in payload,
         "manual": payload.get("manual"),
         "approval": payload.get("approval"),
         "pipeline": None if "conflict" in payload else payload.get("url"),
@@ -474,6 +475,8 @@ def task_status(store: Store, t, items: list, starting: bool) -> tuple[str, str]
         return "working", "Running tests" if testing(going[0]) else "Pushing"
     s = store.session(t["id"])
     if s is None:
+        if t["starts_after"]:
+            return "waiting", f"Starts after T{t['starts_after']}"
         return "idle", "Not started"
     working = s["turn_open"] or s["status"] == SessionStatus.WORKING
     if due and not working:
@@ -669,6 +672,7 @@ def view(
                 "status": status,
                 "line": line,
                 "card": bool(own),
+                "after": t["starts_after"],
                 "agent": agent and {"status": agent[0], "line": agent[1]},
                 "working_since": working_since(store, t, doing),
                 "cloud": bool(t["cloud"]),
@@ -782,6 +786,10 @@ class PickedWorkflow(BaseModel):
     workflow: str | None  # None: the lead chooses
 
 
+class After(BaseModel):
+    task: int | None  # None: you start it
+
+
 class Assign(BaseModel):
     project: str
 
@@ -881,8 +889,7 @@ def version() -> str:
 def create_app(supervisor: Supervisor) -> FastAPI:
     cfg, runner = supervisor.ops.cfg, supervisor.ops.runner
     hosts = {f"127.0.0.1:{cfg.port}", f"localhost:{cfg.port}"}
-    starting: set[int] = set()  # a first start can take minutes, and must not run twice
-    starting_lock = threading.Lock()
+    starting, starting_lock = supervisor.starting.tasks, supervisor.starting.lock
     page = version()
     jobs = onboard.Jobs(cfg, runner)
     apps: list[list[int]] = []  # one per open Dock app page: the items it still has to show
@@ -1117,6 +1124,15 @@ def create_app(supervisor: Supervisor) -> FastAPI:
                 ops.pick_workflow(task_id, body.workflow)
             return shown(ops, task)
 
+    @app.post("/api/tasks/{task_id}/after")
+    def start_after(task_id: int, body: After, task: int | None = None):
+        with opened() as ops, starting_lock:
+            if task_id in starting:
+                raise CabanaError(f"T{task_id} is already starting.")
+            with ops.store.tx():
+                after.choose(ops, task_id, body.task)
+            return shown(ops, task)
+
     @app.post("/api/tasks/{task_id}/project")
     def assign(task_id: int, body: Assign, task: int | None = None):
         with opened() as ops:
@@ -1125,15 +1141,13 @@ def create_app(supervisor: Supervisor) -> FastAPI:
 
     @app.post("/api/tasks/{task_id}/start")
     def start(task_id: int, task: int | None = None):
-        with starting_lock:
-            if task_id in starting:
-                raise CabanaError(f"T{task_id} is already starting.")
-            starting.add(task_id)
+        if not supervisor.starting.claim(task_id):
+            raise CabanaError(f"T{task_id} is already starting.")
         try:
             with opened() as ops:
                 ops.start(task_id)
         finally:
-            starting.discard(task_id)
+            supervisor.starting.drop(task_id)
         with opened() as ops:
             return shown(ops, task)
 

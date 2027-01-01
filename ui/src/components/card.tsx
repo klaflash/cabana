@@ -160,6 +160,8 @@ function Acts({ item: i, page }: { item: Asked; page: boolean }) {
       <>
         {dismiss()}
         {resume}
+        {/* The task page has its own Start, which also takes an unsaved edit along. */}
+        {i.start && !page && main(busy ? 'Starting' : 'Start', () => act.start(i))}
       </>
     );
   } else {

@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 from cabana import (
+    after,
     automerge,
     cloud,
     config,
@@ -83,7 +84,9 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--body", default="")
     c.add_argument("--link", action="append", default=[])
     c.add_argument("--workflow", help="without it, the agent chooses")
-    c.add_argument("--start", action="store_true")
+    g = c.add_mutually_exclusive_group()
+    g.add_argument("--start", action="store_true")
+    g.add_argument("--after", metavar="TASK", help="start it once this one is merged or done")
     c.add_argument("--cloud", action="store_true", help="run it on Cursor's servers")
     g = c.add_mutually_exclusive_group()
     g.add_argument(
@@ -103,6 +106,9 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--title")
     c.add_argument("--body", help="replaces the whole text below the title")
     c.add_argument("--workflow", help="counts as the user's choice. auto: the agent chooses")
+    c.add_argument(
+        "--after", metavar="TASK", help="start it once this one is merged or done. none: do not"
+    )
     c = cmd("link", "save a link on a task", "task", "url")
     c.add_argument("--note", default="")
     c = cmd("links", "search links across tasks")
@@ -332,6 +338,8 @@ def list_tasks(store: Store, include_done: bool) -> None:
     print("Tasks")
     for t in store.tasks(include_done):
         why = f" on {t['waiting_on']}" if t["waiting_on"] else ""
+        if t["starts_after"]:
+            why += f", starts after T{t['starts_after']}"
         print(
             f"  T{t['id']}  {state_of(t)}{why}  {t['name'] or t['title']}  ({session_line(store.session(t['id']))})"
         )
@@ -368,6 +376,8 @@ def show_task(store: Store, task_id: int) -> None:
         print(f"Workflow: {t['workflow']}, {whose} choice")
     if t["waiting_on"]:
         print(f"Waiting on: {t['waiting_on']}")
+    if t["starts_after"]:
+        print(f"Starts after: T{t['starts_after']}")
     if t["wake_at"]:
         print(f"Reminder: {t['wake_at']}")
     print(session_line(store.session(task_id)))
@@ -596,6 +606,8 @@ def run(a) -> None:
                 for url in a.link:
                     store.add_link(task_id, url)
                 ops.check_skills(task_id)
+                if a.after:
+                    after.choose(ops, task_id, T(a.after))
             print(f"T{task_id}")
             if a.start:
                 warn_of_limit(ops, task_id)
@@ -609,12 +621,14 @@ def run(a) -> None:
                 raise CabanaError(f"{a.task} already has a name. Keep it.")
             store.rename(T(a.task), a.name)
         case "edit":
-            if a.title is None and a.body is None and a.workflow is None:
-                raise CabanaError("Say what to change: --title, --body or --workflow.")
+            if {a.title, a.body, a.workflow, a.after} == {None}:
+                raise CabanaError("Say what to change: --title, --body, --workflow or --after.")
             with store.tx():
                 ops.describe(T(a.task), a.title, a.body)
                 if a.workflow is not None:
                     ops.pick_workflow(T(a.task), None if a.workflow == "auto" else a.workflow)
+                if a.after is not None:
+                    after.choose(ops, T(a.task), None if a.after == "none" else T(a.after))
             print(prompts.context(store, T(a.task)))
         case "link":
             store.add_link(T(a.task), a.url, a.note)

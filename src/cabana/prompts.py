@@ -47,6 +47,8 @@ def context(store: Store, task_id: int) -> str:
     if t["workflow"]:
         by = "the user. Do not change it" if t["workflow_by"] == "user" else "the lead"
         out.append(f"Workflow: {t['workflow']}, chosen by {by}.")
+    if t["starts_after"]:
+        out.append(f"It starts by itself after T{t['starts_after']}.")
     if links := store.links(task_id):
         out.append("## Links\n" + "\n".join(f"- {x['url']} {x['note']}".rstrip() for x in links))
     if repos := store.repos(task_id):

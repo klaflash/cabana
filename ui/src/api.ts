@@ -132,6 +132,7 @@ export interface Item {
   waiting: 'sending' | 'replying' | 'failed' | null;
   error: string | null;
   others: Record<string, string>; // the agents a stopped task can go on with. '' if it has no model set
+  start: boolean; // it waited for another task and did not start
   has_chat: boolean;
   cloud: boolean; // its agent runs on Cursor's servers
   chat_url: string | null;
@@ -182,6 +183,7 @@ export interface Task {
   status: Status;
   line: string;
   card: boolean; // it has one in the queue
+  after: number | null; // it has not started, and does once this task is merged or done
   agent: { status: Status; line: string } | null; // while the line above is about an open card
   working_since: string | null;
   cloud: boolean;

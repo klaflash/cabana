@@ -221,7 +221,7 @@ const unsaved = () =>
   !!ui.dialog ||
   ui.busy.size > 0 ||
   !!draftOf('new') ||
-  !!ui.server?.tasks.some((t) => t.line === 'Not started' && ui.edits[t.id] !== undefined) ||
+  !!ui.server?.tasks.some((t) => (t.line === 'Not started' || t.after !== null) && ui.edits[t.id] !== undefined) ||
   // A finished task has no box for its draft any more.
   !!ui.server?.tasks.some((t) => !isOver(t) && draftOf(`T${t.id}`)) ||
   !!ui.server?.items.some((i) => [i, ...partsOf(i)].some(answered));
@@ -412,6 +412,7 @@ export const act = {
     setDraft(i.id, '');
   },
   dismiss: (i: Item) => post(i.id, `/api/items/${i.id}/dismiss`, {}),
+  start: (i: Item) => post(i.id, `/api/tasks/${i.task}/start`, {}, 'Started'),
   resume: (i: Item) => post(i.id, `/api/tasks/${i.task}/resume`, {}, 'Resumed'),
   continueOn: (i: Item, agent: string) =>
     post(i.id, `/api/tasks/${i.task}/continue`, { agent }, `Continued on ${ui.server?.agents[agent] ?? agent}`),
@@ -482,6 +483,7 @@ export const task = {
     return out;
   },
   workflow: (id: number, workflow: string | null) => onTask(id, 'workflow', { workflow }, 'Saved'),
+  after: (id: number, first: number | null) => onTask(id, 'after', { task: first }, 'Saved'),
   lead: (id: number, lead: Lead) => onTask(id, 'lead', lead, 'Saved'),
   start: (id: number) => onTask(id, 'start', {}, 'Started'),
   resume: (id: number) => onTask(id, 'resume', {}, 'Chat open'),

@@ -30,11 +30,12 @@ cabana new "$title" --name "Weekly streak on habit cards" --body "$body"
 - Add `--link URL` for each link that belongs to it.
 - `cabana` finds the project from the current folder. If the user named another one, add `-p NAME`. If it
   finds none, it lists the projects. Ask the user which one.
+- If the user wants it to start by itself once another task is finished, add `--after T12`. Never do that on your own.
 - Never add `--start`.
 
 If the user wants to correct a task that has not started, change it instead of saving a new one. `cabana context T12`
-prints it. `--title` and `--body` replace the whole old text. Pass only what changes, and `--workflow` only if they
-named one, because it counts as their choice:
+prints it. `--title` and `--body` replace the whole old text. Pass only what changes. Use `--after T11` or
+`--after none` only if they asked for it, and `--workflow` only if they named one, because it counts as their choice:
 
 ```sh
 cabana edit T12 --body "$body" --workflow simple

@@ -160,7 +160,8 @@ def test_old_database_is_upgraded(tmp_path):
         .replace("  pr TEXT,\n", "")
         .replace(
             "  done_at TEXT,\n  cancelled INTEGER NOT NULL DEFAULT 0,\n"
-            "  cloud INTEGER NOT NULL DEFAULT 0,\n  automerge INTEGER,\n",
+            "  cloud INTEGER NOT NULL DEFAULT 0,\n  automerge INTEGER,\n"
+            "  starts_after INTEGER,\n",
             "",
         )
         .replace("  workflow TEXT,\n", "  workflow TEXT NOT NULL,\n")
@@ -181,7 +182,7 @@ def test_old_database_is_upgraded(tmp_path):
         .replace(MIGRATIONS[15][0] + ";\n", "")
         .replace("  resets_at TEXT,\n", "")
         .replace(MIGRATIONS[18][0] + ";\n", "")
-        .replace("user_version = 21", "user_version = 1")
+        .replace("user_version = 22", "user_version = 1")
     )
     db.execute(
         "INSERT INTO task (title, project, workflow, created_at, updated_at) "

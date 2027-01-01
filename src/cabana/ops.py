@@ -15,6 +15,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 
 from cabana import (
+    after,
     automerge,
     cloud,
     config,
@@ -251,7 +252,8 @@ class Ops:
             files.check_project(t["workflow"], t["project"])
             if t["cloud"]:
                 files.check_cloud(t["workflow"])
-                return cloud.start(self, task_id)  # checks the skills on the newest base branch
+                # It checks the skills on the newest base branch.
+                return self._started(task_id, cloud.start(self, task_id))
             try:
                 found = self.check_skills(task_id)
             except CabanaError:
@@ -262,11 +264,17 @@ class Ops:
                     cloud.fetch(project.path, project.base)  # it can be new there
                 found = self.check_skills(task_id)
             first = prompts.start(self.store, task_id, files, self._setup(t), found)
-            return self._spawn(task_id, first)
+            return self._started(task_id, self._spawn(task_id, first))
         except BaseException:
             if not self.store.session(task_id):
                 shutil.rmtree(kept, ignore_errors=True)
             raise
+
+    def _started(self, task_id: int, runner_id: str) -> str:
+        with self.store.tx():
+            self.store.set("task", task_id, starts_after=None)
+            self.store.withdraw_start(task_id)
+        return runner_id
 
     def _kept_files(self, task_id: int) -> Path:
         return self.cfg.home / "files" / f"T{task_id}" / "started-with"
@@ -636,6 +644,8 @@ class Ops:
                 raise CabanaError(f"T{task_id} is done.")
             if self.store.session(task_id):
                 raise CabanaError(f"T{task_id} has started, so it cannot be deleted.")
+            for t in self.store.waiting_to_start(task_id):
+                after.ask(self, t, "was deleted")
             self.store.delete_task(task_id)
 
     def lead(self, t) -> dict[str, str]:
@@ -1358,6 +1368,7 @@ class Ops:
             state="done",
             waiting_on=None,
             wake_at=None,
+            starts_after=None,
             done_at=self.store.task(task_id)["done_at"] or now(),
         )
         self.store.withdraw(task_id, "decision", "push", "finished", "stopped", "reminder")

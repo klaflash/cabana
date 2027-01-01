@@ -34,6 +34,7 @@ CREATE TABLE task (
   cancelled INTEGER NOT NULL DEFAULT 0,
   cloud INTEGER NOT NULL DEFAULT 0,
   automerge INTEGER,
+  starts_after INTEGER,
   summary TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -125,7 +126,7 @@ CREATE TABLE plan_limit (
   resets_at TEXT,
   PRIMARY KEY (agent, model)
 );
-PRAGMA user_version = 21;
+PRAGMA user_version = 22;
 """
 # One entry per version: MIGRATIONS[1] turns version 1 into 2.
 MIGRATIONS = {
@@ -224,8 +225,10 @@ MIGRATIONS = {
     19: ["ALTER TABLE plan_limit ADD COLUMN resets_at TEXT"],
     # Which question of its card a follow-up or reply is about, if the card has several.
     20: ["ALTER TABLE message ADD COLUMN question INTEGER"],
+    # The task that one which has not started waits for. NULL: you start it.
+    21: ["ALTER TABLE task ADD COLUMN starts_after INTEGER"],
 }
-VERSION = 21
+VERSION = 22
 BACKUPS = 3  # copies of the database to keep
 NAME_LIMIT = 28
 POINTS = {"risk": "R", "decided": "D"}  # event kinds that get a code on the cards
@@ -439,6 +442,15 @@ class Store:
     def tasks(self, include_done: bool = False) -> list[sqlite3.Row]:
         where = "" if include_done else "WHERE state != 'done'"
         return self.all(f"SELECT * FROM task {where} ORDER BY id")
+
+    def waiting_to_start(self, first: int | None = None) -> list[sqlite3.Row]:
+        """The tasks that start by themselves after another one, or only after `first`."""
+        return self.all(
+            "SELECT * FROM task t WHERE state != 'done' AND starts_after IS NOT NULL "
+            "AND (?1 IS NULL OR starts_after = ?1) "
+            "AND NOT EXISTS (SELECT 1 FROM session WHERE task_id = t.id) ORDER BY id",
+            first,
+        )
 
     def event(self, task_id: int, kind: str, body: str) -> None:
         self._add("event", task_id=task_id, kind=kind, body=body, created_at=now())
@@ -823,6 +835,12 @@ class Store:
                 i["kind"] == "reminder"
                 and {"ready", "failed", "manual", "approval"} & payload.keys()
             ):
+                self.set("item", i["id"], state="withdrawn")
+
+    def withdraw_start(self, task_id: int) -> None:
+        """Drop the card that asks whether to start the task."""
+        for i in self.open_items(task_id):
+            if "start" in json.loads(i["payload"] or "{}"):
                 self.set("item", i["id"], state="withdrawn")
 
     def withdraw(self, task_id: int, *kinds: str) -> None:

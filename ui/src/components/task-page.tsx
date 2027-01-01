@@ -4,7 +4,7 @@ import { flushSync } from 'react-dom';
 import type { Detail, Doing, Item, ServerState, Step, Task } from '@/api';
 import { aboutWorkflow, fitsProject } from '@/components/bar';
 import { Card } from '@/components/card';
-import { Chevron, Icon } from '@/components/icons';
+import { Chevron, Icon, Mark } from '@/components/icons';
 import { LimitNotice } from '@/components/limit-notice';
 import { LinkRow, useCopy } from '@/components/links-page';
 import { MessageBox } from '@/components/message-box';
@@ -177,6 +177,39 @@ function WorkflowPicker({ t, d, state, disabled }: { t: Task; d: Detail; state: 
   );
 }
 
+/** Which task has to be merged or done before this one starts by itself. */
+function AfterPicker({ t, state, disabled }: { t: Task; state: ServerState; disabled: boolean }) {
+  const waitsFor = (x?: Task): boolean => !!x && (x.after === t.id || waitsFor(state.tasks.find((y) => y.id === x.after)));
+  const others = state.tasks.filter((x) => x.id === t.after || (x.id !== t.id && !isOver(x) && !waitsFor(x)));
+  if (!others.length) return null;
+  const none = 'none';
+  return (
+    <Select
+      modal={false}
+      disabled={disabled}
+      value={t.after === null ? none : `${t.after}`}
+      onValueChange={(x) => x && void task.after(t.id, x === none ? null : Number(x))}
+    >
+      <SelectTrigger aria-label="Start after" className="max-w-52 pl-2.5">
+        <Mark name="clock" className="size-4" />
+        <SelectValue className="truncate">{(x: string) => (x === none ? 'Start after' : `After T${x}`)}</SelectValue>
+      </SelectTrigger>
+      <SelectContent className="max-w-90">
+        <SelectItem value={none} className="py-1.5">
+          No other task
+          <ItemNote>You start it yourself</ItemNote>
+        </SelectItem>
+        {others.map((x) => (
+          <SelectItem key={x.id} value={`${x.id}`} className="py-1.5">
+            {x.name}
+            <ItemNote>{[`T${x.id}`, projectOf(x), lineOf(x)].join(', ')}</ItemNote>
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
 /** What you asked for. Until the task starts, you can change it. */
 function Brief({ t, d }: { t: Task; d: Detail }) {
   const { busy, edits } = useUi();
@@ -291,7 +324,7 @@ function Acts({ t, d, items, state }: { t: Task; d: Detail; items: Item[]; state
       {t.project && !d.chat && !done && (
         // While you edit, Save is the main button. What you changed must not be left out of the start.
         <Button
-          variant={edit === undefined ? 'default' : 'outline'}
+          variant={edit === undefined && t.after === null ? 'default' : 'outline'}
           disabled={off || (changed && !edit.trim())}
           onClick={async () => {
             if (changed && !(await task.edit(t.id, edit))) return;
@@ -299,10 +332,11 @@ function Acts({ t, d, items, state }: { t: Task; d: Detail; items: Item[]; state
             void task.start(t.id);
           }}
         >
-          {starting ? 'Starting' : changed ? 'Save and start' : 'Start'}
+          {starting ? 'Starting' : changed ? 'Save and start' : t.after === null ? 'Start' : 'Start now'}
         </Button>
       )}
       {d.text !== null && <WorkflowPicker t={t} d={d} state={state} disabled={off} />}
+      {d.text !== null && t.project && <AfterPicker t={t} state={state} disabled={off} />}
       {d.lead && <LeadPicker cloud={t.cloud} lead={d.lead} standards={standards} disabled={off} onChange={(lead) => void task.lead(t.id, lead)} />}
       {canResume && !done && (
         <Button variant={variant} disabled={off} onClick={() => task.resume(t.id)}>
