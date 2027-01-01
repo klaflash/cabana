@@ -5,7 +5,7 @@ import re
 import shlex
 from pathlib import Path
 
-from cabana import gate, local, questions
+from cabana import gate, local, needed, questions
 from cabana.config import CabanaError, Project
 from cabana.skills import Skill
 from cabana.store import NAME_LIMIT, Store
@@ -125,11 +125,11 @@ def subagent(
 
 
 def only_an_option(item) -> bool:
-    """You answered the card about a failed check without a word of your own, so it asks for nothing
-    new."""
+    """You answered a card about a failed check or a skipped step without a word of your own, so it
+    asks for nothing new."""
     said = item["answer"] or ""
     return (
-        "check" in json.loads(item["payload"] or "{}")
+        {"check", "needed"} & json.loads(item["payload"] or "{}").keys() != set()
         and gate.picked(item) is not None
         and not said.partition("\n\n")[2].strip()
     )
@@ -181,6 +181,17 @@ cabana runs a command for these steps, and you cannot go past one until it passe
 When the step is done, also by a sub-agent, commit and run {command}{which}. It can take minutes, so wait for it. If it
 fails, fix the cause, commit and run it again. Never weaken, skip or delete a test, and never change the command or what it calls, to
 make it pass. After the last try cabana asks the user: end your turn."""
+
+
+NEEDED = """\
+## Required steps
+
+cabana refuses {later}the push request until these are done:
+
+{lines}
+
+Never do one yourself instead. If its sub-agent fails twice or cannot start, run {command}{which}, then end your turn:
+only the user can skip it. A change the user asks for later does not need these again."""
 
 
 READ_SKILL = (
@@ -248,11 +259,25 @@ def _skill_line(step: Step, skill: Skill | None, cloud: bool) -> str:
 
 
 def instructions(
-    flow: Workflow, task_id: int, found: dict[str, Skill] | None = None, cloud: bool = False
+    flow: Workflow,
+    task_id: int,
+    found: dict[str, Skill] | None = None,
+    cloud: bool = False,
+    must: tuple[Step, ...] = (),
 ) -> str:
-    """What the workflow's file says, its skills and its checks. TASK stands for the task in its
-    commands. `found` has the installed skills by name."""
+    """What the workflow's file says, its required steps, its skills and its checks. TASK stands for
+    the task in its commands. `found` has the installed skills by name."""
     text = re.sub(r"\bTASK\b", f"T{task_id}", flow.text)
+    if must:
+        asks = ", and the user has answered your `cabana ask` about the result"
+        text += "\n\n" + NEEDED.format(
+            later="" if cloud else "the sub-agents of later steps and ",
+            lines="\n".join(
+                f"- {s.name}: a {s.role} has finished{asks if s.ask else ''}" for s in must
+            ),
+            command=_code(f'cabana skip-step T{task_id} {shlex.quote(must[0].name)} "why"'),
+            which=" with that step's name" if len(must) > 1 else "",
+        )
     if named := [s for s in flow.steps if s.skill]:
         lines = [_skill_line(s, (found or {}).get(s.skill), cloud) for s in named]
         text += "\n\n" + SKILLS.format(lines="\n".join(lines), read=READ_SKILL)
@@ -277,7 +302,8 @@ def start(
 ) -> str:
     t = store.task(task_id)
     flow = files.workflow(t["workflow"]) if t["workflow"] else None
-    told = instructions(flow, task_id, found, bool(t["cloud"])) if flow else ""
+    must = needed.steps(flow, files)
+    told = instructions(flow, task_id, found, bool(t["cloud"]), must) if flow else ""
     if flow and not flow.skills:
         tests = ", ".join(f"`{c}`" for c in project.test) or "none configured, so run them yourself"
         lint = ", ".join(f"`{c}`" for c in project.lint) or "none configured"
@@ -519,6 +545,38 @@ def check_options(step: Step) -> list[dict]:
         {"key": k, "label": label, "detail": detail, "recommended": k == "a", "visual": None}
         for k, (label, detail) in zip("abc", texts, strict=True)
     ]
+
+
+def skip_options(step: Step) -> list[dict]:
+    texts = (
+        ("Try again", f"The agent gets your note and starts another {step.role}."),
+        (
+            "Skip this step",
+            "The task goes on without it. The push card says so and always asks you.",
+        ),
+        (
+            "Stop the task",
+            "The agent stops. The branch and folder stay, and a message from you starts it again.",
+        ),
+    )
+    return [
+        {"key": k, "label": label, "detail": detail, "recommended": k == "a", "visual": None}
+        for k, (label, detail) in zip("abc", texts, strict=True)
+    ]
+
+
+def skip_answer(item, name: str) -> str:
+    """Your answer to the card about skipping a step, unless you stopped the task with it. Your own
+    words count as a note to try again."""
+    key, note = gate.picked(item), item["answer"]
+    if key:
+        note = note.partition("\n\n")[2].strip()
+    said = (
+        f"Q{item['id']}: the user skips {name} for the rest of this task. Go on without it."
+        if key == "b"
+        else f"Q{item['id']}: the user does not skip {name}. Start its sub-agent again."
+    )
+    return "\n\n".join(x for x in (said, note, RULES) if x)
 
 
 def tests_failed(item, why: str) -> str:

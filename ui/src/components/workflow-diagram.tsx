@@ -37,7 +37,7 @@ export const WorkflowDiagram = ({ label, steps }: { label: string; steps: Planne
           {(s.ask || s.optional || s.parts || s.check || s.skill) && (
             <span className="mt-1.5 flex flex-wrap gap-1">
               {s.ask && <span className={MARK}>Asks you</span>}
-              {s.optional && <span className={MARK}>Optional</span>}
+              {s.optional && <span className={MARK}>Can be skipped</span>}
               {s.parts && <span className={MARK}>In parts</span>}
               {s.skill && <Detail name="Skill" says={s.skill} />}
               {s.check && <Detail name="Check" says={s.check} />}

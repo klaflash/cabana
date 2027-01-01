@@ -114,11 +114,21 @@ def test_a_build_in_parts_lasts_until_the_review(ops, task, seen):
     assert review == f"+Plan, +Build, +Build, >Review, {end}"
     seen(planner, built, built)
     push(ops, task)
-    assert seen() == "+Plan, +Build, +Build, +Run tests, >Your approval"  # without a review
+    end = "+Review, +Fix review findings, +Run tests, >Your approval"
+    assert seen() == f"+Plan, +Build, +Build, {end}"
+
+
+def planned(ops, task):
+    """You answered the question about the plan."""
+    ops.runner.helpers = [Subagent("p", "s1", "Planner: x", "m", "done", "2026-01-01", "t")]
+    ops.answer(ops.ask(task, question()), "a")
+    ops.store.db.execute("UPDATE message SET delivered_at = created_at")
+    ops.store.open_turn(1)  # the lead has your answer and works on
 
 
 def test_the_parts_still_to_come_show_under_build(ops, sup, task):
     begin(ops, task, "epic")
+    planned(ops, task)
 
     def rows(*helpers):
         sup.subagents = [
@@ -147,16 +157,19 @@ def test_the_parts_still_to_come_show_under_build(ops, sup, task):
     assert rows(one) == [built, ("now", None), page, imports]
     both = rows(one, ("part 3: import", "working"), ("part 2: page", "working"))
     assert both == [built, ("now", "part 2: page"), ("now", "part 3: import")]
-    ops.step(task, "Fix review findings")
+    ops.store.event(task, "step", "Fix review findings")
     assert rows(one) == [built]  # the lead went on without the others
 
 
 def test_the_leads_own_time_on_a_split_build_stays(ops, sup, task, clock):
     begin(ops, task, "epic")
+    planned(ops, task)
+    sup.subagents = ops.runner.helpers
     ops.parts(task, "1: store\n2: page")
     ops.step(task, "Build")
     clock(4)
-    sup.subagents = [Subagent("b1", "s1", "Builder: part 1: store", "m", "working", "t", None)]
+    built = Subagent("b1", "s1", "Builder: part 1: store", "m", "working", "t", None)
+    sup.subagents = [*ops.runner.helpers, built]
     clock(30)
     rows = [s for s in view(ops, sup, task)["detail"]["steps"] if s["name"] == "Build"]
     assert [(s["state"], (s["part"] or {}).get("round")) for s in rows] == [
@@ -207,7 +220,9 @@ def test_a_failed_sub_agent_is_tried_again(ops, task, seen):
 
 
 def test_steps_the_lead_skipped_do_not_show(ops, task, seen):
-    begin(ops, task, "complex")
+    name, steps = "workflows/loose.md", ("Plan (planner, ask, optional)", "Build (builder)")
+    put(ops.cfg.home, name, listed(*steps, "Review (reviewer, optional)", "Fix review findings"))
+    begin(ops, task, "loose")
     push(ops, task)
     assert seen() == "+Build, +Run tests, >Your approval"
 
@@ -248,7 +263,7 @@ def test_a_finished_task_merged_without_a_remote_keeps_its_steps(ops, task, seen
     answer_push(ops, task, "Merged into main as abc1234.")
     ops.done(task)
     reviewed = "+Review, +Fix review findings, +Run tests, +Your approval"
-    assert seen(("Builder", "done"), ("Reviewer", "done")) == f"+Build, {reviewed}"
+    assert seen(("Builder", "done"), ("Reviewer", "done")) == f"+Plan, +Build, {reviewed}"
 
 
 def test_a_finished_task_whose_push_was_not_approved(ops, task, seen):
@@ -446,7 +461,7 @@ def test_what_the_lead_did_before_a_failed_sub_agent_has_no_row(ops, task, timel
     begin(ops, task, "complex")
     stages = [(0, "Build"), (1, ""), (9, "Build")]
     rows = timeline(stages, [(1, "Builder", "failed")])
-    assert rows[:3] == [("Build", "failed", None), ("Build", "now", 0), ("Review", "next", None)]
+    assert rows[1:4] == [("Build", "failed", None), ("Build", "now", 0), ("Review", "next", None)]
 
 
 def test_the_tests_run_beside_your_approval(ops, sup, task, clock, seen):

@@ -42,7 +42,7 @@ You are still asked if:
 
 - a test fails, also without the change,
 - something you asked for failed its test, could not be tested or needs your eye (only in workflows that test it, like `verified`),
-- you skipped a failed check,
+- you skipped a failed check or a required step,
 - the agent names a major risk, shows a picture or mockup, or lists steps to do before merging,
 - it takes back what a finished task merged,
 - the project is not on GitHub or GitLab,
@@ -91,7 +91,8 @@ Start an auditor, then ask the user which findings to fix. Report with `cabana d
 - `when`: what the lead goes by when it chooses. Without it, the description. `auto: false` means that only you can choose it.
 - `projects`: a list of the projects it is for. Without it, all. The bar grays it out for others. You can also change it under Settings > Workflows, which always shows the list in effect.
 - `model`: which model under "Models" the lead runs on: `lead` (the default), `cheap`, `strong`, `review` or `quick`. A workflow on `quick` runs on Cursor, or if Cursor is missing or logged out, on the project's agent. You can also pick Codex for it, which then runs in fast mode. It ends if you pick another model, or Claude Code while you have Cursor.
-- `steps`: what the task page shows, before the tests and your approval. In brackets: the sub-agent that does it, `ask` if it lasts until you answer the lead's question about it, `optional` if it is hidden when skipped, and `parts` if several sub-agents do it, one after another or at once. The lead lists them with `cabana parts TASK`, one `ROUND: name` per line.
+- `steps`: what the task page shows, before the tests and your approval. In brackets: the sub-agent that does it, `ask` if it lasts until you answer the lead's question about it, `optional` if the lead may skip it, which hides it, and `parts` if several sub-agents do it, one after another or at once. The lead lists them with `cabana parts TASK`, one `ROUND: name` per line.
+  - A step is required if its sub-agent does not edit, like `planner` or `reviewer`, and it is not `optional`. `cabana` then refuses the sub-agents of later steps and the push request until that sub-agent has finished, and with `ask` until you have answered too. A review counts only if it started after the build did. If its sub-agent cannot do it, the agent asks you to skip the step, and the push card says if you did. Reverts are exempt, and changes you ask for later do not need these steps again. In the cloud, `cabana` checks this only at the push request.
 - `check: COMMAND` and `tries: N`, also in the brackets of a step: `cabana` runs the command, and the lead cannot go past the step until it passes. After 3 failures in a row, or `N`, you are asked. Example: `- Verify (check: npm run e2e, tries: 5)`. `check` comes last in the brackets, with only `tries` after it, so the command can have commas and brackets itself. It runs in the project's folder on committed work, and has 20 minutes. Every push request runs it again if the commit is a new one.
 - `skill: NAME`, also in the brackets of a step and before any `check`: whoever does the step follows this installed skill. Example: `- Polish (builder, skill: impeccable)`. A workflow is refused if the task's agent does not have the skill. Each skill is a folder with a `SKILL.md`, directly in one of these, in your home folder or committed on the project's base branch:
   - Claude Code: `.claude/skills`

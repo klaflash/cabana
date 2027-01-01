@@ -59,7 +59,7 @@ def offers(store: Store, item) -> str | None:
             return None
     if "reverses" not in payload and not any(_next_card(i) for i in store.later(item)):
         return "undo"
-    fixed = {"project", "check"} & payload.keys()  # cabana's own cards
+    fixed = {"project", "check", "needed"} & payload.keys()  # cabana's own cards
     if item["kind"] == "decision" and not fixed and not revert.running(store, t):
         return "change"
     return None

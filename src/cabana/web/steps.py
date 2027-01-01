@@ -10,7 +10,7 @@ import re
 from datetime import datetime
 from itertools import zip_longest
 
-from cabana import gate, revert
+from cabana import gate, needed, revert
 from cabana.config import Settings
 from cabana.ops import Ops, checks_name
 from cabana.store import Store, testing
@@ -100,14 +100,7 @@ def _reached(store: Store, t, steps: tuple[Step, ...], agents: list[dict]) -> in
         return max(told, reached)  # it runs, or the lead tries again
     if steps[reached].parts:
         return max(told, reached)  # only the lead knows if another part follows
-    if steps[reached].ask and not any(
-        i["kind"] == "decision"
-        and i["answered_at"] > (last["started_at"] or "")
-        # Neither was it about the result if it added a project, was about a check, or changed an
-        # older decision.
-        and not {"project", "check", "reverses"} & json.loads(i["payload"] or "{}").keys()
-        for i in store.answered(t["id"])
-    ):
+    if steps[reached].ask and not needed.asked_since(store, t["id"], last["started_at"] or ""):
         return max(told, reached)  # the lead reads the result and asks you about it
     return max(told, reached + 1)
 
@@ -332,6 +325,9 @@ def steps_of(ops: Ops, t, agents: list[dict], line: str) -> list[dict]:
         for n, s in enumerate(steps[: at + 1]):
             if s.check and (note := note_of(store, t["id"], s, n == at)):
                 notes[s.name] = note
+    for s in steps:
+        if s.role and needed.skipped(store, t["id"], s):
+            notes[s.name] = "skipped"
     skipped = False  # the last step before this one
     for n, s in enumerate(steps):
         own = [of_agent(a, s.name) for a in agents if s.role == a["role"].lower()]

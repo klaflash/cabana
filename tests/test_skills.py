@@ -294,7 +294,7 @@ def test_the_lead_gets_the_path_and_the_rules(ops, shiny, both, task):
 def test_without_a_skill_nobody_hears_of_them(ops, task):
     ops.store.set("task", task, workflow="complex")
     ops.start(task)
-    ops.subagent(task, "builder", "building", "Job", "s1")
+    ops.subagent(task, "planner", "planning", "Job", "s1")
     told = ops.runner.started[0][1] + ops.runner.briefs[0][1]
     assert "## Skills" not in told and ONLY_ASK not in told and "SKILL.md" not in told
 

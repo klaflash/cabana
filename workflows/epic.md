@@ -4,7 +4,7 @@ when: Too much for one agent session, such as a migration, a change across many 
 steps:
   - Plan (planner, ask)
   - Build (builder, parts)
-  - Review (reviewer, optional)
+  - Review (reviewer)
   - Fix review findings
 ---
 One builder would fill its context and get worse. Here each part gets a fresh builder, and several work at once. The user

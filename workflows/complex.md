@@ -2,9 +2,9 @@
 description: Plan, build and review
 when: Several parts, unfamiliar code, a choice between approaches, or a mockup or open look to settle first.
 steps:
-  - Plan (planner, ask, optional)
+  - Plan (planner, ask)
   - Build (builder)
-  - Review (reviewer, optional)
+  - Review (reviewer)
   - Fix review findings
 ---
 ## 1. Plan

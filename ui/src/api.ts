@@ -44,7 +44,7 @@ export interface Push {
   proof?: Proof | null; // null: the workflow has no verifier
   undone?: boolean; // you took your approval back before it merged
   steps_checked: string[]; // steps of the workflow whose check passed at this commit
-  skipped: string[]; // and those whose check you skipped
+  skipped: string[]; // and those that you skipped, or whose check
   tests_changed: string[]; // tests that it changes or deletes, if the workflow has a check
 }
 
@@ -111,7 +111,7 @@ export interface Item {
   questions: Question[]; // that you answer together. Empty: the card itself asks
   push: Push | null;
   adds: boolean; // a question that adds a project
-  check: string | null; // the step whose check failed too often
+  check: string | null; // the step whose check failed too often, or that the agent asks to skip
   undo: string | null; // HTML: the cost of choosing wrong, on questions
   risks: Point[] | null; // null: this kind of card has no such list
   decided: Point[] | null;

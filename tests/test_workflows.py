@@ -2,6 +2,7 @@
 
 import pytest
 from fastapi.testclient import TestClient
+from test_cabana import question
 from test_steps import seen, sup  # noqa: F401
 
 from cabana import cli, workflows
@@ -49,7 +50,7 @@ def test_what_cabana_ships_is_valid():
     assert [w.name for w in files.for_lead("")] == ["simple", "verified", "complex", "epic"]
     assert files.workflows["quick"].model == "quick"
     assert [w.name for w in files.workflows.values() if w.proves] == ["verified"]
-    assert files.workflows["complex"].steps[0] == Step("Plan", "planner", ask=True, optional=True)
+    assert files.workflows["complex"].steps[0] == Step("Plan", "planner", ask=True)
     assert files.workflows["epic"].steps[:2] == (
         Step("Plan", "planner", ask=True),
         Step("Build", "builder", parts=True),
@@ -79,6 +80,9 @@ def test_the_steps_come_from_the_file(ops, audit, task, seen):  # noqa: F811
     assert seen(("Auditor", "done")) == f">Look, -Draft, -Polish, {end}"  # it has not asked yet
     with pytest.raises(CabanaError, match="Look, Draft, Polish"):
         ops.step(task, "Paint")
+    with pytest.raises(CabanaError, match="Look: the user has not answered"):
+        ops.step(task, "Draft")
+    ops.answer(ops.ask(task, question()), "a")
     ops.step(task, "Draft")
     assert seen() == f"+Look, >Draft, -Polish, {end}"
     ops.step(task, "Polish")

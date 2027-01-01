@@ -182,7 +182,6 @@ def test_a_revert_needs_none(ops, task, work):
 
 
 def test_the_lead_cannot_leave_the_workflow_after_a_check(ops, task, work):
-    ops.choose_workflow(task, "complex")
     ops.choose_workflow(task, "verified")
     verify(ops, task)
     with pytest.raises(CabanaError, match="stays on verified"):

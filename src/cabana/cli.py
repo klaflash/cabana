@@ -165,6 +165,7 @@ def parser() -> argparse.ArgumentParser:
     cmd("level", "agent: the old name of `workflow`", "task", "name")  # chats from before know it
     cmd("step", "agent: begin a step of the workflow that you do yourself", "task", "name")
     cmd("check", "agent: run the check of a step that is done", "task", "name")
+    cmd("skip-step", "agent: ask the user to skip a required step", "task", "name", "why")
     cmd("parts", "agent: record the parts of a build, `ROUND: name` per line on stdin", "task")
     cmd("decided", "agent: record a decision made alone", "task", "text")
     c = cmd("alone", "run a command, such as all tests, while no other tests run")
@@ -712,6 +713,7 @@ def run(a) -> None:
             | "level"
             | "step"
             | "check"
+            | "skip-step"
             | "parts"
             | "subagent"
         ):
@@ -780,6 +782,8 @@ def agent(store: Store, ops: Ops, a) -> None:
         print("Recorded. Carry on with the task.")
     elif a.cmd == "check":
         print(ops.check(task_id, a.name))
+    elif a.cmd == "skip-step":
+        print(f"Asked Q{ops.skip_step(task_id, a.name, a.why)}. End your turn now.")
     elif a.cmd == "parts":
         print(f"Recorded {ops.parts(task_id, sys.stdin.read())} parts. Carry on with the task.")
     else:

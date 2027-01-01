@@ -77,5 +77,6 @@ EOF
 - Then end your turn without another `cabana` command. You are woken with the result. Never wait or poll.
 - If several run, end your turn again until all have finished. Do not ask or request a push
   while one is running.
-- If one fails, start it once more. If it fails again, do the work yourself.
+- If one fails, start it once more. If it fails again, do the work yourself, unless the workflow lists its step
+  as required: then ask with `cabana skip-step`.
 - Always start them with `cabana subagent`, never with another tool.

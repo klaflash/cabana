@@ -13,7 +13,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from cabana import forge, prompts
+from cabana import forge, needed, prompts
 from cabana.config import REPO, CabanaError, Project, locked
 from cabana.gate import CheckFailed
 from cabana.runner.base import NO_USAGE, RunnerError, SessionLost, SessionStatus, is_limit
@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 RETRY = timedelta(seconds=30)
 REJECTIONS = 2  # reports in a row that go back to the agent before you hear of it
 SHOWN = 1500  # of an agent's last message, on a card
-KINDS = ("ask", "reply", "tell", "request-push", "done-step")
+KINDS = ("ask", "reply", "tell", "request-push", "done-step", "skip-step")
 
 CONTRACT = """\
 # You run in the cloud
@@ -39,9 +39,10 @@ try to install it. Where the instructions below say to run it, do this instead. 
 
 - You report by ending your turn with ONE JSON object as your WHOLE last message: no other text, no code
   fence. Every turn ends with one. The user may be offline, and sees only this report.
-- `"kind"` is the command: `"ask"`, `"reply"`, `"tell"`, `"request-push"` or `"done-step"`.
+- `"kind"` is the command: `"ask"`, `"reply"`, `"tell"`, `"request-push"`, `"done-step"` or `"skip-step"`.
 - `ask` and `request-push` take the fields the cabana-protocol text shows for them, with the same limits.
 - `reply` takes `"item": "Q31"`, or `"Q31.2"` as the follow-up names it, and `"text"`. `tell` and `done-step` take `"text"`.
+  `skip-step` takes `"step"` and, as the reason, `"text"`.
 - `request-push` also takes `"commit"`: the full hash of the pushed commit.
 - A picture is HTML inside the report, not a file: `"visual_html"` with one self-contained page in place of
   `"visual"`, for `ask`, each of its questions and options, `reply` and `request-push`.
@@ -232,7 +233,8 @@ def prompt(
         out.append(f"<skill name={name!r}>\n{body}\n</skill>")
     if not flow:
         for w in files.for_lead(project.name):
-            steps = prompts.instructions(w, task_id, found, cloud=True)
+            must = needed.steps(w, files)
+            steps = prompts.instructions(w, task_id, found, cloud=True, must=must)
             out.append(f"<workflow name={w.name!r}>\n{steps}\n</workflow>")
     out.append(
         prompts.start(ops.store, task_id, files, project, found)
@@ -467,6 +469,8 @@ def record(ops: "Ops", s, report: dict) -> None:
             ops.tell(task_id, _text(report, "text"))
         elif kind == "done-step":
             ops.done_step(task_id, _text(report, "text"))
+        elif kind == "skip-step":
+            ops.skip_step(task_id, _text(report, "step"), _text(report, "text"))
         else:
             item_id, question = parse_part(_text(report, "item"))
             item = store.item(item_id)
@@ -479,7 +483,7 @@ def record(ops: "Ops", s, report: dict) -> None:
 
 
 def _note_helpers(ops: "Ops", s, listed) -> None:
-    """For the task page. Nothing depends on it, so what does not fit is left out."""
+    """For the task page and the required steps (needed.py). What does not fit is left out."""
     if any(json.loads(e["body"])["run"] == s["run_id"] for e in _helpers(ops.store, s["task_id"])):
         return  # this report is read again
     # What the agent started with, as the settings may have changed since. Older tasks have no record.

@@ -293,7 +293,7 @@ def test_a_started_task_keeps_its_command(ops, task, tree, flow_of):
 
 
 def test_the_lead_cannot_go_past_it(ops, task, tree, flow_of):
-    flow_of("Build (builder)", f"Verify (check: {FIXED})", "Review (reviewer)", "Report")
+    flow_of("Build (builder)", f"Verify (check: {FIXED})", "Review (reviewer, optional)", "Report")
     ops.choose_workflow(task, "simple")  # nothing has failed yet
     ops.choose_workflow(task, "ship")
     fail(ops, task)

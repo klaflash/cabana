@@ -21,6 +21,7 @@ from cabana import (
     forge,
     gate,
     local,
+    needed,
     projects,
     prompts,
     proof,
@@ -318,6 +319,15 @@ class Ops:
             for s in gate.checked(now_on):
                 if any(not r["passed"] for r in gate.runs(self.store, task_id, s)):
                     raise CabanaError(f"T{task_id} failed {s.name}, so it stays on {now_on.name}.")
+            files = self.files(task_id)
+            roles = {s.role for s in needed.steps(flow, files)}
+            # If you set the workflow, the store says so below.
+            if t["workflow_by"] != "user" and (
+                lost := [s.name for s in needed.steps(now_on, files) if s.role not in roles]
+            ):
+                raise CabanaError(
+                    f"T{task_id} stays on {now_on.name}, because {name} has no {listed(lost)}."
+                )
         try:
             found = self.check_skills(task_id, flow.steps)
         except CabanaError as e:
@@ -325,7 +335,8 @@ class Ops:
                 f"{name} cannot be used here. {e} Choose another workflow, and say so in `decided`."
             ) from e
         self.store.choose_workflow(task_id, name)
-        return prompts.instructions(flow, task_id, found, bool(t["cloud"]))
+        must = needed.steps(flow, self.files(task_id))
+        return prompts.instructions(flow, task_id, found, bool(t["cloud"]), must)
 
     def step(self, task_id: int, name: str) -> None:
         """The lead begins a step that cabana cannot see by itself."""
@@ -335,6 +346,7 @@ class Ops:
         if name not in steps:
             raise CabanaError(f"Unknown step '{name}'. {flow.name} has: {', '.join(steps)}.")
         self._refuse_past_a_check(t, flow, steps.index(name))
+        self._refuse_without(t, steps.index(name))
         self.store.event(task_id, "step", name)
 
     def _flow(self, t) -> Workflow:
@@ -350,6 +362,54 @@ class Ops:
             raise CabanaError(
                 f"{step.name} has not passed yet. Commit, then run `{gate.command(t['id'], step)}`."
             )
+
+    def _lacking(self, t, before: int | None = None) -> list[str]:
+        """What the task's required steps still need, or only those before step number `before`."""
+        files = self.files(t["id"])
+        flow = files.workflows.get(t["workflow"])
+        must = [s for s in needed.steps(flow, files) if s in flow.steps[:before]] if flow else []
+        if not must or revert.running(self.store, t):
+            return []
+        ran = needed.helpers(self.store, t["id"], [] if t["cloud"] else self.runner.subagents())
+        why = ((s, needed.lacks(self.store, t["id"], flow, files, s, ran)) for s in must)
+        return [f"{s.name}: {x}" for s, x in why if x]
+
+    def _refuse_without(self, t, before: int | None = None, rejected: str = "") -> None:
+        if lacking := self._lacking(t, before):
+            raise CabanaError(
+                f"{rejected}{t['workflow']} requires a step that is not done. {'; '.join(lacking)}. Do that "
+                "first. If its sub-agent failed twice or cannot start, ask the user with "
+                f'`cabana skip-step T{t["id"]} STEP "why"`.'
+            )
+
+    def skip_step(self, task_id: int, name: str, why: str) -> int:
+        """The lead cannot get a required step done. Only you can skip it."""
+        why = " ".join(why.split())
+        if not 0 < (n := len(why.split())) <= BRIEF_WORDS:
+            raise CabanaError(f"why is {n} words, limit {BRIEF_WORDS}.")
+        t = self._named_task(task_id)
+        must = {s.name: s for s in needed.steps(self._flow(t), self.files(task_id))}
+        if name not in must:
+            known = ", ".join(must) or "none"
+            raise CabanaError(f"'{name}' is not a required step. The required ones: {known}.")
+        if needed.skipped(self.store, task_id, must[name]):
+            raise CabanaError(f"The user skipped {name}. Go on.")
+        if not any(x.startswith(f"{name}: ") for x in self._lacking(t)):
+            raise CabanaError(f"{name} is done. Go on.")
+        with self.store.tx():
+            self._agent_task(task_id)
+            if any(i["kind"] == "decision" for i in self.store.open_items(task_id)):
+                raise CabanaError(f"T{task_id} already has an open question. End your turn.")
+            item_id = self.store.add_item(
+                task_id,
+                "decision",
+                f"Go on without {name}?",
+                why,
+                payload=json.dumps({"needed": name}),
+                options=prompts.skip_options(must[name]),
+            )
+            self.store.turn_worked(task_id)
+        return item_id
 
     def check(self, task_id: int, name: str) -> str:
         """Run the check of a step that the lead has done. Returns what to tell the lead, or raises
@@ -1311,8 +1371,9 @@ class Ops:
             item = self._open_item(item_id)
             task_id = item["task_id"]
             full = self._save_answer(item, text, each)
-            check = json.loads(item["payload"] or "{}").get("check")
-            stops = check and gate.picked(self.store.item(item_id)) == "c"
+            about = json.loads(item["payload"] or "{}")
+            check, skip = about.get("check"), about.get("needed")
+            stops = (check or skip) and gate.picked(self.store.item(item_id)) == "c"
             if stops:
                 if self.store.session(task_id):
                     self.store.halt(task_id)
@@ -1320,6 +1381,8 @@ class Ops:
                 told = (
                     self._check_answer(item_id, check)
                     if check
+                    else prompts.skip_answer(self.store.item(item_id), skip)
+                    if skip
                     else prompts.answer(item, full, added)
                 )
                 self.store.add_message(task_id, "answer", told, item_id)
@@ -2303,6 +2366,11 @@ class Ops:
         if does.proves and worktree:
             raise CabanaError(f"The {role} checks your own folder. Start it without --worktree.")
         t = self._named_task(task_id)
+        flow = files.workflows.get(t["workflow"])
+        at = next((n for n, s in enumerate(flow.steps if flow else ()) if s.role == role), None)
+        # Once the build is under way, what a required step looks at must not change under it.
+        after = flow.steps[:at] if at and flow.steps[at] in needed.steps(flow, files) else ()
+        building = {files.roles[s.role].label for s in after if s.role} & editors
         for a in self.runner.subagents():
             if a.id == parent:
                 raise CabanaError("Only the lead starts sub-agents. Do this work yourself.")
@@ -2311,13 +2379,12 @@ class Ops:
             if busy and does.edits and other in editors and not worktree:
                 raise CabanaError(f"{other} is already running. End your turn and wait for it.")
             # What it tests must not change under it.
-            clash = provers if does.edits else provers | editors if does.proves else ()
+            clash = provers if does.edits else provers | editors if does.proves else building
             if busy and other in clash:
                 raise CabanaError(f"{other} is still running. End your turn and wait for it.")
-        flow = files.workflows.get(t["workflow"])
-        at = next((n for n, s in enumerate(flow.steps if flow else ()) if s.role == role), None)
         skill = ""
         if at is not None:
+            self._refuse_without(t, at)
             self._refuse_past_a_check(t, flow, at)
             try:  # it can be gone since the start
                 found = self.check_skills(task_id, [flow.steps[at]])
@@ -2436,9 +2503,10 @@ class Ops:
                 raise CabanaError(
                     f"Q{item_id} adds a project. Tell the user to answer it in cabana, then end your turn."
                 )
-            if "check" in json.loads(item["payload"] or "{}"):
+            if what := {"check", "needed"} & json.loads(item["payload"] or "{}").keys():
+                about = "a failed check" if "check" in what else "skipping a step"
                 raise CabanaError(
-                    f"Q{item_id} is about a failed check. Tell the user to answer it in cabana, then "
+                    f"Q{item_id} is about {about}. Tell the user to answer it in cabana, then "
                     "end your turn."
                 )
             task_id = item["task_id"]
@@ -2482,7 +2550,7 @@ class Ops:
         return [s.name for s in steps if not gate.settled(self.store, t["id"], s, commits)]
 
     def _refuse_while_asked(self, task_id: int) -> None:
-        """A failed check waits for you, and the agent must not get around that card."""
+        """A failed check or a step to skip waits for you. The agent must not get around that card."""
         if item := gate.waiting(self.store, task_id):
             raise CabanaError(f"Q{item['id']} waits for the user. End your turn.")
 
@@ -2520,6 +2588,7 @@ class Ops:
         visual = visual_path(q.get("visual"))
         t = self._named_task(task_id)
         self._refuse_while_asked(task_id)
+        self._refuse_without(t, rejected=REJECTED)
         chat = self.store.session(task_id)
         several = self._which_repo(t, name, last)
         name, more = name or t["project"], last is False
@@ -2586,6 +2655,10 @@ class Ops:
                 payload["steps_checked"] = [s.name for s in gated if s not in skips]
                 payload["skipped"] = [s.name for s in skips]
                 payload["tests_changed"] = tests_changed(tree, project.base, alone)
+            files = self.files(task_id)
+            must = needed.steps(files.workflows.get(t["workflow"]), files)
+            if left := [s.name for s in must if needed.skipped(self.store, task_id, s)]:
+                payload["skipped"] = list(dict.fromkeys([*left, *payload.get("skipped", [])]))
             if ruling:
                 payload["ruling"] = ruling
             if proven:

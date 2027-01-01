@@ -78,9 +78,10 @@ def failures(store: Store, task_id: int, step: Step) -> int:
 
 
 def waiting(store: Store, task_id: int) -> Row | None:
-    """The open card about a check."""
+    """The open card about a check, or about skipping a step."""
     items = store.open_items(task_id)
-    return next((i for i in items if "check" in json.loads(i["payload"] or "{}")), None)
+    about = {"check", "needed"}
+    return next((i for i in items if about & json.loads(i["payload"] or "{}").keys()), None)
 
 
 def first_unsettled(store: Store, task_id: int, flow: Workflow | None) -> int | None:

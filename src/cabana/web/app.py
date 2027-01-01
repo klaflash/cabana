@@ -257,7 +257,7 @@ def view_item(ops: Ops, i) -> dict:
         "questions": view_questions(store, i, s, thread),
         "push": view_push(ops.cfg.now, t, payload) if i["kind"] == "push" else None,
         "adds": "project" in payload,
-        "check": payload["check"]["step"] if "check" in payload else None,
+        "check": payload["check"]["step"] if "check" in payload else payload.get("needed"),
         "undo": markdown.renderInline(json.loads(i["payload"] or "{}").get("undo") or "") or None,
         **{name: view_points(points) for name, points in store.card_points(i).items()},
         "failed": failure(i),
