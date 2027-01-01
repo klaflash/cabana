@@ -86,3 +86,21 @@ def test_browsers_and_phones_find_an_icon(site, page):
     linked = set(links.evaluate_all("all => all.map(l => l.href)"))
     assert asked < linked
     assert all(page.request.get(url).ok for url in linked)
+
+
+def test_each_copy_is_counted(site, page):
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    page.goto(site)
+    with page.expect_request("**/copied") as sent:
+        page.get_by_role("button", name="Copy install prompt").first.click()
+    assert sent.value.method == "POST"
+
+
+def test_a_blocked_copy_is_not_counted(site, page):
+    page.add_init_script("navigator.clipboard.writeText = () => Promise.reject(new Error('no'))")
+    sent = []
+    page.on("request", lambda r: sent.append(r.url))
+    page.goto(site)
+    page.get_by_role("button", name="Copy install prompt").first.click()
+    expect(page.get_by_role("textbox", name="Install prompt source")).to_be_focused()
+    assert not [url for url in sent if url.endswith("/copied")]

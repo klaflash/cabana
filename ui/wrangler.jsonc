@@ -1,0 +1,11 @@
+// The public install page on Cloudflare. `npm run deploy:site` publishes it.
+{
+  "name": "cabana",
+  "main": "site/worker.ts",
+  "compatibility_date": "2026-12-29",
+  "assets": { "directory": "dist", "binding": "ASSETS" },
+  "routes": [{ "pattern": "cabana.work", "custom_domain": true }],
+  "workers_dev": true,
+  "preview_urls": true,
+  "d1_databases": [{ "binding": "DB", "database_name": "cabana-site", "database_id": "20864143-2d70-4a20-855e-6b0d76dcd252" }]
+}

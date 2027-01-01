@@ -60,6 +60,7 @@ function Install({ copyOnly = false }: { copyOnly?: boolean }) {
     try {
       await navigator.clipboard.writeText(instruction);
       setResult('copied');
+      navigator.sendBeacon('/copied');  // counted in worker.ts
     } catch {
       setOpen(true);
       setResult('manual');
