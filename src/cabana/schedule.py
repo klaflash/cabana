@@ -82,6 +82,8 @@ def carry_on(ops: "Ops", t) -> int | None:
     )
     for x in store.links(t["id"]):
         store.add_link(copy, x["url"], x["note"])
+    for path in store.added(t["id"]):
+        store.add_file(copy, path)
     store.set("task", t["id"], repeats=None)
     return copy
 

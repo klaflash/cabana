@@ -128,7 +128,13 @@ CREATE TABLE plan_limit (
   resets_at TEXT,
   PRIMARY KEY (agent, model)
 );
-PRAGMA user_version = 23;
+CREATE TABLE file (
+  id INTEGER PRIMARY KEY,
+  task_id INTEGER NOT NULL REFERENCES task(id),
+  path TEXT NOT NULL,
+  UNIQUE (task_id, path)
+);
+PRAGMA user_version = 24;
 """
 # One entry per version: MIGRATIONS[1] turns version 1 into 2.
 MIGRATIONS = {
@@ -234,8 +240,17 @@ MIGRATIONS = {
         "ALTER TABLE task ADD COLUMN starts_at TEXT",
         "ALTER TABLE task ADD COLUMN repeats TEXT",
     ],
+    # Files and folders on this computer that you added to the task.
+    23: [
+        """CREATE TABLE file (
+  id INTEGER PRIMARY KEY,
+  task_id INTEGER NOT NULL REFERENCES task(id),
+  path TEXT NOT NULL,
+  UNIQUE (task_id, path)
+)"""
+    ],
 }
-VERSION = 23
+VERSION = 24
 BACKUPS = 3  # copies of the database to keep
 NAME_LIMIT = 28
 POINTS = {"risk": "R", "decided": "D"}  # event kinds that get a code on the cards
@@ -456,7 +471,7 @@ class Store:
 
     def delete_task(self, task_id: int) -> None:
         """Only for a task without a chat."""
-        for table in ("message", "item", "link", "event", "repo"):
+        for table in ("message", "item", "link", "event", "repo", "file"):
             self.db.execute(f"DELETE FROM {table} WHERE task_id = ?", (task_id,))
         self.db.execute("DELETE FROM task WHERE id = ?", (task_id,))
 
@@ -591,6 +606,14 @@ class Store:
 
     def links(self, task_id: int) -> list[sqlite3.Row]:
         return self.all("SELECT * FROM link WHERE task_id = ? ORDER BY id", task_id)
+
+    # files and folders you added
+    def add_file(self, task_id: int, path: str) -> None:
+        self.db.execute("INSERT OR IGNORE INTO file (task_id, path) VALUES (?, ?)", (task_id, path))
+
+    def added(self, task_id: int) -> list[str]:
+        rows = self.all("SELECT path FROM file WHERE task_id = ? ORDER BY id", task_id)
+        return [r["path"] for r in rows]
 
     def find_links(self, text: str = "") -> list[sqlite3.Row]:
         """Links whose address, note or task contains every word. The Links page matches the same."""

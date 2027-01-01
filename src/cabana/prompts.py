@@ -5,7 +5,7 @@ import re
 import shlex
 from pathlib import Path
 
-from cabana import gate, local, needed, questions, schedule
+from cabana import attached, gate, local, needed, questions, schedule
 from cabana.config import CabanaError, Project
 from cabana.skills import Skill
 from cabana.store import NAME_LIMIT, Store
@@ -53,6 +53,11 @@ def context(store: Store, task_id: int) -> str:
         out.append(f"It starts by itself {schedule.text(t)}.")
     if links := store.links(task_id):
         out.append("## Links\n" + "\n".join(f"- {x['url']} {x['note']}".rstrip() for x in links))
+    if added := [attached.about(p) for p in store.added(task_id)]:
+        out.append(
+            "## Added by the user\nRead these for context. Change them only if the task asks for it.\n"
+            + "\n".join(f"- {x['path']} ({x['kind']})" for x in added)
+        )
     if repos := store.repos(task_id):
         lines = [f"- {t['project']}: the task's own"]
         lines += [f"- {r['project']}: {r['folder']}, branch {r['branch']}" for r in repos]

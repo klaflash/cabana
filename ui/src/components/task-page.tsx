@@ -4,7 +4,7 @@ import { flushSync } from 'react-dom';
 import type { Detail, Doing, Item, ServerState, Step, Task } from '@/api';
 import { aboutWorkflow, fitsProject } from '@/components/bar';
 import { Card } from '@/components/card';
-import { CodeBlock, useCopy } from '@/components/copy-code';
+import { CodeBlock, CopyButton, useCopy } from '@/components/copy-code';
 import { Chevron, Icon, Mark } from '@/components/icons';
 import { LimitNotice } from '@/components/limit-notice';
 import { LinkRow } from '@/components/links-page';
@@ -681,6 +681,21 @@ export function TaskPage({ id, state }: { id: number; state: ServerState }) {
             ))}
           </ul>
           <Sub className="mt-2">Estimated at API prices. A subscription is billed differently.</Sub>
+        </Section>
+      )}
+      {d.files.length > 0 && (
+        <Section name="Files" count={d.files.length} closed={over}>
+          <ul>
+            {d.files.map((f) => (
+              <li key={f.path} className="flex items-center gap-2.5 py-1.5">
+                <Icon name={f.kind} tone="mute" />
+                <span title={f.path} className="min-w-0 flex-1 truncate">
+                  {f.name}
+                </span>
+                <CopyButton text={f.path} label="Copy path" />
+              </li>
+            ))}
+          </ul>
         </Section>
       )}
       <Section name="Links" count={d.links.length} closed={over}>

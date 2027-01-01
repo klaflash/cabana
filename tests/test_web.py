@@ -182,7 +182,8 @@ def test_old_database_is_upgraded(tmp_path):
         .replace(MIGRATIONS[15][0] + ";\n", "")
         .replace("  resets_at TEXT,\n", "")
         .replace(MIGRATIONS[18][0] + ";\n", "")
-        .replace("user_version = 23", "user_version = 1")
+        .replace(MIGRATIONS[23][0] + ";\n", "")
+        .replace("user_version = 24", "user_version = 1")
     )
     db.execute(
         "INSERT INTO task (title, project, workflow, created_at, updated_at) "

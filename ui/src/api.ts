@@ -276,6 +276,13 @@ export interface Doing {
   recent: { text: string; command: boolean }[]; // the last two before it
 }
 
+/** A file or folder on this computer that you added to a task. */
+export interface Added {
+  path: string;
+  name: string;
+  kind: 'image' | 'file' | 'folder';
+}
+
 export interface Detail {
   id: number;
   body: string; // HTML
@@ -285,6 +292,7 @@ export interface Detail {
   workflow_by: 'user' | 'lead' | null;
   summary: string; // HTML
   links: { url: string; note: string }[];
+  files: Added[];
   unsent: Unsent[]; // what you sent from the task page
   decisions: { point: Point | null; card: Answered | null }[]; // a point: the agent decided alone
   branch: string | null;
@@ -476,6 +484,10 @@ export const post = <T,>(path: string, data: object) =>
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
   });
+
+/** Keep a copy of what you pasted or dropped. */
+export const upload = (file: File, name: string) =>
+  request<Added>(`/api/files?name=${encodeURIComponent(name)}`, { method: 'POST', body: file });
 
 /** Send an action. Every action returns the new state. */
 export const send = (path: string, data: object, task: number | null) =>

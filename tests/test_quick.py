@@ -239,7 +239,8 @@ def test_the_upgrade_turns_levels_into_workflows(tmp_path):
         .replace(MIGRATIONS[15][0] + ";\n", "")
         .replace("  resets_at TEXT,\n", "")
         .replace(MIGRATIONS[18][0] + ";\n", "")
-        .replace("user_version = 23", "user_version = 12")
+        .replace(MIGRATIONS[23][0] + ";\n", "")
+        .replace("user_version = 24", "user_version = 12")
     )
     for level in ("simple", "complex", None):
         db.execute(

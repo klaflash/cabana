@@ -22,6 +22,7 @@ from pydantic import BaseModel, StrictBool
 
 from cabana import (
     after,
+    attached,
     automerge,
     cloud,
     config,
@@ -566,6 +567,7 @@ def view_task(ops: Ops, supervisor: Supervisor, t, line: str) -> dict:
         "automerge": None if t["automerge"] is None else bool(t["automerge"]),
         "summary": render(t["summary"]) if t["summary"] else "",
         "links": [{"url": x["url"], "note": x["note"]} for x in store.links(t["id"])],
+        "files": [attached.about(p) for p in store.added(t["id"])],
         "unsent": [
             {"id": m["id"], "text": m["body"], "state": message_state(store, m)}
             for m in store.notes(t["id"])
@@ -815,6 +817,7 @@ class NewTask(BaseModel):
     project: str  # empty: saved without one
     name: str = ""
     links: list[str] = []
+    files: list[str] = []  # paths on this computer
     mockup: bool = False
     cloud: bool = False  # on its provider's servers
     automerge: bool | None = None  # None: as the settings say
@@ -823,6 +826,10 @@ class NewTask(BaseModel):
     at: str | None = None  # or at this time
     repeats: str | None = None  # a name in schedule.REPEATS
     lead: Lead | None = None  # None: the standard model
+
+
+class Paths(BaseModel):
+    paths: list[str]
 
 
 class PickedAgent(BaseModel):
@@ -1135,6 +1142,8 @@ def create_app(supervisor: Supervisor) -> FastAPI:
                 files.workflow(body.workflow)  # refuses an unknown one
                 files.check_project(body.workflow, body.project)
             if body.cloud:
+                if body.files:
+                    raise CabanaError("A task in the cloud cannot read files on this computer.")
                 cloud.ready(ops, body.project)
                 workflows.Catalog(cfg.home).check_cloud(body.workflow)
             with ops.store.tx():
@@ -1150,6 +1159,7 @@ def create_app(supervisor: Supervisor) -> FastAPI:
                 )
                 for url in body.links:
                     ops.store.add_link(task_id, url)
+                attached.add(ops.store, task_id, body.files)
                 if body.lead:
                     ops.pick_lead(task_id, body.lead.agent, body.lead.model)
                 ops.check_skills(task_id)
@@ -1368,6 +1378,23 @@ def create_app(supervisor: Supervisor) -> FastAPI:
         cfg.reload()
         with opened() as ops:
             return shown(ops, task) | {"settings": settings_of(ops)}
+
+    # What you add to a new task. These return it, and the task is made with the paths.
+    @here.post("/api/files")
+    async def keep_file(name: str, request: Request):
+        with opened() as ops:
+            return await attached.save(cfg.home, ops.store, name, request.stream())
+
+    @here.post("/api/files/find")
+    def find_files(body: Paths):
+        with opened() as ops:
+            return attached.find(cfg.home, ops.store, body.paths)
+
+    @here.post("/api/files/pick")
+    def pick_files():
+        picked = attached.pick()
+        with opened() as ops:
+            return attached.find(cfg.home, ops.store, picked)
 
     @here.get("/api/repositories")
     def repositories():

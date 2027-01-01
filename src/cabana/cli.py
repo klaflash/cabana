@@ -402,6 +402,8 @@ def show_task(store: Store, task_id: int) -> None:
     print(session_line(store.session(task_id)))
     for x in store.links(task_id):
         print(f"- {x['url']} {x['note']}")
+    for path in store.added(task_id):
+        print(f"- {path}")
     if t["summary"]:
         print(f"\n{t['summary']}")
     for d in store.points(task_id, "decided"):

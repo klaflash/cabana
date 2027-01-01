@@ -136,6 +136,14 @@ const THIN = {
   ),
   edit: <path d="M3 17l1-5L15 1l4 4L8 16zM12 4l4 4" />,
   save: <path d="M5 3h10v14l-5-3-5 3z" />,
+  attach: <path d="m16.5 9.5-6.4 6.4a3.9 3.9 0 0 1-5.5-5.5l7-7a2.6 2.6 0 0 1 3.7 3.7l-6.9 6.9a1.3 1.3 0 0 1-1.9-1.9l6.3-6.2" />,
+  file: <path d="M4.5 2.5h7l4 4v11h-11zM11.5 2.5v4h4" />,
+  image: (
+    <>
+      <path d="M3 3.5h14v13H3zM3 14l4-4 3.5 3.5L13 11l4 4" />
+      <circle cx="12.5" cy="7.25" r="1.25" />
+    </>
+  ),
   folder: <path d="M2 5q0-1 1-1h5l2 2h7q1 0 1 1v9H2z" />,
   unfiled: <path d="M2 5q0-1 1-1h5l2 2h7q1 0 1 1v9H2z" strokeDasharray="2 2" />,
   check: <path d="m3 10 5 5 9-10" />,

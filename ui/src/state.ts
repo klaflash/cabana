@@ -4,7 +4,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { toast } from 'sonner';
-import { type Asking, type Detail, get, type Model, type Item, type Lead, listen, type Past, type Runner, type ServerState, type Settings, type Setup, send, type Task } from '@/api';
+import { type Added, type Asking, type Detail, get, type Model, type Item, type Lead, listen, type Past, type Runner, type ServerState, type Settings, type Setup, post as call, send, type Task, upload } from '@/api';
 import { REACTIONS, type Reaction } from '@/components/robot';
 import { isOver, labelOf } from '@/format';
 import type { Spoken } from '@/spoken';
@@ -57,6 +57,7 @@ interface Ui {
     agent?: string; // replaces the project's agent
     lead?: Lead; // counts only while the task is on the same agent. "cloud" is one here
     save?: boolean;
+    files?: Added[]; // for its agents to read
     after?: number; // it starts once this task is done
     at?: When; // or at this time
     completed?: boolean; // no new task: search only the finished ones
@@ -226,6 +227,7 @@ const unsaved = () =>
   !!ui.dialog ||
   ui.busy.size > 0 ||
   !!draftOf('new') ||
+  !!ui.fresh.files?.length ||
   !!ui.server?.tasks.some((t) => (t.line === 'Not started' || t.after !== null || t.at !== null) && ui.edits[t.id] !== undefined) ||
   // A finished task has no box for its draft any more.
   !!ui.server?.tasks.some((t) => !isOver(t) && draftOf(`T${t.id}`)) ||
@@ -428,6 +430,47 @@ export const act = {
   resume: (i: Item) => post(i.id, `/api/tasks/${i.task}/resume`, {}, 'Resumed'),
   continueOn: (i: Item, agent: string) =>
     post(i.id, `/api/tasks/${i.task}/continue`, { agent }, `Continued on ${ui.server?.agents[agent] ?? agent}`),
+};
+
+let adds = 0; // under way
+let lastAdd: Promise<unknown> = Promise.resolve();
+
+/** Adds what `load` gives to the new task, one after the other. Returns how many, or null if it failed. */
+function adding(load: () => Promise<Added[]>): Promise<number | null> {
+  if (!adds++) set({ busy: toggled(ui.busy, 'files') });
+  const now = lastAdd.then(async () => {
+    try {
+      const got = await load();
+      const { files = [] } = ui.fresh;
+      const more = got.filter((f) => !files.some((x) => x.path === f.path));
+      if (more.length) set({ fresh: { ...ui.fresh, completed: undefined, files: [...files, ...more] } });
+      return got.length;
+    } catch (e) {
+      say((e as Error).message);
+      return null;
+    } finally {
+      if (!--adds) set({ busy: toggled(ui.busy, 'files') });
+    }
+  });
+  lastAdd = now;
+  return now;
+}
+
+/** Every screenshot you paste is called image.png, so the next one becomes image-2.png. */
+function freeName(name: string): string {
+  const taken = (x: string) => ui.fresh.files?.some((f) => f.name === x);
+  const [, stem, end] = /^(.+?)(\.[^.]*)?$/.exec(name) ?? [name, 'file', ''];
+  let free = name || stem;
+  for (let n = 2; taken(free); n++) free = `${stem}-${n}${end ?? ''}`;
+  return free;
+}
+
+/** Files and folders for the new task. */
+export const files = {
+  copy: (list: File[]) => list.forEach((f) => void adding(async () => [await upload(f, freeName(f.name))])),
+  find: (paths: string[]) => adding(() => call<Added[]>('/api/files/find', { paths })),
+  pick: () => adding(() => call<Added[]>('/api/files/pick', {})),
+  remove: (path: string) => set({ fresh: { ...ui.fresh, files: ui.fresh.files?.filter((f) => f.path !== path) } }),
 };
 
 /** What all projects share. Only what changes, except the default agent. */
