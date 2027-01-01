@@ -1,5 +1,7 @@
-import type { ReactNode } from 'react';
+import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { Step } from '@/api';
+import { CopyButton } from '@/components/copy-code';
 import { Icon, type IconName } from '@/components/icons';
 import { Badge } from '@/components/ui/badge';
 import { TONE, type Tone } from '@/format';
@@ -7,18 +9,29 @@ import { cn } from '@/lib/utils';
 
 /** What an agent wrote. The server made this HTML from Markdown and escaped any HTML in it. */
 export function Md({ html, className }: { html: string; className?: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [places, setPlaces] = useState<Element[]>([]); // the server leaves one beside each code block
+  useLayoutEffect(() => setPlaces([...box.current!.querySelectorAll('[data-copy]')]), [html]);
   return (
-    <div
-      className={cn('md', className)}
-      onClick={(e) => {
-        const a = (e.target as Element).closest('a');
-        if (a) {
-          a.target = '_blank';
-          a.rel = 'noreferrer';
-        }
-      }}
-      dangerouslySetInnerHTML={{ __html: html }}
-    />
+    <>
+      <div
+        ref={box}
+        className={cn('md', className)}
+        onClick={(e) => {
+          const a = (e.target as Element).closest('a');
+          if (a) {
+            a.target = '_blank';
+            a.rel = 'noreferrer';
+          }
+        }}
+        dangerouslySetInnerHTML={{ __html: html }}
+      />
+      {places.map((place, n) => {
+        // Without the last line break, which would run the last command when you paste it in a terminal.
+        const code = place.previousElementSibling?.textContent?.replace(/\n$/, '') ?? '';
+        return createPortal(<CopyButton text={code} label="Copy code" />, place, String(n));
+      })}
+    </>
   );
 }
 

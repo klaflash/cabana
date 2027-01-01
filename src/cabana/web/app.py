@@ -17,6 +17,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from markdown_it import MarkdownIt
+from markdown_it.renderer import RendererHTML
 from pydantic import BaseModel
 
 from cabana import (
@@ -90,6 +91,20 @@ VISUAL_CSP = (
 markdown = MarkdownIt("commonmark", {"html": False}).enable("table").disable("image")
 # What you typed keeps its line breaks.
 typed = MarkdownIt("commonmark", {"html": False, "breaks": True}).enable("table").disable("image")
+
+
+def with_copy(rule):
+    """Leave a place beside a code block, where the page puts its copy button."""
+
+    def block(self, *args):
+        return f'<div class="code">{rule(self, *args).rstrip()}<span data-copy></span></div>\n'
+
+    return block
+
+
+for md in (markdown, typed):
+    md.add_render_rule("fence", with_copy(RendererHTML.fence))
+    md.add_render_rule("code_block", with_copy(RendererHTML.code_block))
 
 
 @lru_cache(maxsize=512)

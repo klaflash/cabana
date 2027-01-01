@@ -492,11 +492,17 @@
       box-decoration-break: clone;
       @apply rounded-xs bg-foreground/4 font-mono;
     }
-    pre {
+    .code {
       margin-bottom: 15px;
+      @apply flex items-start rounded-lg border bg-background text-sm;
+    }
+    pre {
       padding: 10px 12px;
       overflow-x: auto;
-      @apply rounded-lg border bg-background text-sm;
+      @apply min-w-0 flex-1;
+    }
+    [data-copy] {
+      @apply m-1 ml-0 font-sans;
     }
     pre code {
       padding: 0;

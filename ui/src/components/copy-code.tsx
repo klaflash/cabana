@@ -1,6 +1,26 @@
+import { useEffect, useState } from 'react';
 import { Icon } from '@/components/icons';
-import { useCopy } from '@/components/links-page';
 import { cn } from '@/lib/utils';
+import { say } from '@/state';
+
+/** Copies a text, and names the one just copied for a moment. */
+export function useCopy() {
+  const [copied, setCopied] = useState<{ text: string }>(); // a new object, so that another click starts the time again
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(undefined), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  async function copy(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied({ text });
+    } catch {
+      say('Could not copy it');
+    }
+  }
+  return { copied: copied?.text, copy };
+}
 
 export function CopyButton({ text, label, className }: { text: string; label: string; className?: string }) {
   const { copied, copy } = useCopy();

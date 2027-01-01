@@ -1,12 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { Link, ServerState } from '@/api';
+import { useCopy } from '@/components/copy-code';
 import { Icon } from '@/components/icons';
 import { Sketch } from '@/components/sketch';
 import { Column, Empty, External, Title } from '@/components/text';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { age, projectOf } from '@/format';
 import { cn } from '@/lib/utils';
-import { pickLinksTab, say, useUi } from '@/state';
+import { pickLinksTab, useUi } from '@/state';
 
 /** The note cabana gives the pull request it opens for a task. */
 export const isPr = (l: { note: string }) => l.note === 'PR';
@@ -78,25 +79,6 @@ export function SiteIcon({ link: l }: { link: Link }) {
       <Icon name={host.icon} className="size-4" />
     </span>
   );
-}
-
-/** Copies an address, and names the one just copied for a moment. */
-export function useCopy() {
-  const [copied, setCopied] = useState<{ url: string }>(); // a new object, so that another click starts the time again
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(undefined), 1500);
-    return () => clearTimeout(timer);
-  }, [copied]);
-  async function copy(url: string) {
-    try {
-      await navigator.clipboard.writeText(url);
-      setCopied({ url });
-    } catch {
-      say('Could not copy it');
-    }
-  }
-  return { copied: copied?.url, copy };
 }
 
 /** Shows while you are on the row, in place of its age if it has one. Without a mouse, it is always there. */

@@ -1131,6 +1131,21 @@ def test_copy_the_output_and_the_error_of_a_push(w, ui, page):
     copies(page, main, "Copy error", "no PR")
 
 
+def test_copy_the_steps_before_merging(w, ui, page):
+    steps = (
+        "1. First:\n\n```sh\ncd /tmp/app\nmake <all>\n```\n\nThen:\n\n```sh\n"
+        + "long " * 60
+        + "\n```"
+    )
+    t = w.task()
+    w.request_push(t, before_merge=steps)
+    main = ui(f"#task/{t}").get_by_role("main")
+    blocks = main.locator(".md .code")
+    expect(blocks).to_have_count(2)
+    copies(page, blocks.first, "Copy code", "cd /tmp/app\nmake <all>")
+    copies(page, blocks.last, "Copy code", "long " * 60)
+
+
 def test_copy_the_path_of_a_chat(w, ui, page):
     t = w.task()
     w.store.set("session", w.store.session(t)["id"], runner_id="acp-1")
