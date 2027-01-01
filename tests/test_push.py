@@ -627,11 +627,54 @@ def test_a_branch_in_use_stays_if_it_got_other_commits(ops, task, in_use, repo, 
     assert has(in_use, repo) and "other commits" in e["body"]
 
 
-def test_a_branch_whose_folder_stays_is_given_up(ops, task, in_use, repo):
+def test_a_branch_whose_folder_has_changes_is_given_up(ops, task, in_use, repo, tmp_path):
+    (tmp_path / "still-here" / "notes.txt").write_text("x")
     ops.store.db.execute("UPDATE event SET created_at = '2026-01-01T00:00:00+00:00'")
     ops.clear_branches()
     [e] = ops.store.events(task, "branch")
     assert has(in_use, repo) and "still there" in e["body"]
+
+
+def test_a_folder_that_the_runner_leaves_is_removed_later(ops, task, in_use, repo, tmp_path):
+    ops.store.db.execute("UPDATE event SET created_at = '2026-01-01T00:00:00+00:00'")
+    ops.clear_branches()
+    [e] = ops.store.events(task, "branch")
+    assert not has(in_use, repo) and not (tmp_path / "still-here").exists()
+    assert "was deleted here" in e["body"]
+
+
+def go_on(ops, task):
+    """The lead had more to do after the merge."""
+    push = ops.store.shipped(task)
+    p = json.loads(push["payload"]) | {"more": True, "over": True}
+    ops.store.set("item", push["id"], payload=json.dumps(p))
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+def test_a_merged_branch_is_deleted_if_the_task_went_on(
+    ops, task, merged, remote, repo, tmp_path, restarted
+):
+    go_on(ops, task)
+    if restarted:  # the branch starts again from the merged base
+        sh("git", "commit", "--allow-empty", "-m", "squashed", cwd=repo)
+        sh("git", "branch", "-f", merged, "main", cwd=repo)
+    folder = tmp_path / "second-chat"
+    sh("git", "worktree", "add", str(folder), merged, cwd=repo)
+    ops.done(task)
+    assert has(merged, repo) and not has(merged, remote)
+    sh("git", "worktree", "remove", str(folder), cwd=repo)
+    ops.clear_branches()
+    assert not has(merged, repo)
+
+
+def test_new_commits_after_the_merge_stay(ops, task, merged, remote, repo):
+    go_on(ops, task)
+    sh("git", "checkout", merged, cwd=repo)
+    sh("git", "commit", "--allow-empty", "-m", "more", cwd=repo)
+    sh("git", "checkout", "main", cwd=repo)
+    ops.done(task)
+    [e] = ops.store.events(task, "branch")
+    assert has(merged, repo) and "other commits" in e["body"]
 
 
 def test_a_reopened_task_keeps_its_branch(ops, task, in_use, repo, tmp_path):

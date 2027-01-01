@@ -1247,11 +1247,15 @@ class Ops:
             git(repo, "branch", "-D", branch)
         return None
 
-    def _saved(self, project: Project, branch: str, tip: str) -> bool:
-        """Every commit of the branch is also in the base branch, or on the server right now."""
+    def _in_base(self, project: Project, tip: str) -> bool:
+        """Every commit up to this one is also in the base branch."""
         bases = (f"refs/heads/{project.base}", f"refs/remotes/origin/{project.base}")
         known = git(project.path, "for-each-ref", "--format=%(refname)", *bases).split()
-        if git(project.path, "rev-list", "--count", tip, "--not", *known).strip() == "0":
+        return git(project.path, "rev-list", "--count", tip, "--not", *known).strip() == "0"
+
+    def _saved(self, project: Project, branch: str, tip: str) -> bool:
+        """Every commit of the branch is also in the base branch, or on the server right now."""
+        if self._in_base(project, tip):
             return True
         try:
             return forge.has_commit(project.path, tip, branch)
@@ -1260,11 +1264,14 @@ class Ops:
 
     def _delete_branch(self, task_id: int) -> None:
         """Delete a merged pull request's branch here and on the server, unless it has commits you
-        did not approve. The task is done either way, so a failure is only noted."""
+        did not approve. The task may have gone on after the merge, without another push. It is done
+        either way, so a failure is only noted."""
         t = self.store.task(task_id)
-        if not self.merged(t):
+        if json.loads(t["pr"] or "{}").get("state") != "merged":
             return
         p = json.loads((self.store.shipped(task_id) or self._approved(task_id))["payload"])
+        if p.get("local"):
+            return
         name, commit = p.get("repo") or t["project"], p["commit"]
         others = {r["project"]: r["branch"] for r in self.store.repos(task_id)}
         branch, kept, in_use = others.get(name, t["branch"]), [], False
@@ -1275,22 +1282,23 @@ class Ops:
         except CabanaError as e:
             kept.append(f"on the server: {forge.without_logins(str(e))}")
         try:
-            repo = self.cfg.project(name).path
-            tip = git(repo, "for-each-ref", "--format=%(objectname)", f"refs/heads/{branch}")
-            if name in others:
+            project = self.cfg.project(name)
+            repo, ref = project.path, f"refs/heads/{branch}"
+            tip = git(repo, "for-each-ref", "--format=%(objectname)", ref).strip()
+            if name in others or not tip:
                 pass  # `_clear_repos` deletes it with its folder
-            elif tip.strip() == commit and worktree_for(repo, branch):
-                in_use = True
-            elif tip.strip() == commit:
-                git(repo, "branch", "-D", branch)
-            elif tip:
+            elif tip != commit and not self._in_base(project, tip):
                 kept.append("here: it has other commits")
+            elif worktree_for(repo, branch):
+                in_use = True
+            else:
+                git(repo, "branch", "-D", branch)
         except CabanaError as e:
             kept.append(f"here: {e}")
         for why in kept:
             self.store.event(task_id, "branch", f"{branch} was not deleted {why}")
         if in_use:  # last, because a later "branch" event says what came of it
-            self.store.event(task_id, "in_use", commit)
+            self.store.event(task_id, "in_use", tip)
 
     def clear_branches(self) -> None:
         """Delete the branches of finished tasks that were still checked out then. The runner removes
@@ -1304,7 +1312,7 @@ class Ops:
                 tip = git(repo, "for-each-ref", "--format=%(objectname)", ref).strip()
                 if tip and tip != commit:
                     why = "it has other commits"
-                elif tip and self._clear_folder(task_id, repo, branch):
+                elif tip and self._clear_folder(task_id, repo, branch, e["created_at"]):
                     git(repo, "branch", "-D", branch)
                 elif tip and worktree_for(repo, branch):
                     if not older_than(e["created_at"], IN_USE):
@@ -1317,16 +1325,19 @@ class Ops:
             said = f"was not deleted here: {why}" if why else "was deleted here"
             self.store.event(task_id, "branch", f"{branch} {said}")
 
-    def _clear_folder(self, task_id: int, repo: Path, branch: str) -> bool:
-        """Orchestrator removes the folder of a finished task. For a chat of its own runner, cabana
-        does."""
+    def _clear_folder(self, task_id: int, repo: Path, branch: str, since: str) -> bool:
+        """Orchestrator removes the folder of a chat whose pull request is merged, but not that of a
+        chat started after the merge. cabana removes it then, and always for its own runner."""
         s, tree = self.store.session(task_id), worktree_for(repo, branch)
-        if not s or not tree or runner_of(s["runner_id"]) != "acp" or (tree / ".git").is_dir():
+        if not s or not tree or (tree / ".git").is_dir():
+            return False
+        if runner_of(s["runner_id"]) != "acp" and not older_than(since, IN_USE):
             return False
         if git(tree, "status", "--porcelain").strip():
             return False
-        self.runner.discard(s["runner_id"])
-        git(repo, "worktree", "remove", str(tree))
+        self.runner.discard(s["runner_id"])  # can remove the folder too
+        if worktree_for(repo, branch):
+            git(repo, "worktree", "remove", str(tree))
         return True
 
     def forget_details(self) -> None:
