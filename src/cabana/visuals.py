@@ -7,11 +7,21 @@ from pathlib import Path
 
 from cabana import questions
 
-# A page cannot measure a sandboxed frame, so the frame reports its own size.
+# A page cannot measure a sandboxed frame, so the frame reports its own size. Its scroll width leaves out
+# what sticks out on the left, as centered content does when the frame is too narrow. left() adds that,
+# except what is clipped or parked far outside on purpose.
 REPORT_SIZE = """
-<script>new ResizeObserver(() => { const e = document.documentElement; parent.postMessage(
-  {cabanaWidth: e.scrollWidth, cabanaHeight: Math.ceil(e.getBoundingClientRect().height)}, "*"
-)}).observe(document.documentElement)</script>"""
+<script>{
+  const left = (e) => {
+    const x = e.getBoundingClientRect().left, own = x > -2000 ? x : 0;
+    const clips = e !== document.body && getComputedStyle(e).overflowX !== "visible";
+    return clips ? own : Math.min(own, ...[...e.children].map(left));
+  };
+  new ResizeObserver(() => { const e = document.documentElement; parent.postMessage({
+    cabanaWidth: e.scrollWidth + Math.ceil(Math.max(0, -left(document.body))),
+    cabanaHeight: Math.ceil(e.getBoundingClientRect().height),
+  }, "*") }).observe(document.documentElement);
+}</script>"""
 OFFLINE = (
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; '
     "script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:\">"

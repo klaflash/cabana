@@ -1317,6 +1317,25 @@ def test_frames_fit_their_content(w, ui):
         )
 
 
+def test_centered_content_wider_than_its_frame_shows_whole(w, ui):
+    wide = (
+        "<body style='margin:0'><div style='display:flex;justify-content:center'>"
+        "<div id=box style='flex:none;width:900px;height:450px'>Wide</div></div>"
+        "<i style='position:absolute;left:-9999px'>Hidden</i>"
+    )
+    w.ask(w.task(), visuals=(wide, BAR))
+    page = ui()
+    box = page.frame_locator("iframe[title=SQLite]").locator("#box")
+    expect(box).to_be_visible()
+    page.wait_for_function(
+        "() => document.querySelector('iframe[title=SQLite]').clientWidth >= 900"
+    )
+    left, right, room = box.evaluate(
+        "e => [e.getBoundingClientRect().left, e.getBoundingClientRect().right, innerWidth]"
+    )
+    assert left >= 0 and right <= room < 910
+
+
 def test_open_larger_does_not_pick(w, ui):
     w.ask(w.task(), visuals=(DOTS, BAR))
     page = ui()
