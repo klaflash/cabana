@@ -58,6 +58,25 @@ def followed() -> str:
     return "release" if current() == "release" else "main"
 
 
+def commit() -> str | None:
+    """The commit of the checkout, or None if cabana is installed as a package."""
+    if not (config.REPO / ".git").exists():  # Git would look for one in the folders above
+        return None
+    return git(config.REPO, "rev-parse", "HEAD").strip()
+
+
+def name(commit: str) -> str:
+    """The release of a commit, like `release-2026-12-30-1743`, or how far it is past the last one."""
+    try:
+        said = git(config.REPO, "describe", "--tags", "--long", "--match", "release-*", commit)
+    except CabanaError:  # no release before it
+        return commit[:7]
+    tag, past, _ = said.strip().rsplit("-", 2)
+    if past == "0":
+        return tag
+    return f"{tag} + {past} commit{'' if past == '1' else 's'} ({commit[:7]})"
+
+
 def release() -> list[str]:
     """Move `release` up to `main` on the server and tag it. Returns the titles of the commits it adds."""
     git(config.REPO, "fetch", "origin", "main", "release", env={"GIT_TERMINAL_PROMPT": "0"})
@@ -81,7 +100,9 @@ def own_projects(ops: Ops) -> set[str]:
 def fetch() -> bool:
     """Whether the server has a newer version of the followed branch."""
     branch = followed()
-    git(config.REPO, "fetch", "origin", branch, env={"GIT_TERMINAL_PROMPT": "0"})
+    # With only the branch's name, Git would leave out the tags, which name the releases.
+    ref = f"+refs/heads/{branch}:refs/remotes/origin/{branch}"
+    git(config.REPO, "fetch", "origin", ref, env={"GIT_TERMINAL_PROMPT": "0"})
     return git(config.REPO, "rev-list", "--count", f"{branch}..origin/{branch}").strip() != "0"
 
 

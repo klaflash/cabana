@@ -957,6 +957,8 @@ def create_app(supervisor: Supervisor) -> FastAPI:
         origins = {site.host: site.address}
     starting, starting_lock = supervisor.starting.tasks, supervisor.starting.lock
     page = version()
+    # Read only once, because a pull can change the checkout under this process.
+    commit = None if site else update.commit()
     jobs = onboard.Jobs(cfg, runner)
     apps: list[list[int]] = []  # one per open Dock app page: the items it still has to show
 
@@ -1352,6 +1354,10 @@ def create_app(supervisor: Supervisor) -> FastAPI:
     @app.get("/api/models/cloud")
     def cloud_models():
         return supervisor.ops.cloud.models()
+
+    @here.get("/api/version")
+    def running():
+        return {"commit": commit, "name": update.name(commit) if commit else None}
 
     @here.get("/api/models/{agent}")
     def models(agent: str):

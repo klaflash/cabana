@@ -591,7 +591,11 @@ def doctor(cfg: config.Config) -> bool:
     allowed = by == "cabana" or robot.state(by) == "authorized"
     check(allowed, f"{by} allowed in System Settings > Notifications", later=new)
     check(service.loaded(), "login service (cabana service install)")
-    check(service.running(cfg.home), "cabana serve is running")
+    running = service.running(cfg.home)
+    check(running, "cabana serve is running")
+    if running and (commit := service.commit(cfg.home)) and (here := update.commit()):
+        note = "" if commit == here else f", not {update.name(here)} (cabana service install)"
+        check(not note, f"it runs {update.name(commit)}{note}")
     return ok
 
 

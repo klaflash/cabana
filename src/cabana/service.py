@@ -1,6 +1,7 @@
 """Keep `cabana serve` running through a launchd user agent. macOS only, no sudo."""
 
 import http.client
+import json
 import os
 import plistlib
 import shutil
@@ -65,18 +66,30 @@ def running(home: Path) -> bool:
     return f is None
 
 
-def answers(home: Path) -> bool:
-    """The page opens. Holding the lock is not enough: `serve` takes it before it has a page."""
+def ask(home: Path, path: str) -> bytes | None:
+    """What the running cabana answers, or None if it does not."""
     try:
         port = tomllib.loads(read(home)).get("server", {}).get("port", 4317)
         page = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
         try:
-            page.request("GET", "/")
-            return page.getresponse().status == 200
+            page.request("GET", path)
+            reply = page.getresponse()
+            return reply.read() if reply.status == 200 else None
         finally:
             page.close()
     except (OSError, ValueError, CabanaError, http.client.HTTPException):
-        return False
+        return None
+
+
+def answers(home: Path) -> bool:
+    """The page opens. Holding the lock is not enough: `serve` takes it before it has a page."""
+    return ask(home, "/") is not None
+
+
+def commit(home: Path) -> str | None:
+    """The commit that the running cabana started from. None if it does not say."""
+    said = ask(home, "/api/version")
+    return json.loads(said)["commit"] if said else None
 
 
 def wait_for(check, seconds: float = 10) -> bool:

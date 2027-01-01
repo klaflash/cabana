@@ -11,7 +11,7 @@ import pytest
 from conftest import sh
 from fastapi.testclient import TestClient
 
-from cabana import config, notify, service, supervisor, update
+from cabana import cli, config, notify, service, supervisor, update
 from cabana.config import Project, lock, locked
 from cabana.web.app import create_app
 
@@ -251,6 +251,14 @@ def test_a_new_version_starts_one_update(friend):
     friend.merged_upstream("newer.txt")
     update.follow(friend.ops)
     assert len(friend.spawned) == 2
+
+
+def test_a_new_release_brings_its_tag(friend):
+    friend.merged_upstream()
+    sh("git", "reset", "-q", "--hard", "origin/main", cwd=friend.repo)
+    sh("git", "tag", "release-2026-01-02-0304", cwd=friend.origin)
+    update.follow(friend.ops)
+    assert update.name(friend.head()) == "release-2026-01-02-0304"
 
 
 def test_who_works_on_cabana_only_follows_merges(world):
@@ -752,3 +760,36 @@ def test_a_git_hook_writes_the_same_plist_as_a_run_by_hand(tmp_path, monkeypatch
     by_hand = service.definition(tmp_path, "cabana")
     monkeypatch.setenv("PATH", f"{tmp_path / 'git-core'}:{tmp_path / 'bin'}")
     assert service.definition(tmp_path, "cabana") == by_hand
+
+
+# which version runs
+
+
+def test_a_version_is_named_after_its_release(world, monkeypatch):
+    head = world.head()
+    assert update.name(head) == head[:7]
+    sh("git", "tag", "other", cwd=world.repo)
+    sh("git", "tag", "release-2026-01-02-0304", "HEAD~1", cwd=world.repo)
+    assert update.name(head) == f"release-2026-01-02-0304 + 1 commit ({head[:7]})"
+    sh("git", "tag", "release-2026-01-03-0304", cwd=world.repo)
+    assert update.name(head) == "release-2026-01-03-0304"
+    package = world.repo / "shipped"  # inside a checkout that is not cabana's
+    package.mkdir()
+    monkeypatch.setattr(config, "REPO", package)
+    assert update.commit() is None
+
+
+def test_the_page_and_doctor_name_the_version_that_runs(world, monkeypatch, capsys):
+    old = world.head()
+    web = TestClient(create_app(supervisor.Supervisor(world.ops)), base_url=HOST)
+    monkeypatch.setattr(service, "ask", lambda home, path: web.get(path).content)
+    (world.repo / "versions.toml").write_text('ao = "1"\ncursor-agent = "1"\n')
+    cli.doctor(world.ops.cfg)
+    assert f"ok    it runs {old[:7]}\n" in capsys.readouterr().out
+    world.merged_upstream()
+    sh("git", "merge", "-q", "--ff-only", "origin/main", cwd=world.repo)
+    assert web.get("/api/version").json() == {"commit": old, "name": old[:7]}
+    cli.doctor(world.ops.cfg)
+    new = world.head()[:7]
+    said = capsys.readouterr().out
+    assert f"FAIL  it runs {old[:7]}, not {new} (cabana service install)\n" in said

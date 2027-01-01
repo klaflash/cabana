@@ -43,6 +43,15 @@ type Own = Setup & { own: boolean };
 /** What you changed for all projects. The rest is as saved. */
 type Shared = { agent?: string; models?: Record<string, Setup['models']>; quick?: Record<string, string>; cloud?: Partial<Saved['cloud']> };
 
+/** The release that runs, not the one in the folder. They differ after a pull without a restart. */
+function Version() {
+  const [name, setName] = useState<string | null>(null);
+  useEffect(() => {
+    get<{ name: string | null }>('/api/version').then((v) => setName(v.name), () => {}); // the sidebar says if it is down
+  }, []);
+  return name && <p aria-label="Version" role="note" className="min-w-0 flex-1 text-xs text-muted-foreground wrap-anywhere">{name}</p>;
+}
+
 /** One side of the settings, with what belongs under it. */
 const Section = ({ title, hidden, footer, children }: { title: string; hidden?: boolean; footer?: ReactNode; children: ReactNode }) => (
   <section hidden={hidden} aria-label={title} className="flex h-full flex-col">
@@ -85,8 +94,9 @@ export function Settings({ agent, at: first = 'Models', workflow, closed }: { ag
     <Dialog open onOpenChange={close}>
       {/* One height for every section, so switching does not move the dialog. */}
       <DialogContent className="settings-dialog grid h-[min(696px,100dvh-2rem)] w-[min(760px,92vw)] grid-cols-[200px_1fr] grid-rows-[auto_1fr] overflow-hidden rounded-5xl p-0 shadow-popover max-[768px]:grid-cols-1 max-[768px]:grid-rows-[auto_auto_1fr]">
-        <header className="col-span-full flex items-center justify-between border-b py-3.5 pr-4 pl-6 max-sm:pl-4">
+        <header className="col-span-full flex items-center justify-between gap-3 border-b py-3.5 pr-4 pl-6 max-sm:pl-4">
           <DialogTitle className="mb-0 text-xl/7.5">Settings</DialogTitle>
+          {server && !server.hosted && <Version />}
           <button
             type="button"
             aria-label="Close"

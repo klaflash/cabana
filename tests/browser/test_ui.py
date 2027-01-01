@@ -5328,6 +5328,7 @@ def test_settings_show_the_logins_of_this_computer(fresh):
     expect(page.get_by_text("In use", exact=True)).to_be_visible()
     button(side(page), "Settings").press("Enter")
     dialog = page.get_by_role("dialog", name="Settings", exact=True)
+    expect(dialog.get_by_role("note", name="Version")).to_have_text(update.name(update.commit()))
     button(dialog, "Connections").click()
     panel = dialog.get_by_role("region", name="Connections")
     for name, status in (

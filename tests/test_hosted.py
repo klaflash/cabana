@@ -69,6 +69,7 @@ CLOSED = [
     ("POST", "/api/projects/check"),
     ("POST", "/api/projects"),
     ("POST", "/api/settings/project"),
+    ("GET", "/api/version"),
     ("POST", "/api/settings/workflows/open"),
 ]
 
