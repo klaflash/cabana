@@ -8,7 +8,7 @@ import { type Detail, get, type Model, type Item, type Lead, listen, type Past, 
 import { isOver } from '@/format';
 import type { Spoken } from '@/spoken';
 
-/** An item's ID, a task's ID like T5, "new", "settings" or "project". */
+/** An item's ID, one of its questions like 31.2 as text, a task's ID like T5, "new", "settings" or "project". */
 type Key = number | string;
 
 export type OpenDialog =
@@ -29,7 +29,8 @@ interface Ui {
   outdated: boolean; // the server has a newer page than this one
   hash: string; // which page
   open: number | null | undefined; // expanded item. undefined: open the first. null: you closed it
-  picks: Record<number, string | undefined>;
+  picks: Record<Key, string | undefined>;
+  at: Record<number, number | undefined>; // the question a card with several shows, from 0
   drafts: Record<Key, string>;
   edits: Record<number, string | undefined>; // by task, its text while you change it
   busy: ReadonlySet<Key>;
@@ -69,6 +70,7 @@ let ui: Ui = {
   hash: location.hash,
   open: undefined,
   picks: {},
+  at: {},
   drafts: {},
   edits: {},
   busy: new Set(),
@@ -209,7 +211,7 @@ const unsaved = () =>
   !!ui.server?.tasks.some((t) => t.line === 'Not started' && ui.edits[t.id] !== undefined) ||
   // A finished task has no box for its draft any more.
   !!ui.server?.tasks.some((t) => !isOver(t) && draftOf(`T${t.id}`)) ||
-  !!ui.server?.items.some((i) => draftOf(i.id) || ui.picks[i.id]);
+  !!ui.server?.items.some((i) => [i, ...partsOf(i)].some(answered));
 
 /** Never called while you type or act, so the page does not go away under your hands. */
 function renew(): void {
@@ -275,9 +277,32 @@ export const draftOf = (key: Key) => (ui.drafts[key] ?? '').trim();
 export const setEdit = (id: number, text?: string) => set({ edits: { ...ui.edits, [id]: text } });
 export const setDraft = (key: Key, text: string) => set({ drafts: { ...ui.drafts, [key]: text } });
 
-/** With nothing picked or typed, the button answers with the recommendation. */
-export const choice = (i: Item) =>
-  ui.picks[i.id] ?? (draftOf(i.id) ? undefined : i.options.find((o) => o.recommended)?.key);
+/** A card, or one of the questions on it as a card of its own. `n` is its number, from 1, and
+    `typed` what you wrote once it is answered. */
+export type Asked<T extends Item = Item> = T & { n?: number; typed?: string };
+export const keyOf = (i: Asked): Key => (i.n ? `${i.id}.${i.n}` : i.id);
+
+/** One question of a card with several. What the agent decided is about all, so only the first has it. */
+export const partOf = <T extends Item>(i: T, at: number): Asked<T> => {
+  const q = i.questions[at];
+  return { ...i, ...q, visual: q.visual ?? i.visual, decided: at ? null : i.decided, questions: [], n: at + 1 };
+};
+export const partsOf = (i: Item) => i.questions.map((_, at) => partOf(i, at));
+/** What you see of a card: itself, or the question it is at. */
+export const shownOf = (i: Item): Asked =>
+  i.questions.length ? partOf(i, Math.min(ui.at[i.id] ?? 0, i.questions.length - 1)) : i;
+export const answered = (i: Asked) => !!(ui.picks[keyOf(i)] || draftOf(keyOf(i)));
+
+/** Shows another question of a card, from its start. */
+export function turn(id: number, at: number): void {
+  flushSync(() => set({ at: { ...ui.at, [id]: at } }));
+  byId(`question${id}`)?.scrollIntoView({ block: 'nearest' });
+}
+
+/** With nothing picked or typed, the button answers with the recommendation. One question of several
+    has no such default: you answer each. */
+export const choice = (i: Asked) =>
+  i.n ? ui.picks[keyOf(i)] : ui.picks[i.id] ?? (draftOf(i.id) ? undefined : i.options.find((o) => o.recommended)?.key);
 
 const quoted = (passage: string) => passage.replace(/\n{2,}/g, '\n').replace(/^/gm, '> ');
 
@@ -287,26 +312,52 @@ const undoOf = (id: number): Offer => ({ label: 'Undo', run: () => void act.undo
 
 export const act = {
   toggle: (i: Item) => set({ open: ui.open === i.id ? null : i.id }),
-  pick: (i: Item, key: string) =>
-    set({ picks: { ...ui.picks, [i.id]: ui.picks[i.id] === key ? undefined : key } }),
-  type: (i: Item) => byId(`text${i.id}`)?.focus(),
-  explain: (i: Item, passage: string) => act.quick(i, `Explain this:\n\n${quoted(passage)}`),
+  pick: (i: Asked, key: string) =>
+    set({ picks: { ...ui.picks, [keyOf(i)]: ui.picks[keyOf(i)] === key ? undefined : key } }),
+  type: (i: Asked) => byId(`text${keyOf(i)}`)?.focus(),
+  explain: (i: Asked, passage: string) => act.quick(i, `Explain this:\n\n${quoted(passage)}`),
   /** Puts the passage in the text field, after anything you already typed. */
-  quote(i: Item, passage: string) {
-    const before = draftOf(i.id);
+  quote(i: Asked, passage: string) {
+    const before = draftOf(keyOf(i));
     const text = `${before ? `${before}\n\n` : ''}${quoted(passage)}\n\n`;
-    flushSync(() => setDraft(i.id, text));
+    flushSync(() => setDraft(keyOf(i), text));
     act.type(i);
-    const box = byId(`text${i.id}`) as HTMLTextAreaElement | null;
+    const box = byId(`text${keyOf(i)}`) as HTMLTextAreaElement | null;
     box?.setSelectionRange(text.length, text.length);
     box?.scrollTo(0, box.scrollHeight);
   },
-  quick: (i: Item, text: string) => post(i.id, `/api/items/${i.id}/followup`, { text }),
-  async ask(i: Item) {
-    const text = draftOf(i.id);
-    if (text && (await act.quick(i, text))) setDraft(i.id, '');
+  quick: (i: Asked, text: string) => post(i.id, `/api/items/${i.id}/followup`, { text, question: i.n }),
+  async ask(i: Asked) {
+    const text = draftOf(keyOf(i));
+    if (text && (await act.quick(i, text))) setDraft(keyOf(i), '');
   },
-  async answer(i: Item) {
+  /** Goes to the next question without an answer, or to the button that sends them all. */
+  next(id: number) {
+    const card = ui.server?.items.find((x) => x.id === id);
+    if (!card) return;
+    const parts = partsOf(card);
+    const at = ui.at[id] ?? 0;
+    const open = [...parts.keys()].filter((n) => !answered(parts[n]));
+    const to = open.find((n) => n > at) ?? open.find((n) => n !== at);
+    if (to !== undefined) turn(id, to);
+    else if (!open.length) byId(`item${id}`)?.querySelector<HTMLElement>('[data-main]')?.focus();
+  },
+  recommended(i: Asked) {
+    const key = i.options.find((o) => o.recommended)?.key;
+    flushSync(() => set({ picks: { ...ui.picks, [keyOf(i)]: key } }));
+    act.next(i.id);
+  },
+  /** Sends the answers to all questions of a card. */
+  async submit(i: Item) {
+    const parts = partsOf(i);
+    if (!parts.every(answered)) return;
+    const answers = parts.map((p) => ({ option: choice(p) ?? null, text: draftOf(keyOf(p)) }));
+    if (!(await post(i.id, `/api/items/${i.id}/answer`, { answers }))) return;
+    say('Answers saved', undoOf(i.id));
+    if (document.activeElement === document.body) toTop();
+  },
+  async answer(i: Asked) {
+    if (i.n) return act.next(i.id); // only the button sends the answers to several questions
     const data = { option: choice(i) ?? null, text: draftOf(i.id) };
     if (!(await post(i.id, `/api/items/${i.id}/answer`, data))) return;
     say('Answer saved', undoOf(i.id));
@@ -330,7 +381,9 @@ export const act = {
     flushSync(() => set({ open: id }));
     showItem(id);
   },
-  change: (id: number, option: string) => post(id, `/api/items/${id}/change`, { option }, 'Decision changed'),
+  /** `to` has the option, or for several questions one each: null keeps that answer. */
+  change: (id: number, to: { option: string } | { options: (string | null)[] }) =>
+    post(id, `/api/items/${id}/change`, to, 'Decision changed'),
   merge: (i: Item) => post(i.id, `/api/tasks/${i.task}/merge`, {}, PIPELINE),
   finish: (i: Item) => post(i.id, `/api/items/${i.id}/finish`, {}, 'Done'),
   async send(i: Item) {

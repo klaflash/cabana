@@ -19,7 +19,7 @@ from cabana.gate import CheckFailed
 from cabana.runner.base import NO_USAGE, RunnerError, SessionLost, SessionStatus, is_limit
 from cabana.runner.cursor_cloud import Helper, KeyRefused, Refused
 from cabana.skills import Skill
-from cabana.store import now, older_than, parse_id
+from cabana.store import now, older_than, parse_part
 from cabana.workflows import Catalog
 from cabana.worktree import git
 
@@ -41,10 +41,10 @@ try to install it. Where the instructions below say to run it, do this instead. 
   fence. Every turn ends with one. The user may be offline, and sees only this report.
 - `"kind"` is the command: `"ask"`, `"reply"`, `"tell"`, `"request-push"` or `"done-step"`.
 - `ask` and `request-push` take the fields the cabana-protocol text shows for them, with the same limits.
-- `reply` takes `"item": "Q31"` and `"text"`. `tell` and `done-step` take `"text"`.
+- `reply` takes `"item": "Q31"`, or `"Q31.2"` as the follow-up names it, and `"text"`. `tell` and `done-step` take `"text"`.
 - `request-push` also takes `"commit"`: the full hash of the pushed commit.
 - A picture is HTML inside the report, not a file: `"visual_html"` with one self-contained page in place of
-  `"visual"`, for `ask`, each of its options, `reply` and `request-push`.
+  `"visual"`, for `ask`, each of its questions and options, `reply` and `request-push`.
 - If a report is rejected, you get the reason as the next message. Fix it and send the whole report again.
 
 These commands become extra fields of the report:
@@ -427,6 +427,15 @@ def _draw(of: dict, name: str, into: Path) -> None:
         of["visual"] = str(path)
 
 
+def _draw_all(of: dict, name: str, into: Path) -> None:
+    """The same for a question with its options."""
+    _draw(of, name, into)
+    options = of.get("options")
+    for n, o in enumerate(options if isinstance(options, list) else []):
+        if isinstance(o, dict):
+            _draw(o, f"{name}-option-{n}", into)
+
+
 def record(ops: "Ops", s, report: dict) -> None:
     """Do what the matching `cabana` command does. Raises if that rejects it."""
     store, task_id, kind = ops.store, s["task_id"], report["kind"]
@@ -444,11 +453,11 @@ def record(ops: "Ops", s, report: dict) -> None:
         for x in decided:
             ops.decided(task_id, x)
     with tempfile.TemporaryDirectory() as tmp:
-        _draw(report, "card", Path(tmp))
-        options = report.get("options")
-        for n, o in enumerate(options if isinstance(options, list) else []):
-            if isinstance(o, dict):
-                _draw(o, f"option-{n}", Path(tmp))
+        _draw_all(report, "card", Path(tmp))
+        asked = report.get("questions")
+        for n, q in enumerate(asked if isinstance(asked, list) else []):
+            if isinstance(q, dict):
+                _draw_all(q, f"question-{n}", Path(tmp))
         if kind == "ask":
             ops.ask(task_id, json.dumps(report))
         elif kind == "request-push":
@@ -459,11 +468,12 @@ def record(ops: "Ops", s, report: dict) -> None:
         elif kind == "done-step":
             ops.done_step(task_id, _text(report, "text"))
         else:
-            item = store.item(parse_id(_text(report, "item"), "Q"))
+            item_id, question = parse_part(_text(report, "item"))
+            item = store.item(item_id)
             if item["task_id"] != task_id:
                 raise CabanaError(f"Q{item['id']} belongs to another task.")
             if item["state"] == "open":
-                ops.reply(item["id"], _text(report, "text"), report.get("visual"))
+                ops.reply(item_id, _text(report, "text"), report.get("visual"), question)
             else:  # you decided meanwhile, and that is on its way to the agent
                 store.turn_worked(task_id)
 

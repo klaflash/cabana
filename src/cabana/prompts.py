@@ -5,7 +5,7 @@ import re
 import shlex
 from pathlib import Path
 
-from cabana import gate, local
+from cabana import gate, local, questions
 from cabana.config import CabanaError, Project
 from cabana.skills import Skill
 from cabana.store import NAME_LIMIT, Store
@@ -63,14 +63,17 @@ def context(store: Store, task_id: int) -> str:
     if answered := store.answered(task_id):
         changed = {json.loads(i["payload"] or "{}").get("reverses") for i in answered}
         answered = [i for i in answered if i["id"] not in changed]  # no longer counts
-        lines = [f"- Q{i['id']} {i['title']}: {i['answer']}" for i in answered]
+        lines = [
+            f"- Q{i['id']} {i['title']}:{'\n' if questions.of(i) else ' '}{i['answer']}"
+            for i in answered
+        ]
         out.append("## Answered\n" + "\n".join(lines))
     if notes := store.notes(task_id)[-5:]:
         out.append(
             "## Latest messages from the user\n" + "\n".join(f"- {m['body']}" for m in notes)
         )
     for i in store.open_items(task_id):
-        out.append(f"## Open: Q{i['id']} {i['title']}\n{i['brief']}")
+        out.append(f"## Open: Q{i['id']} {i['title']}\n{questions.asks(i)}")
     return "\n\n".join(x for x in out if x)
 
 
@@ -142,7 +145,8 @@ def asked(store: Store, task_id: int) -> str:
         approved = i["kind"] == "push" and i["answer"].startswith(("Approved. ", "Merged into "))
         if i["id"] in changed or approved or only_an_option(i):
             continue
-        said = f"## Q{i['id']}\nThe agent: {i['title']}\n{i['brief']}\n\nThe user: {i['answer']}"
+        what = f"{i['title']}\n{questions.asks(i)}"
+        said = f"## Q{i['id']}\nThe agent: {what}\n\nThe user: {i['answer']}"
         out.append((i["answered_at"], said))
     out += [(m["created_at"], f"## M{m['id']}\n{m['body']}") for m in store.notes(task_id)]
     return "\n\n".join(text for _, text in sorted(out, key=lambda x: x[0]))
@@ -645,11 +649,15 @@ def note(store: Store, task_id: int, text: str) -> str:
     return "\n\n".join(out)
 
 
-def followup(item, text: str) -> str:
+def followup(item, text: str, question: int | None = None) -> str:
+    """`question` is the number of the one it is about, on a card with several."""
+    code, title = f"Q{item['id']}", item["title"]
+    if question:
+        code, title = f"{code}.{question}", questions.of(item)[question - 1]["title"]
     return (
-        f"Follow-up on Q{item['id']} ({item['title']}):\n{text}\n\n"
-        f"Q{item['id']} is still undecided. Change nothing. Reply with `cabana reply "
-        f"Q{item['id']}`, then end your turn. If they want to see something, add "
+        f"Follow-up on {code} ({title}):\n{text}\n\n"
+        f"{code} is still undecided. Change nothing. Reply with `cabana reply "
+        f"{code}`, then end your turn. If they want to see something, add "
         "`--visual /absolute/path.png`, as the cabana-protocol skill describes."
     )
 

@@ -4,7 +4,7 @@ import json
 from contextlib import ExitStack
 from typing import TYPE_CHECKING
 
-from cabana import forge, prompts, revert
+from cabana import forge, prompts, questions, revert
 from cabana.config import CabanaError, locked
 from cabana.store import Store, now
 
@@ -114,6 +114,7 @@ def undo(ops: "Ops", item_id: int) -> None:
         heard = not sent or any(m["tried_at"] or m["delivered_at"] for m in sent)
         store.drop_answers(item_id)
         payload = _payload(item)
+        payload.pop("answers", None)
         payload.pop("automatic", None)  # or `cabana` would approve it again by itself
         if heard:
             payload["was"] = item["answer"]  # else it still goes by an older one
@@ -176,8 +177,34 @@ def _undo_push(ops: "Ops", item_id: int) -> None:
         _cut_off(ops, item_id, task_id)
 
 
-def change(ops: "Ops", item_id: int, option: str) -> int:
+def _new_choice(item, option: str | None, options: list[str | None] | None) -> tuple[str, dict]:
+    """The new answer in full, and what the new card must remember of it."""
+    if found := questions.of(item):
+        if options is None or len(options) != len(found):
+            raise CabanaError(f"Q{item['id']} needs one choice for each of its questions.")
+        was = questions.answers(item)
+        given = [
+            {"option": key, "text": ""} if key and key != a["option"] else a
+            for key, a in zip(options, was, strict=True)
+        ]
+        given = questions.check(item, given)
+        if given == was:
+            raise CabanaError("Those are already your answers.")
+        return questions.together(item, given), {"questions": found, "answers": given}
+    keys = [o["key"].lower() for o in json.loads(item["options"])]
+    if (key := (option or "").strip().lower()) not in keys:
+        raise CabanaError(f"Q{item['id']} has no option {option}.")
+    text = prompts.option_text(item, key)
+    if text == item["answer"].partition("\n\n")[0]:
+        raise CabanaError("That is already your answer.")
+    return text, {}
+
+
+def change(
+    ops: "Ops", item_id: int, option: str | None = None, options: list[str | None] | None = None
+) -> int:
     """Decide an older question again, on a new card. A working agent is stopped and told at once.
+    `options` is for a card with several questions: one key for each, or None to keep that answer.
     Returns the new card's ID."""
     store, halted = ops.store, False
     task_id = store.item(item_id)["task_id"]
@@ -194,22 +221,16 @@ def change(ops: "Ops", item_id: int, option: str) -> int:
                     if newer := changed_in(store, item):
                         raise CabanaError(f"Q{newer} already changed Q{item_id}.")
                     raise CabanaError(f"Q{item_id} cannot be changed. Send the agent a message.")
-                options = json.loads(item["options"])
-                key = option.strip().lower()
-                if key not in [o["key"].lower() for o in options]:
-                    raise CabanaError(f"Q{item_id} has no option {option}.")
-                text = prompts.option_text(item, key)
-                if text == item["answer"].partition("\n\n")[0]:
-                    raise CabanaError("That is already your answer.")
+                text, saved = _new_choice(item, option, options)
                 new = store.add_item(
                     task_id,
                     "decision",
                     item["title"],
                     item["brief"],
                     visual=item["visual"],
-                    options=options,
+                    options=json.loads(item["options"]),
                     payload=json.dumps(
-                        {"reverses": item_id, "undo": _payload(item).get("undo", "")}
+                        {"reverses": item_id, "undo": _payload(item).get("undo", "")} | saved
                     ),
                     state="answered",
                     answer=text,

@@ -5,6 +5,8 @@ import json
 from html import escape
 from pathlib import Path
 
+from cabana import questions
+
 # A page cannot measure a sandboxed frame, so the frame reports its own size.
 REPORT_SIZE = """
 <script>new ResizeObserver(() => { const e = document.documentElement; parent.postMessage(
@@ -63,17 +65,25 @@ def embed(path: Path, title: str) -> str:
 
 
 def chat_page(item, folder: Path) -> str | None:
-    """One page with every visual on the question, or None if it has none."""
+    """One page with every visual on the card, or None if it has none."""
+    several = questions.of(item)
     cards = []
-    if item["visual"]:
-        cards.append(f'<div class="vis">{embed(folder / item["visual"], item["title"])}</div>')
-    for o in json.loads(item["options"]):
-        if o.get("visual"):
-            mark = " (recommended)" if o["recommended"] else ""
-            cards.append(
-                f'<div class="vis">{embed(folder / o["visual"], o["label"])}</div>'
-                f"<b>{o['key']}. {escape(o['label'])}</b>{mark}<p>{escape(o['detail'])}</p>"
-            )
+    alone = {
+        "title": item["title"],
+        "visual": item["visual"],
+        "options": json.loads(item["options"]),
+    }
+    for n, q in enumerate(several or [alone], 1):
+        name = f"<p>{n}. {escape(q['title'])}</p>" if several else ""
+        if q["visual"]:
+            cards.append(f'<div class="vis">{embed(folder / q["visual"], q["title"])}</div>{name}')
+        for o in q["options"]:
+            if o.get("visual"):
+                mark = " (recommended)" if o["recommended"] else ""
+                cards.append(
+                    f'<div class="vis">{embed(folder / o["visual"], o["label"])}</div>{name}'
+                    f"<b>{o['key']}. {escape(o['label'])}</b>{mark}<p>{escape(o['detail'])}</p>"
+                )
     if not cards:
         return None
     return CHAT_PAGE.replace("BODY", "".join(f'<div class="one">{c}</div>' for c in cards))

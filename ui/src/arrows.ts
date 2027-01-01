@@ -3,7 +3,7 @@
 // move inside it. Only Left and Right cross between the sidebar and the page.
 
 import { flushSync } from 'react-dom';
-import { act, byId, getUi, onQueue, set, taskId } from '@/state';
+import { act, byId, getUi, keyOf, onQueue, set, shownOf, taskId } from '@/state';
 
 type Way = -1 | 1;
 
@@ -185,7 +185,22 @@ function beside(el: HTMLElement, way: Way): HTMLElement | undefined {
   return rowOf(el)?.contains(to) ? to : undefined;
 }
 
+/** The arrows of the card you are in, or of the open one, if it has several questions. */
+function pagerOf(from: HTMLElement | null): HTMLElement | null {
+  if (getUi().dialog) return null;
+  const card = from ? from.closest(`${CARD}, [data-past]`) : byId('main')!.querySelector(`${CARD}:has([data-pager])`);
+  return card?.querySelector<HTMLElement>('[data-pager]') ?? null;
+}
+
+/** Goes to the question before or after this one. False at the ends, where the keys move on. */
+function turned(from: HTMLElement | null, way: Way): boolean {
+  const button = pagerOf(from)?.querySelector<HTMLElement>(`[data-turn="${way}"]:not([aria-disabled=true])`);
+  button?.click();
+  return !!button;
+}
+
 function sideways(from: HTMLElement | null, way: Way): void {
+  if (turned(from, way)) return;
   if (!from) {
     if (way < 0) toSidebar();
     else if (!getUi().dialog) toPage();
@@ -228,7 +243,10 @@ function inBar(from: HTMLElement, key: string): boolean {
 function typing(el: HTMLElement, key: string): boolean {
   if (!isText(el) || el.matches('[type=radio], [type=checkbox]')) return false;
   if (el instanceof HTMLInputElement) return key === 'ArrowLeft' || key === 'ArrowRight';
-  if (key === 'ArrowRight') return true;
+  if (key === 'ArrowLeft' || key === 'ArrowRight') {
+    if (!el.value && pagerOf(el)) return false;
+    if (key === 'ArrowRight') return true;
+  }
   const at = key === 'ArrowDown' ? el.value.length : 0;
   return el.selectionStart !== at || el.selectionEnd !== at;
 }
@@ -236,9 +254,10 @@ function typing(el: HTMLElement, key: string): boolean {
 /** Enter on an option picks it and goes to the button that sends it. */
 function pickOption(el: HTMLElement): boolean {
   const { server, picks } = getUi();
-  const item = server?.items.find((i) => `item${i.id}` === cardOf(el)?.id);
+  const card = server?.items.find((i) => `item${i.id}` === cardOf(el)?.id);
+  const item = card && shownOf(card);
   const key = el.dataset.option;
-  if (!item || !key || picks[item.id] === key) return false; // Enter on your pick sends it
+  if (!item || !key || picks[keyOf(item)] === key) return false; // Enter on your pick sends it
   flushSync(() => act.pick(item, key));
   const main = cardOf(el)!.querySelector<HTMLButtonElement>('[data-main]:not(:disabled)');
   if (main) focus(main);
