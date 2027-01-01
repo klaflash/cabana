@@ -47,6 +47,13 @@ def test_the_heading_is_the_slogan(site, page):
     expect(page.get_by_role("heading", name="Let Cabana work.", level=1)).to_be_visible()
 
 
+def test_it_links_to_the_beta_of_cabana_cloud(site, page):
+    page.goto(site)
+    expect(page.get_by_role("heading", name="Cabana Cloud", level=2)).to_be_visible()
+    link = page.get_by_role("link", name="Get early access")
+    expect(link).to_have_attribute("href", "https://cloud.cabana.work/?from=site")
+
+
 def test_the_prompt_can_be_copied_from_the_page(site, page):
     page.context.grant_permissions(["clipboard-read", "clipboard-write"])
     page.goto(site)

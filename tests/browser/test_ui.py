@@ -5682,6 +5682,21 @@ def test_connecting_the_cloud(w, ui):
     assert w.cloud.saved is None
 
 
+@pytest.mark.parametrize("key", [None, "good-key"])
+def test_the_cloud_settings_link_to_the_beta_of_cabana_cloud(w, ui, key):
+    w.cloud.saved = key
+    page = ui()
+    dialog = models_dialog(page)
+    link = dialog.get_by_role("link", name="Get early access")
+    expect(link).to_have_count(0)  # only under Cloud
+    models_tab(dialog, "Cloud").click()
+    expect(
+        button(dialog, "Remove: Cloud agents" if key else "Connect: Cloud agents")
+    ).to_be_visible()
+    expect(link).to_have_attribute("href", "https://cloud.cabana.work/?from=app")
+    expect(link).to_have_attribute("target", "_blank")
+
+
 def test_the_cloud_in_the_settings(w, ui):
     page = ui()
     dialog = models_dialog(page)

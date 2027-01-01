@@ -204,6 +204,11 @@ function Page() {
         <h2>Install on Mac</h2>
         <Instructions />
       </section>
+      <section className="cloud">
+        <h2>Cabana Cloud</h2>
+        <p>Your agents keep working while your computer is off. Answer and approve in your browser. The beta is free.</p>
+        <a href="https://cloud.cabana.work/?from=site" rel="noreferrer">Get early access<Icon name="open" /></a>
+      </section>
       <section className="note">
         <Sketch scene="idle" />
         <h2>Room to step away.</h2>

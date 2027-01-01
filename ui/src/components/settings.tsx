@@ -8,9 +8,11 @@ import { Icon, type IconName } from '@/components/icons';
 import { AgentLogo } from '@/components/model-name';
 import { ModelPicker, useModels } from '@/components/model-picker';
 import { Row, Segments, type Values } from '@/components/settings-dialog';
-import { CloudItem } from '@/components/setup-page';
+import { Robot } from '@/components/robot';
+import { CloudItem, Item } from '@/components/setup-page';
+import { External } from '@/components/text';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Combobox, ComboboxContent, ComboboxItem, ComboboxTrigger } from '@/components/ui/combobox';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
@@ -355,7 +357,7 @@ function SharedModels({ hidden, footer, saved, setSaved, tab: picked, setTab, dr
         <TabsList aria-label="Models of" className="flex-wrap gap-x-5 max-sm:gap-x-3">
           {[...saved.agents.map((a) => a.id), CLOUD].map((id) => (
             <TabsTrigger key={id} value={id} className="flex items-center gap-1.5 py-2.5 transition-colors ease-out">
-              <span aria-hidden="true" className="flex max-sm:hidden"><AgentLogo agent={id === CLOUD ? server?.cloud_agent.id ?? id : id} /></span>
+              <span aria-hidden="true" className="flex max-sm:hidden">{id === CLOUD ? <Icon name="cloud" className="size-4" /> : <AgentLogo agent={id} />}</span>
               {agentName(saved, id)}
               {id === standard && <Badge className="px-1.75 text-2xs/4 text-foreground max-[390px]:sr-only">Default</Badge>}
             </TabsTrigger>
@@ -364,13 +366,23 @@ function SharedModels({ hidden, footer, saved, setSaved, tab: picked, setTab, dr
         )}
         <TabsContent value={tab} tabIndex={-1} className="grid gap-3.5 pt-4 outline-none">
           {inCloud && !account && (
-            <div className="rounded-2xl border">
+            <div className="divide-y rounded-2xl border">
               <CloudItem
                 connected={connected}
                 onChange={(now) => {
                   setChangedKey(now);
                   if (now) loadModels(CLOUD); // another key can offer others
                 }}
+              />
+              <Item
+                logo={<Robot className="h-5" />}
+                name="Cabana Cloud"
+                hint="Keeps working while this computer is off. Free beta."
+                action={
+                  <External href="https://cloud.cabana.work/?from=app" className={buttonVariants({ variant: 'outline' })}>
+                    Get early access
+                  </External>
+                }
               />
             </div>
           )}
