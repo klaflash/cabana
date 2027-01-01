@@ -5,7 +5,7 @@ description: Create or change one of the user's own cabana workflows, the files 
 
 # Create or change a workflow
 
-Write one workflow file for the user. Do not start a task, and do not change any repository.
+Write one workflow file, or one addition to a shipped one, for the user. Do not start a task, and do not change any repository.
 
 ## 1. Look at what exists
 
@@ -13,10 +13,24 @@ Run `cabana workflows`. It lists the workflows, the folders their files are in, 
 closest to what the user wants, as an example.
 
 - To change one of the user's own, edit its file.
-- `quick`, `simple`, `verified`, `complex` and `epic` come with cabana. Never edit those: a changed file gets no
-  more updates. Copy it under a new name and change the copy. The same goes for the roles `builder`, `planner`,
-  `researcher`, `reviewer` and `verifier`.
+- `quick`, `simple`, `verified`, `complex` and `epic` come with cabana, and so do the roles `builder`, `planner`,
+  `researcher`, `reviewer` and `verifier`. Never edit those files: a changed file gets no more updates.
+  - If more instructions are enough, write an addition (see below). The name stays the same and updates still arrive.
+  - To change its steps or another header key, or to remove or rewrite much of its text, copy it under a new name and
+    change the copy. Tell the user that the copy gets no updates.
 - Never overwrite another workflow. If the name exists, pick another one.
+
+### Write an addition
+
+Save it beside the `workflows` folder, as `additions/workflows/NAME.md` or `additions/agents/NAME.md`, with the name of the
+shipped file. If the file exists, keep what is in it and add to it. It has no header, only instructions:
+
+```md
+- Compare each new button with the existing ones before you request a push.
+```
+
+cabana puts it under the shipped text, and it wins where the two differ. It counts in every project, so name the project
+in the text if it is for one only. An addition to a role counts in each workflow that uses the role. Then go to step 4.
 
 ## 2. Ask what is missing
 
@@ -101,5 +115,8 @@ the result, never both.
 
 Run `cabana workflows` again. If it names a problem with your file, fix it and run it again.
 
-Then reply with the command, the steps in order, who can choose it, the projects, and the path of the file. Say that
+For an addition, reply with what you added, to which workflow or role, and the path of the file. Say that it counts for
+tasks started from now on.
+
+Otherwise, reply with the command, the steps in order, who can choose it, the projects, and the path of the file. Say that
 it counts for tasks started from now on, and suggest trying it on a small task first.

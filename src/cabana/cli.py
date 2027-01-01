@@ -431,6 +431,8 @@ def list_workflows(cfg: config.Config) -> None:
         only = f" ({w.only_for[0].lower()}{w.only_for[1:]})" if w.only_for else ""
         print(f"{w.name}: {w.description}{'' if w.auto else ' (only you choose it)'}{only}")
     print(f"Files: {cfg.home / 'workflows'} and {cfg.home / 'agents'}")
+    for path in [p for kind in workflows.KINDS for p in files.additions(kind)]:
+        print(f"Your addition to {path.parent.name}/{path.name}: {path}")
     extra = files.unknown_projects(cfg.now.projects)
     for line in [*files.problems, *extra, *map(workflows.newer, workflows.outdated(cfg.home))]:
         print(line)

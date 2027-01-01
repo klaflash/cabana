@@ -1,7 +1,8 @@
 """Workflows and sub-agent roles: Markdown files with a small header.
 
 cabana ships its own in `workflows/` and `agents/`. `cabana sync` copies them to the same folders in
-~/.cabana, where you can change them and add others. A task keeps the version it started with.
+~/.cabana, where you can change them and add others. What you add to one in `additions/` is put
+under its text, so its file stays as shipped. A task keeps the version it started with.
 """
 
 import hashlib
@@ -16,6 +17,8 @@ from pathlib import Path
 from cabana.config import REPO, ROLES, CabanaError, locked, write_whole
 
 KINDS = ("workflows", "agents")
+ADDITIONS = "additions"  # a folder with the same two in it: your text for a file of that name
+ADDED = "The user added this. Where it differs from the instructions above, it wins:"
 AUTOMERGE = "automerge.md"  # copied like them (automerge.py)
 ORDER = ("quick", "simple", "verified", "complex", "epic")  # then your own, by name
 # Other commands in the bar, and "auto", which means that the lead chooses.
@@ -302,7 +305,10 @@ class Catalog:
         self.roles: dict[str, Role] = {}
         self.workflows: dict[str, Workflow] = {}
         for name, path in self.files["agents"].items():
-            self._add(name, path, lambda path=path: self.roles.update({path.stem: role_of(path)}))
+            self._add(
+                *(name, path),
+                lambda p=path: self.roles.update({p.stem: self._with_addition(role_of(p), p)}),
+            )
         first = {n: i for i, n in enumerate(ORDER)}
         ordered = sorted(self.files["workflows"], key=lambda n: (first.get(n, len(ORDER)), n))
         for name in ordered:
@@ -312,10 +318,35 @@ class Catalog:
                 lambda p=path: self.workflows.update({p.stem: self._limited(p)}),
             ):
                 self.broken[name] = problem
+        for kind in KINDS:
+            for path in self.additions(kind):
+                if path.stem not in self.files[kind]:
+                    self.problems.append(
+                        f"{ADDITIONS}/{kind}/{path.name} adds to {kind}/{path.name}, which does not exist."
+                    )
+
+    def additions(self, kind: str) -> list[Path]:
+        return sorted((self.folder / ADDITIONS / kind).glob("*.md"))
+
+    def _with_addition(self, item, path: Path):
+        """The workflow or role with your own instructions under those in its file."""
+        name = f"{ADDITIONS}/{path.parent.name}/{path.name}"
+        mine = self.folder / name
+        if not mine.exists():
+            return item
+        try:
+            text = mine.read_text().strip()
+        except (OSError, ValueError) as e:
+            raise CabanaError(f"cannot be used: {name} cannot be read: {e}") from e
+        if re.match(r"---[ \t]*\n", text):
+            raise CabanaError(
+                f"cannot be used: {name} has a header. Write only instructions in it."
+            )
+        return replace(item, text=f"{item.text}\n\n{ADDED}\n\n{text}") if text else item
 
     def _limited(self, path: Path) -> Workflow:
         """The list in the file wins over the saved one."""
-        flow = workflow_of(path, self.roles)
+        flow = self._with_addition(workflow_of(path, self.roles), path)
         return replace(flow, projects=flow.projects or tuple(self.limits.get(flow.name, ())))
 
     def _add(self, name: str, path: Path, load) -> str | None:
@@ -395,6 +426,9 @@ class Catalog:
             (folder / kind).mkdir(parents=True)
             for path in files.values():
                 shutil.copyfile(path, folder / kind / path.name)
+            (folder / ADDITIONS / kind).mkdir(parents=True)
+            for path in self.additions(kind):
+                shutil.copyfile(path, folder / ADDITIONS / kind / path.name)
         if self.limits:
             _save_limits(folder, self.limits)
         return Catalog(folder, shipped=None)

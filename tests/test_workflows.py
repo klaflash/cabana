@@ -220,6 +220,50 @@ def test_updates_keep_what_you_changed(tmp_path, monkeypatch):
     assert mine.read_text() == "three"
 
 
+def test_an_addition_keeps_the_updates(tmp_path, monkeypatch):
+    repo, home = tmp_path / "ours", tmp_path / "home"
+    ours = put(repo, "workflows/a.md", steps("Build"))
+    put(repo, "agents/b.md", AUDITOR)
+    monkeypatch.setattr(workflows, "REPO", repo)
+    workflows.install(home)
+    put(home, "additions/workflows/a.md", "Compare the buttons.\n")
+    put(home, "additions/agents/b.md", "Skip the tests.\n")
+    ours.write_text(steps("Build").replace("Do it.", "Do it well."))
+    assert workflows.install(home) == ["workflows/a.md"]
+    files = Catalog(home, shipped=repo)
+    assert files.problems == workflows.outdated(home) == []
+    assert files.workflows["a"].text == f"Do it well.\n\n{workflows.ADDED}\n\nCompare the buttons."
+    assert files.roles["b"].text.endswith("Skip the tests.")
+
+
+def test_a_task_keeps_the_addition_it_started_with(ops, task):
+    home = ops.cfg.home
+    mine = put(home, "additions/workflows/simple.md", "Compare the buttons of TASK.")
+    role = put(home, "additions/agents/reviewer.md", "Look at the buttons.")
+    ops.start(task)
+    mine.write_text("Something else.")
+    role.unlink()
+    assert ops.choose_workflow(task, "simple").endswith(f"Compare the buttons of T{task}.")
+    assert ops.files(task).role("reviewer").text.endswith("Look at the buttons.")
+
+
+def test_a_bad_addition_is_named(ops, monkeypatch, capsys):
+    home = ops.cfg.home
+    put(home, "additions/workflows/simple.md", "---\nauto: false\n---\nDo it.")
+    put(home, "additions/workflows/nope.md", "Do it.")
+    put(home, "additions/workflows/complex.md", "\n")
+    files = Catalog(home)
+    assert len(files.problems) == 2
+    assert "additions/workflows/simple.md has a header" in files.problems[0]
+    assert "workflows/nope.md, which does not exist" in files.problems[1]
+    with pytest.raises(CabanaError, match="has a header"):
+        files.workflow("simple")
+    assert workflows.ADDED not in files.workflow("complex").text
+    monkeypatch.setenv("CABANA_HOME", str(home))
+    cli.run(cli.parser().parse_args(["workflows"]))
+    assert "Your addition to workflows/complex.md: " in capsys.readouterr().out
+
+
 def test_a_file_of_yours_that_cabana_ships_later(tmp_path, monkeypatch):
     home = tmp_path / "home"
     mine = put(home, "workflows/simple.md", "mine")
