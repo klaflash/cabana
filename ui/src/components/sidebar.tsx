@@ -163,7 +163,8 @@ function Tasks({ state }: { state: ServerState }) {
   const [tab, setTab] = useState<Tab>('active');
   const list = useRef<HTMLDivElement>(null);
   const order = byLook(state.items);
-  const shown = state.tasks.filter((t) => !isOver(t) && tabOf(t) === tab).sort(order);
+  const byTab = Map.groupBy(state.tasks.filter((t) => !isOver(t)), tabOf);
+  const shown = (byTab.get(tab) ?? []).sort(order);
   // The project of the most urgent task comes first.
   const groups = [...Map.groupBy(shown, projectOf)];
   const id = taskId();
@@ -199,12 +200,14 @@ function Tasks({ state }: { state: ServerState }) {
         role="group"
         data-row
         aria-label="Tasks by project"
-        className={cn('mt-3 mr-4 ml-5 flex shrink-0 items-center gap-4 border-b border-sidebar-border rail-short:hidden [@media(max-height:580px)]:mt-1', FADE)}
+        className={cn('mt-3 mr-4 ml-5 flex shrink-0 items-center justify-between gap-1.5 border-b border-sidebar-border max-[354px]:mx-2.5 rail-short:hidden [@media(max-height:580px)]:mt-1', FADE)}
       >
         {TABS.map(([value, label]) => (
           <button
             key={value}
             type="button"
+            aria-label={label}
+            aria-describedby={`count-${value}`}
             aria-pressed={tab === value}
             onClick={() => {
               setTab(value);
@@ -212,7 +215,7 @@ function Tasks({ state }: { state: ServerState }) {
             }}
             className="-mb-px border-b-2 border-transparent py-3 text-sm/5 font-label text-muted-foreground hover:text-foreground aria-pressed:border-current aria-pressed:text-foreground"
           >
-            {label}
+            {label} <span id={`count-${value}`} className="text-2xs font-normal text-muted-foreground tabular-nums">{byTab.get(value)?.length ?? 0}</span>
           </button>
         ))}
         <button
@@ -221,7 +224,7 @@ function Tasks({ state }: { state: ServerState }) {
           aria-label="Add project"
           aria-haspopup="dialog"
           onClick={() => openDialog('project')}
-          className={cn(SMALL, 'ml-auto')}
+          className={cn(SMALL, '-mr-1.5')}
         >
           <Icon name="plus" />
         </button>
