@@ -9,6 +9,7 @@ import queue
 import subprocess
 import threading
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 
 from cabana.runner.base import RunnerError
@@ -20,16 +21,17 @@ METHOD_NOT_FOUND = -32601
 class AgentError(RunnerError):
     """The agent refused a request."""
 
-    def __init__(self, method: str, error: dict):
+    def __init__(self, label: str, method: str, error: dict):
         data = error.get("data")
         more = data.get("message") if isinstance(data, dict) else None
-        super().__init__(f"Cursor {method}: {more or error.get('message', 'failed')}")
+        super().__init__(f"{label} {method}: {more or error.get('message', 'failed')}")
         self.number = error.get("code")
 
 
 class Agent:
     def __init__(
         self,
+        label: str,
         command: list[str],
         cwd: Path,
         env: dict[str, str],
@@ -37,7 +39,7 @@ class Agent:
         on_update: Callable[[dict], None],
         on_exit: Callable[["Agent"], None],
     ):
-        self.on_update, self.on_exit = on_update, on_exit
+        self.label, self.on_update, self.on_exit = label, on_update, on_exit
         self._ids, self._waiting = itertools.count(1), {}
         self._lock = threading.Lock()
         self._over = False
@@ -59,13 +61,22 @@ class Agent:
         self._reader.start()
         threading.Thread(target=self._wait, daemon=True).start()
 
+    def end(self, seconds: float) -> None:
+        """Let it end by itself, for this long."""
+        self.process.terminate()
+        with suppress(subprocess.TimeoutExpired):
+            self.process.wait(seconds)
+
+    def _ended(self) -> str:
+        return f"{self.label}'s process ended."
+
     def _send(self, message: dict) -> None:
         try:
             with self._lock:
                 self.process.stdin.write(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
                 self.process.stdin.flush()
         except (OSError, ValueError) as e:
-            raise RunnerError("Cursor's process ended.") from e
+            raise RunnerError(self._ended()) from e
 
     def notify(self, method: str, params: dict) -> None:
         self._send({"method": method, "params": params})
@@ -74,20 +85,20 @@ class Agent:
         number, answer = next(self._ids), queue.Queue()
         with self._lock:
             if self._over:
-                raise RunnerError("Cursor's process ended.")
+                raise RunnerError(self._ended())
             self._waiting[number] = answer
         try:
             self._send({"id": number, "method": method, "params": params})
             reply = answer.get(timeout=timeout)
         except queue.Empty:
-            raise RunnerError(f"Cursor {method} did not answer in {timeout:.0f}s.") from None
+            raise RunnerError(f"{self.label} {method} did not answer in {timeout:.0f}s.") from None
         finally:
             with self._lock:
                 self._waiting.pop(number, None)
         if reply is None:
-            raise RunnerError("Cursor's process ended.")
+            raise RunnerError(self._ended())
         if "error" in reply:
-            raise AgentError(method, reply["error"])
+            raise AgentError(self.label, method, reply["error"])
         return reply.get("result") or {}
 
     def _read(self) -> None:
@@ -99,7 +110,7 @@ class Agent:
                 elif answer := self._waiting.get(message.get("id")):
                     answer.put(message)
             except (ValueError, KeyError, TypeError, AttributeError, RunnerError) as e:
-                print(f"From Cursor: {type(e).__name__}: {e}: {line[:300]}", flush=True)
+                print(f"From {self.label}: {type(e).__name__}: {e}: {line[:300]}", flush=True)
 
     def _wait(self) -> None:
         """Not the end of its output, which a command that it left behind can keep open."""

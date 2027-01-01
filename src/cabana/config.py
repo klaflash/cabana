@@ -105,8 +105,8 @@ class Project:
     # How it finds other projects on this computer: by project, an environment variable or a hint.
     finds: dict[str, str] = field(default_factory=dict)
     automerge: bool | None = None  # None: the one in [push]
-    # What runs its agents: Orchestrator ("ao"), or cabana itself ("acp"). That knows only Cursor, so
-    # tasks on another agent still go to Orchestrator.
+    # What runs its agents: Orchestrator ("ao"), or cabana itself ("acp"). That does not
+    # know Codex, so its tasks still go to Orchestrator.
     runner: str = "ao"
     # Its name on the server, like owner/app, if it has no folder on this computer. All its tasks then
     # run in the cloud, and `forge.away` says how to reach the server.

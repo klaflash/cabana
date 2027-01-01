@@ -142,4 +142,8 @@ class BothRunners:
 
     # by agent
     def models(self, agent: str) -> list[Model]:
-        return self.by["acp" if agent == "cursor" else "ao"].models(agent)
+        own = agent == "cursor" or (
+            agent == "claude-code"
+            and any(p.runner == "acp" for p in self.cfg.now.projects.values())
+        )
+        return self.by["acp" if own else "ao"].models(agent)

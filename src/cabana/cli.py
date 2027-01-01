@@ -30,7 +30,7 @@ from cabana import (
 )
 from cabana.config import CabanaError
 from cabana.ops import Ops
-from cabana.runner import chats
+from cabana.runner import chats, claude
 from cabana.runner.base import Runner, runner_of
 from cabana.runner.both import BothRunners
 from cabana.store import Store, parse_id, parse_part, testing
@@ -446,6 +446,14 @@ def list_workflows(cfg: config.Config) -> None:
         print(line)
 
 
+def runs_claude(cfg: config.Config) -> bool:
+    """Whether a project's own agent is Claude Code, without Orchestrator."""
+    return any(
+        p.runner == "acp" and cfg.harness_for(p.name) == "claude-code"
+        for p in cfg.projects.values()
+    )
+
+
 def sync(cfg: config.Config) -> None:
     for name in workflows.install(cfg.home):
         print(f"Copied {name} to {cfg.home}")
@@ -461,6 +469,12 @@ def sync(cfg: config.Config) -> None:
                 raise CabanaError(f"{link} already exists and is not ours. Move it first.")
             link.symlink_to(skill)
             print(f"Linked {link}")
+    if runs_claude(cfg):
+        try:
+            if claude.install(cfg.home):
+                print(f"Installed {claude.ADAPTER} {claude.pinned()}")
+        except CabanaError as e:  # the next start tries again
+            print(e, file=sys.stderr)
     for p in cfg.projects.values():
         try:
             BothRunners(cfg).register(replace(p, harness=cfg.harness_for(p.name)))
@@ -509,6 +523,9 @@ def doctor(cfg: config.Config) -> bool:
         note = "" if found.startswith(pinned[tool]) else f" (last tested: {pinned[tool]})"
         works = re.match(r"\d+(\.\d+)+", found) is not None
         check(works, f"{tool} {found[:40] or 'printed no version'}{note}")
+    if runs_claude(cfg):
+        there = claude.program(cfg.home).exists()
+        check(there, f"{claude.ADAPTER} {claude.pinned()}, which runs Claude Code (cabana sync)")
     said = run("cursor-agent", "--list-models") if cursor else ""
     listed = {line.split(" - ")[0] for line in said.splitlines()}
     if cursor and cfg.harness == "cursor":
@@ -549,7 +566,7 @@ def doctor(cfg: config.Config) -> bool:
             check(False, problem)
     for p in cfg.projects.values():
         check(p.path.is_dir(), f"project {p.name} at {p.path}")
-        if p.runner == "acp" and cursor:
+        if p.runner == "acp" and cursor and cfg.harness_for(p.name) == "cursor":
             works = "ACP" in run("cursor-agent", "acp", "--help")
             check(works, f"{p.name} can run without Orchestrator (cursor-agent acp)")
         try:

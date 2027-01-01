@@ -8,6 +8,7 @@ that only the user can open. It never touches the database.
 import hashlib
 import json
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -20,9 +21,9 @@ from contextlib import suppress
 from pathlib import Path
 
 from cabana.config import lock
-from cabana.runner import chats, cursor, processes
+from cabana.runner import chats, claude, cursor, processes
 from cabana.runner.base import RunnerError, SessionLost, SessionStatus
-from cabana.runner.chats import LINE, PREFIX, Chat, now
+from cabana.runner.chats import LINE, PREFIX, Chat, agent_of, now
 from cabana.runner.client import Agent
 from cabana.worktree import NO_PUSH
 
@@ -30,6 +31,7 @@ LAST_SECONDS = 2  # for those who still wait when the host ends
 SAMPLE_SECONDS = 2  # between looks at what the agents started
 TOGETHER_SECONDS = 1  # sub-agents that end this close together wake the lead once
 CANCEL_SECONDS = 3  # for a turn to end by itself before its process is ended
+AGENTS = {"cursor": cursor, "claude-code": claude}
 START_TRIES = 3  # Cursor sometimes refuses a new chat, and accepts it a second later
 OURS = {"AO_SESSION_ID", "CABANA_CHAT_ID", "XPC_SERVICE_NAME"}
 ENDED = {"completed", "failed"}  # tool calls
@@ -38,7 +40,7 @@ ENDED = {"completed", "failed"}  # tool calls
 def version() -> str:
     """Of the code that a running host keeps in memory."""
     here = Path(__file__).parent
-    names = ("host", "chats", "client", "cursor", "processes")
+    names = ("host", "chats", "claude", "client", "cursor", "processes")
     return hashlib.sha256(b"".join((here / f"{n}.py").read_bytes() for n in names)).hexdigest()
 
 
@@ -61,10 +63,12 @@ class Live:
         self.host, self.chat, self.id = host, chat, chat.id
         self.agent: Agent | None = None
         self.turn = self.cancelled = False
+        self.loaded = False  # since then, it has not said what it cost
         self.held = False  # you pressed Stop, so what waits stays until the next message
         self.text: list[str] = []  # of the message that is arriving
         self.said = ""  # the last whole message
         self.calls: dict[str, dict] = {}  # tool calls under way
+        self.past: set[str] = set()  # those of this turn that ended
         self.recent: deque[dict] = deque(maxlen=2)
         self.lock = threading.RLock()  # for a moment, around the state above
         self.loading = threading.Lock()  # around starting or ending the process
@@ -79,42 +83,42 @@ class Live:
     def parent(self) -> str | None:
         return self.meta.get("parent")
 
+    @property
+    def kind(self):
+        """The module of its agent."""
+        return AGENTS[agent_of(self.meta)]
+
     # the process
     def open(self) -> None:
         """Start its agent, with a new session or the one it had."""
         with self.loading:
             if self.agent:
                 return
-            cwd, own = Path(self.meta["cwd"]), self.chat.path / "cursor"
+            kind, name = self.kind, agent_of(self.meta)
+            cwd, own = Path(self.meta["cwd"]), self.chat.path / name
             if self.meta["state"] == "gone" or not own.is_dir() or not cwd.is_dir():
                 raise SessionLost(f"{self.id} is gone.")
-            env = {
-                **self.host.env,
-                **NO_PUSH,
-                "CABANA_CHAT_ID": self.id,
-                "CURSOR_CONFIG_DIR": str(own),
-            }
-            agent = Agent(
-                *(cursor.COMMAND, cwd, env, self.chat.path / "cursor.log", self._update),
-                self._exited,
-            )
+            env = kind.env(own, {**self.host.env, **NO_PUSH, "CABANA_CHAT_ID": self.id})
+            log = self.chat.path / f"{name}.log"
+            command = kind.command(self.host.home)
+            agent = Agent(kind.LABEL, command, cwd, env, log, self._update, self._exited)
             root = agent.process.pid
             started = processes.table().get(root, (0, ""))[1]
             self.chat.save(family=[[root, started]])  # before anything can fail
             try:
                 if session := self.meta.get("session"):
-                    cursor.load_session(agent, cwd, session)
+                    kind.load_session(agent, cwd, session, self.meta["model"])
                 else:
-                    session = cursor.new_session(agent, cwd, self.meta["model"])
+                    session = kind.new_session(agent, cwd, self.meta["model"])
             except RunnerError as e:
                 self._end_processes()
-                if self.meta.get("session") and cursor.is_lost(e):
+                if self.meta.get("session") and kind.is_lost(e):
                     raise SessionLost(f"{self.id}: {e}") from e
                 raise
             with self.lock:
                 if agent.process.poll() is not None:
-                    raise RunnerError("Cursor's process ended.")
-                self.agent = agent
+                    raise RunnerError(f"{kind.LABEL}'s process ended.")
+                self.agent, self.loaded = agent, True
                 self.chat.save(session=session, state="idle")
 
     def close(self, state: str = "stopped") -> None:
@@ -131,6 +135,8 @@ class Live:
             if agent:
                 self.sample(processes.table())
                 self.over.wait(CANCEL_SECONDS)
+                if self.kind.OUTLIVE:  # it saves what the chat cost when it ends by itself
+                    agent.end(CANCEL_SECONDS)
                 self._end_processes()
                 self.over.wait(CANCEL_SECONDS)
             with self.lock:
@@ -140,8 +146,10 @@ class Live:
                     self.chat.save(state=state, finished_at=now())
 
     def _end_processes(self) -> None:
-        processes.end(tuple(x) for x in self.meta.get("family", []))
-        self.chat.save(family=[])
+        family = [tuple(x) for x in self.meta.get("family", [])]
+        if family:
+            processes.end([*family, *processes.marked(self.id)])
+            self.chat.save(family=[])
 
     def sample(self, table: dict) -> None:
         """Remember what it started. After a crash, nothing else says which commands were its own."""
@@ -206,6 +214,7 @@ class Live:
             for call in list(self.calls.values()):
                 self._call_ended(call, "cut off")
             self.calls.clear()
+            self.past.clear()
             cancelled = self.cancelled or reason == "cancelled"
             if error and not cancelled:
                 self.chat.add(role="error", text=error)
@@ -231,19 +240,31 @@ class Live:
                 self.agent.notify("session/cancel", {"sessionId": self.meta["session"]})
         for helper in self.host.helpers(self.id):
             helper.close()
+        if self.kind.OUTLIVE:  # so end its process too. The next message loads the chat again
+            self.close()
         return True
 
     # what the agent does
     def _update(self, update: dict) -> None:
         with self.lock:
             if not self.turn:
-                return  # the history that Cursor repeats when a chat is loaded
+                return  # the history that it repeats when a chat is loaded
             kind = update.get("sessionUpdate")
             if kind == "agent_message_chunk":
                 self.text.append(update["content"].get("text") or "")
             elif kind in ("tool_call", "tool_call_update"):
                 self._flush()
                 self._call(update)
+            elif kind == "usage_update" and (cost := update.get("cost")):
+                self._spent(cost["amount"])
+
+    def _spent(self, total: float) -> None:
+        """The agent's total is of the whole chat, but starts over if its process was killed."""
+        before, last = self.meta.get("cost_before", 0), self.meta.get("cost_last", 0)
+        if self.loaded and total <= last:
+            before += last
+        self.loaded = False
+        self.chat.save(cost=before + total, cost_before=before, cost_last=total)
 
     def _flush(self) -> None:
         text = "".join(self.text).strip()
@@ -255,6 +276,8 @@ class Live:
 
     def _call(self, update: dict) -> None:
         id_ = update["toolCallId"]
+        if id_ in self.past:
+            return  # Claude Code says more about a call that was refused
         if id_ not in self.calls:
             if update["sessionUpdate"] == "tool_call_update" and update.get("status") in ENDED:
                 return  # of a turn that is over
@@ -265,6 +288,7 @@ class Live:
             if update.get(key):
                 call[names.get(key, key)] = update[key]
         if call.get("status") in ENDED:
+            self.past.add(id_)
             self._call_ended(self.calls.pop(id_), call["status"])
         elif call.get("input"):
             self.chat.write_tool(call["number"], call)
@@ -274,6 +298,8 @@ class Live:
         self.chat.write_tool(call["number"], call)
         output = call.get("output")
         code = output.get("exitCode") if isinstance(output, dict) else None
+        if isinstance(output, str) and (failed := re.match(r"Exit code (\d+)", output)):
+            code = failed[1]  # how Claude Code says it
         does = {"tool": f"{call['number']:04}", "kind": call.get("kind", ""), "for": aim(call)}
         self.chat.add(**does, result=status if code is None else f"exit {code}")
         self.recent.append({"kind": does["kind"], "for": aim(call, full=True)})
@@ -376,24 +402,25 @@ class Host:
         cwd: str,
         model: str,
         prompt: str,
+        agent: str = "cursor",
         parent: str | None = None,
         tree: str | None = None,
     ) -> str:
         """`tree` is the branch of a worktree made for this chat alone."""
         if parent and not self.live(parent).agent:
             raise RunnerError("The lead's chat is closed.")
-        about = {"name": name, "project": project, "cwd": cwd, "model": model}
+        about = {"name": name, "project": project, "cwd": cwd, "model": model, "agent": agent}
         id_ = PREFIX + secrets.token_hex(4)
         chat = Chat.create(self.home, id_, **about, parent=parent, tree=tree)
         live = self.lives[id_] = Live(self, chat)
         try:
-            cursor.copy_config(chat.path / "cursor")
+            live.kind.prepare(chat.path / agent)
             for left in reversed(range(START_TRIES)):
                 try:
                     live.open()
                     break
                 except RunnerError as e:
-                    if not left or isinstance(e, cursor.NoModel):
+                    if not left or isinstance(e, live.kind.NoModel):
                         raise
                     time.sleep(1)
             with live.lock:

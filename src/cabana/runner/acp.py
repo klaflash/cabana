@@ -1,4 +1,5 @@
-"""Runs Cursor without Orchestrator, for projects with `runner = "acp"`. Talks to host.py."""
+"""Runs Cursor and Claude Code without Orchestrator, for projects with `runner = "acp"`. Talks to
+host.py."""
 
 import json
 import os
@@ -12,7 +13,7 @@ from pathlib import Path
 
 from cabana import repos
 from cabana.config import CabanaError, Config, Project, locked
-from cabana.runner import chats, cursor, host
+from cabana.runner import chats, claude, cursor, host
 from cabana.runner.base import (
     Cost,
     Model,
@@ -30,6 +31,7 @@ ANSWER_SECONDS = 30
 OPEN_SECONDS = 5 * 60  # starting or loading a chat
 BOOT_SECONDS = 15
 SETUP_SECONDS = 15 * 60
+MODELS_SECONDS = 60 * 60  # asking Claude Code for its models takes a few seconds
 TAIL = 400  # characters of each of the last messages
 
 
@@ -40,6 +42,7 @@ class Closing(Exception):
 class AcpRunner:
     def __init__(self, cfg: Config):
         self.cfg, self.home = cfg, cfg.home
+        self._models: tuple[float, list[Model]] | None = None  # of Claude Code, and when it said so
 
     # the host
     def _ask(self, do: str, args: dict, timeout: float):
@@ -121,7 +124,8 @@ class AcpRunner:
         try:
             block_push(folder)
             self._setup(project, folder)
-            return self._open(name=name, project=project.name, cwd=folder, model=model, text=prompt)
+            about = {"name": name, "project": project.name, "model": model}
+            return self._open(prompt, folder, project.harness, **about)
         except BaseException:
             if new:
                 repos.undo(project, branch, folder)
@@ -156,7 +160,11 @@ class AcpRunner:
             if p.returncode:
                 raise RunnerError(f"`{command}` failed: {p.stdout.strip()[-300:]}")
 
-    def _open(self, text: str, cwd: Path, **about) -> str:
+    def _open(self, text: str, cwd: Path, agent: str, **about) -> str:
+        if agent == "claude-code":
+            claude.install(self.home)
+        if agent != "cursor":  # a host from before an update, which still works, knows no other
+            about["agent"] = agent
         return self._call("start", OPEN_SECONDS, cwd=str(cwd), prompt=text, **about)
 
     def send(self, runner_id: str, text: str) -> None:
@@ -209,7 +217,9 @@ class AcpRunner:
         ]
 
     def costs(self) -> dict[str, Cost]:
-        return {}  # Cursor leaves token counts out of ACP
+        """Cursor leaves it out of ACP."""
+        known = chats.read(self.home).items()
+        return {id_: Cost(m["cost"], True) for id_, m in known if "cost" in m}
 
     def start_subagent(
         self, project: Project, name: str, brief: str, model: str, worktree: bool = False
@@ -221,7 +231,7 @@ class AcpRunner:
         about = {"name": name, "project": project.name, "model": model, "parent": parent}
         own = Path(lead["cwd"])
         if not worktree:
-            self._open(brief, own, **about)
+            self._open(brief, own, project.harness, **about)
             return
         # From the lead's last commit, so it has the parts that are done.
         branch = git(own, "branch", "--show-current").strip() or "cabana/part"
@@ -233,7 +243,7 @@ class AcpRunner:
         try:
             block_push(folder)
             self._setup(project, folder)
-            self._open(brief, folder, tree=branch, **about)
+            self._open(brief, folder, project.harness, tree=branch, **about)
         except BaseException:
             repos.undo(project, branch, folder)
             raise
@@ -282,9 +292,13 @@ class AcpRunner:
         )
 
     def online(self, runner_id: str) -> bool:
-        return reaches("cursor")
+        return reaches(chats.agent_of(chats.read(self.home).get(runner_id, {})))
 
     def models(self, agent: str) -> list[Model]:
+        if agent == "claude-code":
+            if not self._models or time.monotonic() - self._models[0] > MODELS_SECONDS:
+                self._models = time.monotonic(), claude.models(self.home)
+            return self._models[1]
         if agent != "cursor":
             raise RunnerError(f"cabana's own runner does not know {agent}.")
         return cursor.models()

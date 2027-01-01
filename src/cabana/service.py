@@ -17,7 +17,7 @@ START_SECONDS = 30  # the first start after an update is slow
 SETTLE_SECONDS = 3
 TOOLS = (
     *("ao", "cursor-agent", "claude", "codex", "terminal-notifier"),
-    *("git", "gh", "glab", "uv", "cabana"),
+    *("node", "git", "gh", "glab", "uv", "cabana"),
 )
 SYSTEM_PATH = ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin")
 

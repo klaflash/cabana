@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""Speaks ACP like `claude-agent-acp`, with messages copied from version 0.120.1. A prompt's lines
+are what it does:
+
+say TEXT, run SECONDS, exit CODE, start SECONDS (a command that goes on), refused, env NAME, picked,
+history
+"""
+
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+SAVED = Path(os.environ["CABANA_HOME"]) / "claude-session.json"
+NAMES = {
+    "default": "Default (recommended)",
+    "opus": "Opus 5.6",
+    "sonnet": "Sonnet 5.6",
+    "claude-opus-5-5": "Opus 5.5",
+    "claude-fable-5": "Fable 5",  # listed, but refused
+}
+state = {"model": "opus", "effort": "default", "mode": "default"}
+lock, cancel = threading.Lock(), threading.Event()
+META = {"claudeCode": {"toolName": "Bash"}}
+
+
+def out(**message):
+    with lock:
+        print(json.dumps({"jsonrpc": "2.0", **message}), flush=True)
+
+
+def update(what, **fields):
+    fields = {"sessionUpdate": what, **fields}
+    out(method="session/update", params={"sessionId": "s", "update": fields})
+
+
+def say(text):
+    update("agent_message_chunk", content={"type": "text", "text": text})
+
+
+def options():
+    efforts = ["default", "low", "high" if state["model"] == "sonnet" else "medium"]
+    of = {
+        "model": [{"value": v, "name": n} for v, n in NAMES.items()],
+        "effort": [{"value": v, "name": v.title()} for v in efforts],
+        "mode": [{"value": v, "name": v} for v in ("default", "auto")],
+    }
+    return [{"id": k, "currentValue": state[k], "options": o} for k, o in of.items()]
+
+
+def call(number, command):
+    id_ = {"toolCallId": f"toolu_{time.time()}_{number}", "_meta": META}
+    first = {"name": "Bash", "title": "Terminal", "kind": "execute", "content": []}
+    update("tool_call", **id_, **first, rawInput={}, status="pending")
+    update("tool_call_update", **id_, rawInput={"command": command}, title=command)
+    return id_
+
+
+def tool(number, command):
+    id_ = call(number, command)
+    p = subprocess.Popen(
+        ["/bin/sh", "-c", command], stdout=subprocess.PIPE, text=True, start_new_session=True
+    )
+    while p.poll() is None and not cancel.is_set():
+        time.sleep(0.02)
+    if cancel.is_set():
+        os.killpg(p.pid, 9)
+    said = p.stdout.read().strip()
+    if p.returncode:
+        update("tool_call_update", **id_, status="failed", rawOutput=f"Exit code {p.returncode}\n{said}")
+    else:
+        update("tool_call_update", **id_, status="completed", rawOutput=said)
+
+
+def refused(number):
+    id_ = call(number, "git push")
+    why = "Permission to use Bash with command git push has been denied."
+    update("tool_call_update", **id_, status="failed")
+    update("tool_call_update", **id_, rawOutput=why)  # without a status
+
+
+def turn(id_, text):
+    saved = json.loads(SAVED.read_text())
+    for number, line in enumerate(text.splitlines()):
+        word, _, rest = line.partition(" ")
+        if cancel.is_set():
+            break
+        if word == "say":
+            say(rest)
+        elif word == "run":
+            tool(number, f"sleep {rest}; echo done")
+        elif word == "exit":
+            tool(number, line)
+        elif word == "start":  # its shell ends, so nothing says who started it
+            code = f"import time; time.sleep({rest})"
+            tool(number, f"'{sys.executable}' -c '{code}' >/dev/null 2>&1 &")
+        elif word == "refused":
+            refused(number)
+        elif word == "env":
+            say(f"{rest}={os.environ.get(rest)} ")
+        elif word == "picked":
+            say(" ".join(state.values()) + " ")
+        elif word == "history":
+            say(json.dumps(saved["said"]))
+    saved = {"said": [*saved["said"], text], "cost": saved["cost"] + 0.25}
+    SAVED.write_text(json.dumps(saved))
+    cost = {"amount": saved["cost"], "currency": "USD"}
+    update("usage_update", used=1, size=2, cost=cost)
+    out(id=id_, result={"stopReason": "cancelled" if cancel.is_set() else "end_turn"})
+
+
+def main():
+    for line in sys.stdin:
+        m = json.loads(line)
+        method, params, id_ = m.get("method"), m.get("params", {}), m.get("id")
+        if method == "initialize":
+            out(id=id_, result={"protocolVersion": 1})
+        elif method == "session/new":
+            if not SAVED.exists():
+                SAVED.write_text('{"said": [], "cost": 0}')
+            out(id=id_, result={"sessionId": "s", "configOptions": options()})
+        elif method == "session/load":
+            if not SAVED.exists():
+                out(id=id_, error={"code": -32002, "message": "Resource not found"})
+                continue
+            say("from before")
+            out(id=id_, result={"configOptions": options()})
+        elif method == "session/set_config_option":
+            if params["value"] == "claude-fable-5":
+                out(id=id_, error={"code": -32603, "message": "Internal error"})
+                continue
+            if params["configId"] == "model":
+                state["effort"] = "default"
+            state[params["configId"]] = params["value"]
+            out(id=id_, result={"configOptions": options()})
+        elif method == "session/cancel":
+            cancel.set()
+        elif method == "session/prompt":
+            cancel.clear()
+            threading.Thread(target=turn, args=(id_, params["prompt"][0]["text"])).start()
+
+
+main()

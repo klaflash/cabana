@@ -1,7 +1,7 @@
 """The chats that cabana runs itself, as files for an agent to read. The page never shows them.
 
 ~/.cabana/chats/ID/ holds `chat.json`, `messages.jsonl` with a line per message and tool call,
-`tools/` with the full input and output of each call, and `cursor/`, the agent's own folder.
+`tools/` with the full input and output of each call, and `cursor/`, the own folder of Cursor's agent.
 """
 
 import json
@@ -17,6 +17,11 @@ LINE = 200  # characters of what a tool call was for
 
 def now() -> str:
     return datetime.now(UTC).isoformat(timespec="microseconds")
+
+
+def agent_of(meta: dict) -> str:
+    """Chats from before there was a choice are Cursor's."""
+    return meta.get("agent", "cursor")
 
 
 def folder(home: Path) -> Path:
@@ -38,7 +43,7 @@ class Chat:
         path = folder(home) / id_
         path.mkdir(mode=0o700)
         (path / "tools").mkdir()
-        (path / "cursor").mkdir()
+        (path / agent_of(meta)).mkdir()
         chat = cls(path, {"state": "starting", "created_at": now(), "queue": [], **meta})
         chat.save()
         return chat
@@ -55,7 +60,7 @@ class Chat:
             f.write(json.dumps({"at": now(), **line}, ensure_ascii=False) + "\n")
 
     def next_tool(self) -> int:
-        """Cursor's own IDs contain line breaks, so calls are numbered."""
+        """Cursor's IDs contain line breaks, so calls are numbered."""
         self.meta["tools"] = self.meta.get("tools", 0) + 1
         self.save()
         return self.meta["tools"]
@@ -95,8 +100,8 @@ def lines(home: Path, id_: str) -> list[dict]:
 
 def prune(home: Path, leads: set[str]) -> None:
     """Delete the tool details of these chats and their sub-agents, and Cursor's own copy, which
-    holds the same. The messages stay."""
+    holds the same. The messages stay. Claude Code deletes its copy by itself."""
     for id_, meta in read(home).items():
         if id_ in leads or meta.get("parent") in leads:
-            for name in ("tools", "cursor"):
+            for name in ("tools", agent_of(meta)):
                 shutil.rmtree(folder(home) / id_ / name, ignore_errors=True)

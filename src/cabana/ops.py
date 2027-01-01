@@ -35,7 +35,7 @@ from cabana import (
     skills,
 )
 from cabana.config import FAST_MODE, CabanaError, Config, Project, agents_known, locked
-from cabana.runner import chats
+from cabana.runner import chats, host
 from cabana.runner.base import (
     FINISHED,
     RUNNING,
@@ -724,8 +724,7 @@ class Ops:
             agent = now.standard(t["project"], setting)["agent"]
         project = now.project(t["project"], agent)
         runner = runner_of(s["runner_id"]) if s else project.runner
-        # cabana's own runner knows only Cursor so far.
-        return replace(project, runner=runner if project.harness == "cursor" else "ao")
+        return replace(project, runner=runner if project.harness in host.AGENTS else "ao")
 
     def branch_name(self, t) -> str:
         slug = re.sub(r"[^a-z0-9]+", "-", t["title"].lower()).strip("-")[:40].strip("-")

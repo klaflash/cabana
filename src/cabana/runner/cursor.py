@@ -10,6 +10,8 @@ from cabana.runner.client import PROTOCOL, Agent, AgentError
 
 # --trust: Cursor refuses a folder it does not know, and every worktree is new.
 COMMAND = ["cursor-agent", "--trust", "acp"]
+LABEL = "Cursor"
+OUTLIVE = False  # a cancelled turn ends its commands
 OPENED = {
     "protocolVersion": PROTOCOL,
     # Without the last one, Cursor offers no effort and ignores the one in a model's name.
@@ -52,7 +54,15 @@ def models() -> list[Model]:
     return [Model(id_, NOTE.sub("", label).strip(), []) for id_, label in found]
 
 
-def copy_config(folder: Path) -> None:
+def command(home: Path) -> list[str]:
+    return COMMAND
+
+
+def env(own: Path, given: dict[str, str]) -> dict[str, str]:
+    return {**given, "CURSOR_CONFIG_DIR": str(own)}
+
+
+def prepare(folder: Path) -> None:
     """Choosing a model rewrites Cursor's config, so each chat has a copy. Rules, skills, hooks and
     MCP servers still come from ~/.cursor."""
     home = Path(os.environ.get("CURSOR_CONFIG_DIR") or Path.home() / ".cursor")
@@ -131,7 +141,7 @@ def new_session(agent: Agent, cwd: Path, model: str) -> str:
     return reply["sessionId"]
 
 
-def load_session(agent: Agent, cwd: Path, session: str) -> None:
+def load_session(agent: Agent, cwd: Path, session: str, model: str) -> None:
     """The chat's own config still has its model."""
     agent.request("initialize", OPENED)
     params = {"sessionId": session, "cwd": str(cwd), "mcpServers": []}

@@ -19,7 +19,7 @@ from conftest import FakeRunner, sh
 from cabana import cli, config, projects, takeover
 from cabana.config import CabanaError, Config, Project, Settings
 from cabana.ops import Ops
-from cabana.runner import chats, cursor, host, processes
+from cabana.runner import chats, claude, cursor, host, processes
 from cabana.runner.acp import AcpRunner
 from cabana.runner.base import Model, RunnerError, SessionLost, SessionStatus, Tail
 from cabana.runner.both import BothRunners
@@ -33,7 +33,7 @@ MODELS = {r: "big-1-low" for r in config.ROLES}
 IDLE, WORKING, STOPPED = SessionStatus.IDLE, SessionStatus.WORKING, SessionStatus.STOPPED
 
 # Seconds that no other run of these tests uses, to find a command by.
-N1, N2, N3, N4, N5, N6, N7, N8 = (f"{7100 + n}.{os.getpid()}" for n in range(1, 9))
+N1, N2, N3, N4, N5, N6, N7, N8, N9 = (f"{7100 + n}.{os.getpid()}" for n in range(1, 10))
 
 
 def until(check, seconds=15):
@@ -390,6 +390,154 @@ def test_a_command_that_has_not_arrived_has_no_name(acp, app, lead):
     now = until(lambda: (d := acp.doing().get(lead)) and d["since"] and d)
     assert now["kind"] == "execute" and now["for"] == ""
     assert doing_line(now, app) == "Running a command"
+
+
+# Claude Code
+@pytest.fixture
+def claude_app(home, app):
+    bin_ = claude.program(home)
+    bin_.parent.mkdir(parents=True)
+    shutil.copy(FAKES / "claude-agent-acp", bin_)
+    (home / "bin").mkdir()
+    (home / "bin" / "claude").write_text("#!/bin/sh\n")
+    (home / "bin" / "claude").chmod(0o755)
+    os.environ["PATH"] = f"{home / 'bin'}:{os.environ['PATH']}"  # `home` puts it back
+    models = {r: "claude-opus-5-6@low" for r in config.ROLES}
+    return replace(app, harness="claude-code", models=models)
+
+
+@pytest.fixture
+def opus(acp, claude_app):
+    """An idle chat."""
+    id_ = acp.start(claude_app, "T1 x", "say hello", "claude-opus-5-6@low", "cabana/T1-x")
+    until(lambda: acp.status()[id_] is IDLE)
+    return id_
+
+
+def test_claude_code_runs_a_turn(acp, home, opus):
+    acp.send(opus, "picked\nenv CABANA_CHAT_ID\nenv CLAUDE_CODE_DISABLE_BACKGROUND_TASKS")
+    until(lambda: len(said(home, opus)) == 2)
+    text = said(home, opus)[-1]
+    assert "opus low auto" in text  # its name for claude-opus-5-6
+    assert f"CABANA_CHAT_ID={opus}" in text and "BACKGROUND_TASKS=1" in text
+    acp.send(opus, "run 0\nexit 3")
+    until(lambda: acp.status()[opus] is IDLE and len(said(home, opus, "user")) == 3)
+    calls = [x for x in chats.lines(home, opus) if "tool" in x]
+    assert [(c["for"], c["result"]) for c in calls] == [
+        ("sleep 0; echo done", "completed"),
+        ("exit 3", "exit 3"),
+    ]
+
+
+def test_claude_code_keeps_its_model_and_effort_when_loaded(acp, home, opus):
+    acp.stop(opus)
+    acp.resume(opus)
+    acp.send(opus, "picked\nhistory")
+    until(lambda: len(said(home, opus)) == 2)
+    assert "opus low auto" in said(home, opus)[-1] and "say hello" in said(home, opus)[-1]
+
+
+def test_a_refused_call_of_claude_code_is_over(acp, home, opus):
+    acp.send(opus, "refused\nsay next\nrun 1")
+    now = until(lambda: (d := acp.doing().get(opus)) and "sleep" in d["for"] and d)
+    assert now["recent"][-1] == {"text": "next"}
+    until(lambda: acp.status()[opus] is IDLE)
+    calls = [x for x in chats.lines(home, opus) if "tool" in x]
+    assert [(c["for"], c["result"]) for c in calls] == [
+        ("git push", "failed"),
+        ("sleep 1; echo done", "completed"),
+    ]
+
+
+def test_the_cost_of_claude_code_is_its_last_total(acp, home, opus):
+    until(lambda: acp.costs()[opus].usd == 0.25)
+    acp.stop(opus)
+    acp.resume(opus)
+    acp.send(opus, "say more")
+    until(lambda: acp.costs()[opus].usd == 0.5)
+    assert acp.costs()[opus].complete
+    acp.stop(opus)
+    (home / "claude-session.json").write_text('{"said": [], "cost": 0}')  # it was killed
+    acp.resume(opus)
+    for total in (0.75, 1.0):
+        acp.send(opus, "say more")
+        until(lambda total=total: acp.costs()[opus].usd == total)
+
+
+def test_stop_ends_what_claude_code_left_behind(acp, home, opus):
+    acp.send(opus, f"start {N9}\nrun 30")
+    left = ["pgrep", "-f", f"time.sleep.{re.escape(N9)}"]
+    until(lambda: subprocess.run(left, check=False, capture_output=True).returncode == 0)
+    assert acp.interrupt(opus) is True
+    assert acp.status()[opus] is STOPPED
+    until(lambda: subprocess.run(left, check=False, capture_output=True).returncode == 1)
+    acp.resume(opus)
+    acp.send(opus, "say back")
+    until(lambda: said(home, opus)[-1] == "back")
+
+
+def test_a_lost_chat_of_claude_code(acp, home, opus):
+    acp.stop(opus)
+    (home / "claude-session.json").unlink()
+    with pytest.raises(SessionLost):
+        acp.resume(opus)
+
+
+@pytest.mark.parametrize("model", ["claude-opus-9@low", "claude-opus-5-6@huge"])
+def test_claude_code_never_starts_on_another_model(acp, home, claude_app, model):
+    with pytest.raises(RunnerError, match="Claude Code has no"):
+        acp.start(claude_app, "x", "say x", model, "cabana/T2-y")
+    assert chats.read(home) == {}
+
+
+def test_a_sub_agent_of_claude_code(acp, home, opus, claude_app, monkeypatch):
+    monkeypatch.setenv("CABANA_CHAT_ID", opus)
+    acp.start_subagent(claude_app, "Researcher: a", "say found a", "claude-sonnet-5-6@high")
+    until(lambda: len(said(home, opus, "user")) == 2)
+    assert "found a" in said(home, opus, "user")[1]
+    assert acp.subagents(opus)[0].state == "done"
+
+
+def test_the_models_of_claude_code(both, claude_app):
+    assert both.runner.models("claude-code") == [
+        Model("claude-opus-5-6", "Claude Opus 5.6", ["low", "medium"]),
+        Model("claude-sonnet-5-6", "Claude Sonnet 5.6", ["low", "high"]),
+        Model("claude-opus-5-5", "Claude Opus 5.5", ["low", "medium"]),
+    ]
+
+
+def test_a_task_on_claude_code_runs_without_orchestrator(both, claude_app):
+    task = both.store.new_task("One", "app", name="One")
+    both.store.set("task", task, lead_agent="claude-code")
+    both.start(task)
+    s = both.store.session(task)
+    assert s["runner_id"].startswith("acp-") and s["agent"] == "claude-code"
+    assert both.runner.by["ao"].started == []
+    both.stop(task)
+    assert both.runner.status_of(s["runner_id"]) is STOPPED
+
+
+def test_the_adapter_is_installed_once(home, monkeypatch):
+    bin_ = home / "npm-bin"
+    bin_.mkdir()
+    npm = "#!/bin/sh\necho x >> $CABANA_HOME/installs\nmkdir -p node_modules/.bin\n"
+    for name, text in {
+        "node": "#!/bin/sh\necho v22.1.0\n",
+        "npm": f"{npm}touch node_modules/.bin/claude-agent-acp\n",
+    }.items():
+        (bin_ / name).write_text(text)
+        (bin_ / name).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_}:/usr/bin:/bin")
+    assert claude.install(home) is True and claude.install(home) is False
+    assert (home / "installs").read_text() == "x\n" and claude.program(home).exists()
+    shutil.rmtree(claude.folder(home))
+    (bin_ / "npm").write_text("#!/bin/sh\necho no network >&2\nexit 1\n")
+    with pytest.raises(RunnerError, match="no network"):
+        claude.install(home)
+    (bin_ / "node").write_text("#!/bin/sh\necho v20.0.0\n")
+    with pytest.raises(RunnerError, match="Node 22"):
+        claude.install(home)
+    assert list((home / "adapters").iterdir()) == []
 
 
 # beside Orchestrator
