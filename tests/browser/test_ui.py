@@ -4513,6 +4513,39 @@ def test_the_scoreboard_is_above_the_bar_on_a_phone(w, ui, page, width):
     assert bar["height"] == 58
 
 
+@pytest.mark.parametrize("width", [320, 390])
+@pytest.mark.parametrize("grows", [True, False], ids=["css", "older browser"])
+def test_long_text_stays_in_view_on_a_phone(w, browser, width, grows):
+    context = browser.new_context(
+        viewport={"width": width, "height": 700}, has_touch=True, is_mobile=True
+    )
+    page = context.new_page()
+    if not grows:
+        page.add_init_script("CSS.supports = () => false")
+    page.goto(w.url)
+    if not grows:
+        page.add_style_tag(content="textarea { field-sizing: fixed !important }")
+    bar = page.get_by_role("form", name="Search or start a task")
+    box = page.get_by_label("Search or describe a task")
+    box.tap()
+    box.press_sequentially("Fix the footer on the settings page so that it stays in place")
+    button(bar, "Choose project").wait_for()
+    text, form = box.bounding_box(), bar.bounding_box()
+    assert box.evaluate("t => t.scrollHeight <= t.clientHeight && t.scrollTop === 0")
+    assert text["height"] > 40  # several lines
+    assert text["width"] >= form["width"] - 70  # all but the icon
+    assert button(bar, "Choose project").bounding_box()["y"] >= text["y"] + text["height"]
+    # A very long text scrolls, and its end stays in view.
+    box.press_sequentially(" and keeps its links" * 12)
+    assert box.evaluate(
+        "({ parentElement: v }) => v.scrollHeight > v.clientHeight"
+        " && v.scrollTop + v.clientHeight >= v.scrollHeight - 4"
+    )
+    box.fill("")
+    assert box.bounding_box()["height"] < 40
+    context.close()
+
+
 def test_theme_switch_keeps_drafts_and_persists_across_pages(w, ui, page):
     task = w.task()
     w.ask(task)

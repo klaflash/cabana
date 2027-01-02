@@ -1,4 +1,4 @@
-import { type ComponentProps, Fragment, type KeyboardEvent as Press, type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ComponentProps, Fragment, type KeyboardEvent as Press, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { elsewhere, type Link, type ServerState, type Task, type Workflow } from '@/api';
 import { Attach, fileTag, NOT_IN_CLOUD, useFiles } from '@/components/files';
@@ -842,6 +842,24 @@ export function Bar({ state }: { state: ServerState }) {
     };
   }, [open]);
 
+  // Older browsers, such as Safari before 26.2, cannot grow a text box with CSS, so its first lines would scroll away.
+  useLayoutEffect(() => {
+    if (CSS.supports('field-sizing', 'content')) return;
+    const fit = () => {
+      const t = box.current;
+      if (!t) return;
+      const view = t.parentElement!;
+      const top = view.scrollTop;
+      t.style.height = '';
+      if (!open) return;
+      t.style.height = `${t.scrollHeight}px`;
+      view.scrollTop = t.selectionEnd === t.value.length ? view.scrollHeight : top;
+    };
+    fit();
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  }, [text, open, naming, label, fresh]);
+
   useEffect(() => {
     document.getElementById(`row-${rows[at]?.key}`)?.scrollIntoView({ block: 'nearest' });
   }, [at, menu]);
@@ -1126,6 +1144,7 @@ export function Bar({ state }: { state: ServerState }) {
     </Fragment>
   );
   const last = rows.at(-1)?.key === NEW ? rows.length - 1 : rows.length;
+  const below = open && !!text && naming === undefined; // on a phone the button goes under the text, which needs the width
   const TEXT = open ? 'whitespace-pre-wrap wrap-break-word' : 'whitespace-nowrap';
 
   return (
@@ -1156,6 +1175,7 @@ export function Bar({ state }: { state: ServerState }) {
         className={cn(
           'flex min-h-14 cursor-text items-center gap-2.5 py-2.5 pr-2.5 pl-4 max-sm:pl-2.5',
           naming !== undefined ? 'max-sm:flex-wrap' : tags.length > 0 && 'flex-wrap',
+          below && 'max-sm:items-start',
         )}
       >
         {naming !== undefined ? (
@@ -1178,7 +1198,7 @@ export function Bar({ state }: { state: ServerState }) {
         ) : (
           <Icon name={creating ? 'edit' : 'search'} />
         )}
-        <div className={cn('flex flex-1 items-center gap-2.5 max-sm:gap-1', !open && tags.length > 0 && naming === undefined && 'flex-[1_0_min(100%,384px)]')}>
+        <div className={cn('flex flex-1 items-center gap-2.5 max-sm:gap-1', below && 'max-sm:flex-wrap max-sm:gap-y-2', !open && tags.length > 0 && naming === undefined && 'flex-[1_0_min(100%,384px)]')}>
           {naming !== undefined ? (
             <input
               autoFocus
@@ -1199,7 +1219,7 @@ export function Bar({ state }: { state: ServerState }) {
             />
           ) : (
             // The text grows, and this scrolls, so the colored links stay under the text.
-            <div className={cn('relative flex-1', open && text ? 'max-h-35 overflow-y-auto [scrollbar-width:thin]' : 'overflow-hidden', !text && 'flex min-h-8.5 items-center')}>
+            <div className={cn('relative flex-1', below && 'max-sm:basis-full', open && text ? 'max-h-35 overflow-y-auto [scrollbar-width:thin]' : 'overflow-hidden', !text && 'flex min-h-8.5 items-center')}>
               {!text && (
                 <Hint
                   key={completed ? 'completed' : none ? NONE : (chosen ?? String(forced))}
@@ -1316,7 +1336,7 @@ export function Bar({ state }: { state: ServerState }) {
             </span>
           )}
           {open && (
-            <div className="flex shrink-0 items-center gap-2.5 self-end max-sm:gap-1">
+            <div className="ml-auto flex shrink-0 items-center gap-2.5 self-end max-sm:gap-1">
               {(text || naming !== undefined) && (
                 <button
                   type="button"
