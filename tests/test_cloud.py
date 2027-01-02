@@ -439,7 +439,7 @@ def test_a_reply_a_message_and_finished_work(world):
     world.ops.answer(item["id"], "a")
     world.watch.round()
     world.end({"kind": "done-step", "text": "Found it.", "decided": ["Kept the old one"]})
-    assert world.cards() == [("finished", "Finished: Add login")]
+    assert world.cards() == [("finished", "Finished: Login")]
     assert "Kept the old one" in [p["text"] for p in world.store.points(world.task, "decided")]
 
 
@@ -680,7 +680,7 @@ def test_an_answer_is_neither_lost_nor_sent_twice(world, monkeypatch, arrived, r
     assert not world.store.pending(world.task)
     assert [("SQLite" in r["text"]) for r in world.agent.runs[1:]] == [True]
     world.end({"kind": "done-step", "text": "Done."})
-    assert world.cards() == [("finished", "Finished: Add login")]
+    assert world.cards() == [("finished", "Finished: Login page")]
 
 
 def test_a_refused_key_gives_one_card_until_it_works(world):

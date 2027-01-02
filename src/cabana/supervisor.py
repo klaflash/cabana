@@ -187,7 +187,8 @@ class Supervisor:
             if t["wake_at"] and older_than(t["wake_at"], timedelta()):
                 with self.store.tx():
                     reason = t["waiting_on"] or "No reason was given."
-                    self.store.add_item(t["id"], "reminder", f"Reminder: {t['title']}", reason)
+                    title = f"Reminder: {t['name'] or t['title']}"
+                    self.store.add_item(t["id"], "reminder", title, reason)
                     self.store.set("task", t["id"], wake_at=None)
 
 

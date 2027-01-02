@@ -22,6 +22,7 @@ export type OpenDialog =
   | { kind: 'revert'; task: number }
   | { kind: 'at'; task: number; at: string | null; repeats: Repeat | null }
   | { kind: 'close' | 'done'; task: number; working: boolean }
+  | { kind: 'table'; html: string }
   | { kind: 'cancel'; task: number; working: boolean; pr: boolean };
 
 /** The models of one agent. */

@@ -2650,7 +2650,8 @@ class Ops:
             self.store.set("task", task_id, summary=summary)
             self.store.turn_worked(task_id)
             brief = f"{summary}\n\nDid not pass: {', '.join(left)}." if left else summary
-            return self.store.add_item(task_id, "finished", f"Finished: {t['title']}", brief)
+            title = f"Finished: {t['name'] or t['title']}"
+            return self.store.add_item(task_id, "finished", title, brief)
 
     def _not_passed(self, t) -> list[str]:
         """The checks that neither passed at the current commits nor were skipped."""

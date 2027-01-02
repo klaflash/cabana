@@ -39,7 +39,7 @@ function Row({ task: t }: { task: Task }) {
   useEffect(() => {
     if (open) reveal(row.current!, row.current!);
   }, [open]);
-  const title = past?.title ?? t.title;
+  const title = past?.title ?? t.name;
   return (
     <Collapsible ref={row} open={open} onOpenChange={setOpen}>
       <CollapsibleTrigger className="group flex w-full scroll-mt-24 items-center gap-2.5 rounded-lg px-4 py-1.5 text-left transition-colors ease-out hover:bg-accent aria-expanded:bg-accent focus-visible:bg-[color-mix(in_srgb,var(--selection)_10%,var(--card))] focus-visible:inset-ring focus-visible:inset-ring-selection focus-visible:outline-hidden max-sm:px-2">

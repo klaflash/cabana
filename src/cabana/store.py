@@ -815,7 +815,7 @@ class Store:
         """Every done task that was not cancelled, with its last approved push. A later rejected or
         withdrawn one never shipped."""
         return self.all(
-            "SELECT t.id, t.title AS task_title, i.title, i.brief, i.visual, i.payload, i.answer "
+            "SELECT t.id, t.name, t.title AS task_title, i.title, i.brief, i.visual, i.payload, i.answer "
             "FROM task t LEFT JOIN ("
             f"SELECT task_id, max(id) AS last FROM item WHERE {SHIPPED} "
             "GROUP BY task_id) p ON p.task_id = t.id "

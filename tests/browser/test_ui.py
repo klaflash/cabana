@@ -1024,7 +1024,7 @@ def test_finished(w, ui):
     t = w.task()
     w.ops.done_step(t, "Did it.")
     page = ui()
-    opened(page, "Add login")
+    opened(page, "Login")
     expect(page.get_by_role("main").get_by_text("Finished", exact=True)).to_be_visible()
     expect(page.get_by_text("Did it.")).to_be_visible()
     button(page, "Mark done").click()
@@ -5920,3 +5920,34 @@ def test_a_push_approved_by_itself_says_so(w, ui):
     w.ops.approve_routine()
     main.get_by_role("button", name="Decisions 1").click()
     expect(main.get_by_text("Approved automatically").first).to_be_visible()
+
+
+def test_a_wide_table_scrolls_and_opens_larger(w, ui):
+    said = "Worktrees, schedules and approval by phone"
+    head = (
+        "| Platform | Stars | Similar | Selling point | Missing | Unique |\n" + "| --- " * 6 + "|\n"
+    )
+    wide = head + f"| Orchestrator | 16,401 | {said} | {said} | {said} | {said} |\n" * 40
+    t = w.task("Compare the platforms. " * 20, "Platform comparison")
+    w.ops.done_step(t, f"{wide}\n\n| A | B |\n| --- | --- |\n| one | two |")
+    page = ui(f"#task/{t}")
+    main = page.locator("section[id^=item]")  # the summary below it says the same
+    expect(heading(page, "Platform comparison")).to_be_visible()
+    expect(main.get_by_role("button", name="Open larger")).to_have_count(1)  # not the small one
+    table = main.locator(".md .table-box > div").first
+    assert table.evaluate("e => e.scrollWidth > e.clientWidth")
+    one_line = "e => e.getBoundingClientRect().height < 40"
+    assert table.get_by_role("columnheader", name="Platform").evaluate(one_line)
+    main.get_by_role("button", name="Open larger").click()
+    dialog = page.get_by_role("dialog")
+    assert dialog.bounding_box()["width"] > table.bounding_box()["width"]
+    dialog.get_by_text("Orchestrator").last.scroll_into_view_if_needed()
+    expect(dialog.get_by_role("columnheader", name="Platform")).to_be_in_viewport()
+    button(dialog, "Close").click()
+    expect(dialog).to_have_count(0)
+
+
+def test_a_finished_card_from_before_shows_the_short_name(w, ui):
+    t = w.task("All that I typed", "Short name")
+    w.store.add_item(t, "finished", "Finished: All that I typed", "Done.")
+    expect(heading(ui(f"#task/{t}"), "Short name")).to_be_visible()

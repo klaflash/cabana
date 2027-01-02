@@ -454,7 +454,7 @@
     p,
     ul,
     ol,
-    table {
+    .table-box {
       margin-bottom: 15px;
     }
     li + li {
@@ -516,10 +516,13 @@
       font-size: inherit;
       line-height: inherit;
     }
+    .table-box {
+      > div { overflow-x: auto; }
+      > span { @apply font-sans; }
+    }
     table {
-      display: block;
-      overflow-x: auto;
       border-collapse: collapse;
+      overflow-wrap: break-word; /* never squeezes a column below its longest word */
       @apply font-sans text-sm;
     }
     th,
@@ -527,6 +530,14 @@
       padding: 4px 9px;
       text-align: left;
       @apply border;
+    }
+    [data-long] {
+      min-width: 176px;
+    }
+    &.wide-table th {
+      position: sticky;
+      top: 56px; /* below the dialog's title */
+      @apply bg-popover inset-shadow-[0_-1px_var(--border)];
     }
   }
 }

@@ -109,7 +109,33 @@ def with_copy(rule):
     return block
 
 
+LONG = 24  # characters in a table cell, from which its column needs room
+
+
+def table_open(self, tokens, n, options, env):
+    """Leave a place above a table, where the page puts a button that opens a wide one."""
+    start = self.renderToken(tokens, n, options, env)
+    return f'<div class="table-box"><span data-larger></span><div>{start}'
+
+
+def table_close(self, tokens, n, options, env):
+    return f"{self.renderToken(tokens, n, options, env).rstrip()}</div></div>\n"
+
+
+def cell(self, tokens, n, options, env):
+    if sum(len(x.content) for x in tokens[n + 1].children or []) > LONG:
+        tokens[n].attrSet("data-long", "")
+    return self.renderToken(tokens, n, options, env)
+
+
 for md in (markdown, typed):
+    for name, rule in (
+        ("table_open", table_open),
+        ("table_close", table_close),
+        ("th_open", cell),
+        ("td_open", cell),
+    ):
+        md.add_render_rule(name, rule)
     md.add_render_rule("fence", with_copy(RendererHTML.fence))
     md.add_render_rule("code_block", with_copy(RendererHTML.code_block))
 
@@ -288,6 +314,13 @@ def view_questions(store: Store, i, s, thread: list) -> list[dict]:
     return out
 
 
+def title_of(i, t) -> str:
+    """Cards from before they used the task's short name have all that you typed as their title."""
+    if t["name"] and i["title"] in (f"Finished: {t['title']}", f"Reminder: {t['title']}"):
+        return f"{i['title'].partition(': ')[0]}: {t['name']}"
+    return i["title"]
+
+
 def view_item(ops: Ops, i) -> dict:
     store = ops.store
     payload = json.loads(i["payload"] or "{}")
@@ -300,7 +333,7 @@ def view_item(ops: Ops, i) -> dict:
         "project": t["project"],
         "name": t["name"] or t["title"],
         "kind": i["kind"],
-        "title": i["title"],
+        "title": title_of(i, t),
         "brief": render(i["brief"]),
         "visual": visual_url(t["id"], i["visual"]),
         "options": view_options(t["id"], json.loads(i["options"])),
@@ -645,7 +678,7 @@ def view_completed(ops: Ops, t) -> dict:
     payload = json.loads(t["payload"] or "{}")
     return {
         "id": t["id"],
-        "title": t["title"] or t["task_title"],
+        "title": t["title"] or t["name"] or t["task_title"],
         "brief": None if t["brief"] is None else render(t["brief"]),
         "text": t["brief"] or "",  # for search
         "try_it": markdown.renderInline(payload.get("try_it") or "") or None,

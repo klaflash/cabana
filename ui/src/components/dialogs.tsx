@@ -1,6 +1,7 @@
 import { type ReactNode, useState } from 'react';
 import { AddProject } from '@/components/add-project';
 import { Settings } from '@/components/settings';
+import { Md } from '@/components/text';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -125,6 +126,23 @@ function StartAt({ id, at, repeats }: { id: number; at: string | null; repeats: 
   );
 }
 
+/** A table with the whole window to itself. Its head and Close stay in view while it scrolls. */
+const WideTable = ({ html }: { html: string }) => (
+  <Dialog open onOpenChange={close}>
+    <DialogContent className="w-[calc(100%-2rem)] overflow-auto p-0">
+      <div className="w-fit min-w-full">
+        <div className="sticky top-0 z-10 flex h-14 items-center bg-popover px-5">
+          <DialogTitle className="sticky left-5 mb-0">Table</DialogTitle>
+          <Button variant="outline" className="sticky right-5 ml-auto" onClick={close}>
+            Close
+          </Button>
+        </div>
+        <Md html={html} className="wide-table max-w-none px-5 pb-5" />
+      </div>
+    </DialogContent>
+  </Dialog>
+);
+
 export function Dialogs() {
   const { dialog } = useUi();
   switch (dialog?.kind) {
@@ -151,6 +169,8 @@ export function Dialogs() {
           </p>
         </Form>
       );
+    case 'table':
+      return <WideTable html={dialog.html} />;
     case 'at':
       return <StartAt id={dialog.task} at={dialog.at} repeats={dialog.repeats} />;
     case 'revert':

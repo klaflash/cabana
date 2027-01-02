@@ -1,4 +1,4 @@
-import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Step } from '@/api';
 import { CopyButton } from '@/components/copy-code';
@@ -6,12 +6,34 @@ import { Icon, type IconName } from '@/components/icons';
 import { Badge } from '@/components/ui/badge';
 import { TONE, type Tone } from '@/format';
 import { cn } from '@/lib/utils';
+import { set } from '@/state';
+
+/** Above a table that is wider than the text. */
+function LargerTable({ box }: { box: Element }) {
+  const [wide, setWide] = useState(false);
+  useEffect(() => {
+    const watch = new ResizeObserver(() => setWide(box.scrollWidth > box.clientWidth));
+    watch.observe(box);
+    return () => watch.disconnect();
+  }, [box]);
+  return (
+    wide && (
+      <button
+        type="button"
+        onClick={() => set({ dialog: { kind: 'table', html: box.innerHTML } })}
+        className="mb-1 py-1 text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+      >
+        Open larger
+      </button>
+    )
+  );
+}
 
 /** What an agent wrote. The server made this HTML from Markdown and escaped any HTML in it. */
 export function Md({ html, className }: { html: string; className?: string }) {
   const box = useRef<HTMLDivElement>(null);
   const [places, setPlaces] = useState<Element[]>([]); // the server leaves one beside each code block
-  useLayoutEffect(() => setPlaces([...box.current!.querySelectorAll('[data-copy]')]), [html]);
+  useLayoutEffect(() => setPlaces([...box.current!.querySelectorAll('[data-copy], [data-larger]')]), [html]);
   return (
     <>
       <div
@@ -27,6 +49,7 @@ export function Md({ html, className }: { html: string; className?: string }) {
         dangerouslySetInnerHTML={{ __html: html }}
       />
       {places.map((place, n) => {
+        if (place.matches('[data-larger]')) return createPortal(<LargerTable box={place.nextElementSibling!} />, place, String(n));
         // Without the last line break, which would run the last command when you paste it in a terminal.
         const code = place.previousElementSibling?.textContent?.replace(/\n$/, '') ?? '';
         return createPortal(<CopyButton text={code} label="Copy code" />, place, String(n));
