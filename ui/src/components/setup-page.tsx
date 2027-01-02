@@ -27,11 +27,11 @@ const Part = ({ title, hint, children }: { title: string; hint: string; children
   </section>
 );
 
-const Group = ({ id, title, hint, warn, children }: { id: string; title: string; hint: string; warn?: boolean; children: ReactNode }) => (
+const Group = ({ id, title, hint, children }: { id: string; title: string; hint: string; children: ReactNode }) => (
   <section id={id} aria-label={title} className="mt-7 scroll-mt-24">
     <h3 className="text-base font-semibold">{title}</h3>
     <p className="mb-3 text-sm text-muted-foreground">{hint}</p>
-    <div className={cn(CARD, warn && 'border-need/50')}>{children}</div>
+    <div className={CARD}>{children}</div>
   </section>
 );
 
@@ -236,61 +236,6 @@ function AppItem({ inDock }: { inDock: boolean }) {
   );
 }
 
-const TURN_OFF = [
-  { name: 'Share usage analytics', where: 'General', why: 'It sends usage data until you do.' },
-  { name: 'Automatic updates', where: 'Updates', why: 'A new version can break Cabana.' },
-];
-const TURNED_OFF = 'cabana.orchestrator-off';
-const wasTurnedOff = () => {
-  try {
-    return localStorage.getItem(TURNED_OFF) === 'yes';
-  } catch {
-    return false;
-  }
-};
-
-/** Cabana cannot read these two switches, so it takes your word for them and never waits for it. */
-function OrchestratorItem({ off, onOpen, onChange }: { off: boolean; onOpen: () => void; onChange: (off: boolean) => void }) {
-  return (
-    <Item
-      logo={off ? <Icon name="models" /> : <Icon name="bad" tone="need" />}
-      name="Turn off two settings"
-      action={
-        <span className="flex items-center gap-2">
-          {off && <Done>Turned off</Done>}
-          {off && (
-            <Button variant="ghost" aria-label="Show steps: Orchestrator" onClick={() => onChange(false)}>
-              Show steps
-            </Button>
-          )}
-          <Button variant="outline" aria-label="Open app: Orchestrator" onClick={onOpen}>
-            Open app
-          </Button>
-        </span>
-      }
-    >
-      {!off && (
-        <>
-          <Steps
-            tone="need"
-            steps={TURN_OFF.map(({ name, where, why }) => ({
-              what: (
-                <>
-                  In its settings, open <B>{where}</B> and turn off <B>{name}</B>.
-                </>
-              ),
-              why,
-            }))}
-          />
-          <Button variant="outline" className="mt-4 mb-1" onClick={() => onChange(true)}>
-            I turned both off
-          </Button>
-        </>
-      )}
-    </Item>
-  );
-}
-
 export function CloudSetting({ logo, name, status, action, children }: {
   logo: ReactNode;
   name: string;
@@ -480,7 +425,6 @@ export function SetupPage({ state }: { state: ServerState }) {
   const [now, setNow] = useState<SetupState | null>(null);
   const [error, setError] = useState('');
   const [gitlab, setGitlab] = useState(false);
-  const [off, setOff] = useState(wasTurnedOff);
   const latest = useRef(0);
 
   const load = useCallback(async () => {
@@ -540,14 +484,6 @@ export function SetupPage({ state }: { state: ServerState }) {
 
   const first = !state.projects.length;
   const signed = !!now?.git.name && !!now.git.email;
-  const turnOff = (value: boolean) => {
-    setOff(value);
-    try {
-      localStorage.setItem(TURNED_OFF, value ? 'yes' : '');
-    } catch {
-      // Storage may be blocked. It still holds for this page.
-    }
-  };
   const missing = now
     ? [
         !now.agent && { at: 'setup-agent', what: 'Connect an agent' },
@@ -647,10 +583,6 @@ export function SetupPage({ state }: { state: ServerState }) {
             </Part>
 
             <Part title="Recommended" hint="Cabana works without these, but better with them.">
-              <Group id="setup-orchestrator" title="Orchestrator" hint="The app that runs your agents." warn={!off}>
-                <OrchestratorItem off={off} onOpen={() => void send('orchestrator')} onChange={turnOff} />
-              </Group>
-
               <Group id="setup-repositories" title="Repositories" hint="Where your projects are. Connect one or both.">
                 <Item
                   logo={<Icon name="github" />}

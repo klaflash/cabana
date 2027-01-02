@@ -1,5 +1,4 @@
 # Tested versions. `cabana doctor` only notes another one.
-ao = "0.16.2"
 cursor-agent = "2026.12.23"
 claude-agent-acp = "0.120.1"  # installed by cabana, exactly this one
 codex-acp = "2.18.0"  # likewise

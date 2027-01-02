@@ -1,7 +1,7 @@
 """cabana with a fake runner and a fake GitHub, for the browser tests and for working on the UI.
 
 Run it by hand with `uv run python tests/browser/server.py [--port N] [--static FOLDER] [--new]`. It uses a
-temporary folder and never touches ~/.cabana, ao or a real repository.
+temporary folder and never touches ~/.cabana or a real repository.
 """
 
 import argparse
@@ -49,19 +49,21 @@ review = "m-review"
 
 [projects.app]
 path = {repo}
-runner_project = "app"
 test = ["true"]
 
 [projects.website]
 path = {repo}
-runner_project = "website"
 """
 # A computer without any agent, GitHub or GitLab. Each tool notes its login in a file.
 FAKE_TOOLS = {
     "brew": """for last; do :; done
 case $last in claude-code) last=claude ;; cursor-cli) last=cursor-agent ;; esac
 cp "$FAKES/spare/$last" "$FAKES/bin/$last"
+[ $last != node ] || cp "$FAKES/spare/npm" "$FAKES/bin/npm"
 """,
+    "node": "echo v22.1.0",
+    "npm": """mkdir -p node_modules/.bin
+touch node_modules/.bin/claude-agent-acp node_modules/.bin/codex-acp""",
     "open": 'echo "$*" >>"$FAKES/opened"',
     "cursor-agent": """case $1 in
 status) [ -e "$FAKES/cursor" ] && echo "Logged in as me" || echo "Not logged in" ;;

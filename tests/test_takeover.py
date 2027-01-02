@@ -10,7 +10,6 @@ from test_web import web  # noqa: F401
 
 from cabana import cli, takeover
 from cabana.config import CabanaError
-from cabana.runner.ao import AoRunner
 from cabana.runner.base import RunnerError, SessionStatus, Subagent
 from cabana.web.app import view
 from cabana.worktree import worktree_for
@@ -254,7 +253,7 @@ def test_not_in_the_cloud(ops, task, stopped):
 
 def test_the_terminal(ops, task, stopped, monkeypatch, capsys):
     monkeypatch.setattr(cli.config, "load", lambda *a: ops.cfg)
-    monkeypatch.setattr(cli, "BothRunners", lambda cfg: ops.runner)
+    monkeypatch.setattr(cli, "AcpRunner", lambda cfg: ops.runner)
     monkeypatch.setattr(cli.config, "own_chat", lambda: "s1")
     args = cli.parser().parse_args(["continue", f"T{task}", "codex"])
     with pytest.raises(CabanaError, match="for the user, not an agent"):
@@ -262,10 +261,3 @@ def test_the_terminal(ops, task, stopped, monkeypatch, capsys):
     monkeypatch.setattr(cli.config, "own_chat", lambda: None)
     cli.run(args)
     assert capsys.readouterr().out == "Started s2\n"
-
-
-def test_ao_names_the_branch_of_a_sub_agent(monkeypatch):
-    rows = [{"id": "a"}, {"id": "b", "branch": "orchestrator/b/root"}]
-    ao = AoRunner.__new__(AoRunner)
-    monkeypatch.setattr(ao, "_ao", lambda *a: {"data": rows})
-    assert [a.branch for a in ao.subagents()] == ["", "orchestrator/b/root"]

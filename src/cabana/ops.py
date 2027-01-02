@@ -37,7 +37,7 @@ from cabana import (
     skills,
 )
 from cabana.config import FAST_MODE, CabanaError, Config, Project, agents_known, locked
-from cabana.runner import chats, host
+from cabana.runner import chats
 from cabana.runner.base import (
     FINISHED,
     RUNNING,
@@ -46,14 +46,12 @@ from cabana.runner.base import (
     SessionLost,
     SessionStatus,
     Subagent,
-    runner_of,
 )
 from cabana.runner.cursor_cloud import CursorCloud
 from cabana.skills import Skill
 from cabana.store import Store, automatic, now, older_than, testing
-from cabana.visuals import chat_page
 from cabana.workflows import Catalog, Step, Workflow, listed
-from cabana.worktree import block_push, git, keep_fast, worktree_for
+from cabana.worktree import block_push, git, worktree_for
 
 if TYPE_CHECKING:
     from cabana.suite import Pipeline
@@ -67,7 +65,7 @@ IN_USE = timedelta(hours=1)  # how long a merged branch waits for its folder to 
 KEEP_DETAILS = timedelta(days=30)  # after its task ended, for the tool details of a chat
 REJECTED = "Push request rejected. "
 INTERRUPT_SECONDS = 10  # for an interrupted agent to stop working
-SEND_BYTES = 4000  # of messages that go out as one. `ao send` refuses much more
+SEND_BYTES = 4000  # of messages that go out as one
 CLOUD_LOG = (
     20_000  # characters of a failed log for an agent in the cloud, which cannot read files here
 )
@@ -78,7 +76,7 @@ UNDO_WORDS = 12
 TITLE_LIMIT = 60  # characters of a question's title
 MAX_POINTS = 4  # major risks count as risks
 MAX_MAJOR = 2  # more would stop standing out
-LOADED = {SessionStatus.WORKING, SessionStatus.IDLE, SessionStatus.NEEDS_RUNNER}
+LOADED = {SessionStatus.WORKING, SessionStatus.IDLE}
 
 
 def run_check(
@@ -720,14 +718,12 @@ class Ops:
             project = now.projects[t["project"]]
             return replace(project, harness=self.cloud.agent, models=now.cloud)
         if agent:
-            s = None  # a new chat, on the runner that its project names
+            s = None  # a new chat
         agent = agent or (s and s["agent"]) or t["lead_agent"]
         if not agent:
             setting = self.files(t["id"]).setting(t["workflow"])
             agent = now.standard(t["project"], setting)["agent"]
-        project = now.project(t["project"], agent)
-        runner = runner_of(s["runner_id"]) if s else project.runner
-        return replace(project, runner=runner if project.harness in host.AGENTS else "ao")
+        return now.project(t["project"], agent)
 
     def branch_name(self, t) -> str:
         slug = re.sub(r"[^a-z0-9]+", "-", t["title"].lower()).strip("-")[:40].strip("-")
@@ -754,12 +750,6 @@ class Ops:
             self.store.set("task", task_id, branch=branch)
             if agent:
                 self.store.set("task", task_id, lead=None, lead_agent=agent)
-        if fast and project.runner == "ao":
-            try:
-                if tree := worktree_for(project.path, branch):
-                    keep_fast(tree)
-            except (CabanaError, OSError):
-                pass  # the chat runs, and only gets slower once it is resumed
         return runner_id
 
     def _reopen(self, task_id: int, text: str | None) -> None:
@@ -1395,8 +1385,7 @@ class Ops:
             self.store.event(task_id, "in_use", tip)
 
     def clear_branches(self) -> None:
-        """Delete the branches of finished tasks that were still checked out then. The runner removes
-        its folder a few seconds after the task ends, or never."""
+        """Delete the branches of finished tasks that were still checked out then."""
         for e in self.store.branches_in_use():
             task_id, commit = e["task_id"], e["body"]
             branch, why = self.store.task(task_id)["branch"], None
@@ -1420,12 +1409,12 @@ class Ops:
             self.store.event(task_id, "branch", f"{branch} {said}")
 
     def _clear_folder(self, task_id: int, repo: Path, branch: str, since: str) -> bool:
-        """Orchestrator removes the folder of a chat whose pull request is merged, but not that of a
-        chat started after the merge. cabana removes it then, and always for its own runner."""
+        """Remove the folder of a finished chat, unless it has uncommitted work. One for a task in
+        the cloud is yours, perhaps to look at its branch, so it stays for a while."""
         s, tree = self.store.session(task_id), worktree_for(repo, branch)
         if not s or not tree or (tree / ".git").is_dir():
             return False
-        if runner_of(s["runner_id"]) != "acp" and not older_than(since, IN_USE):
+        if self.store.task(task_id)["cloud"] and not older_than(since, IN_USE):
             return False
         if git(tree, "status", "--porcelain").strip():
             return False
@@ -1443,7 +1432,7 @@ class Ops:
             if t["state"] == "done" and t["done_at"] and older_than(t["done_at"], KEEP_DETAILS)
             for s in self.store.sessions(t["id"])
         }
-        chats.prune(self.cfg.home, {x for x in leads if runner_of(x) == "acp"})
+        chats.prune(self.cfg.home, leads)
 
     def _finish(self, task_id: int) -> None:
         self.store.set(
@@ -1545,9 +1534,7 @@ class Ops:
         if name := projects.added_as(self.cfg, path):
             return name  # you added it yourself meanwhile
         commands = {k: p[k] for k in projects.COMMANDS}
-        projects.add(
-            *(self.cfg, self.runner, path, p["name"], p["base"], p["forge"], p["host"]), **commands
-        )
+        projects.add(*(self.cfg, path, p["name"], p["base"], p["forge"], p["host"]), **commands)
         return p["name"]
 
     def _landed(self, item_id: int) -> str | None:
@@ -1809,7 +1796,7 @@ class Ops:
             self.store.event(task_id, "chat", f"Not closed after the merge: {e}")
         self._note_kept(task_id, self._clear_repos(task_id))
         t, s = self.store.task(task_id), self.store.session(task_id)
-        if s and runner_of(s["runner_id"]) == "acp" and branch == t["branch"]:
+        if s and branch == t["branch"]:
             self.store.event(task_id, "in_use", p["commit"])  # `clear_branches` deletes both
         return said
 
@@ -2584,19 +2571,6 @@ class Ops:
         )
         return proof.of_push(self.store, t, self._work(t["id"]), project, commit, role, bool(busy))
 
-    def show(self, item_id: int) -> str:
-        """Put a question's visuals in the agent's own chat. Returns what to tell the agent."""
-        item = self.store.item(item_id)
-        page = chat_page(item, self.cfg.home / "files" / f"T{item['task_id']}")
-        if page is None:
-            return ""
-        try:
-            if not self.runner.show(f"Q{item_id} {item['title']}", page):
-                return ""
-        except CabanaError as e:  # the question is saved, and the UI has the visuals
-            return f" Its visuals are in cabana, but not in this chat ({e})."
-        return " Its visuals now show in this chat. Do not describe them again."
-
     def _keep(self, task_id: int, name: str, source: Path | None) -> str | None:
         """Copy a visual into cabana's own folder, so it outlives the worktree."""
         if source is None:
@@ -2905,11 +2879,8 @@ class Ops:
         yield tree
 
     def chat_url(self, t, s) -> str | None:
-        """Where the task's chat opens."""
-        if t["cloud"]:
-            return self.cloud.url(s["runner_id"])
-        project = self.cfg.projects.get(t["project"])
-        return self.runner.url(project, s["runner_id"]) if project else None
+        """Where the task's chat opens, if it is in the cloud."""
+        return self.cloud.url(s["runner_id"]) if t["cloud"] else None
 
     def _clean(self, tree: Path, hint: str, what: str = "") -> None:
         if changes := git(tree, "status", "--porcelain").rstrip():

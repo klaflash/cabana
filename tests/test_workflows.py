@@ -301,7 +301,7 @@ def limited(*names):
 def with_app(ops, repo):
     path = ops.cfg.home / "config.toml"
     text = (REPO / "config.example.toml").read_text()
-    path.write_text(text + f'\n[projects.app]\npath = "{repo}"\nrunner_project = "app"\n')
+    path.write_text(text + f'\n[projects.app]\npath = "{repo}"\n')
 
 
 def test_a_workflow_can_name_its_projects(ops):

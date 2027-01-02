@@ -60,9 +60,9 @@ class FakeRunner:
     def __init__(self):
         self.sessions, self.sent, self.started = {}, [], []
         self.lost, self.down, self.net = set(), False, True
-        self.helpers, self.shown, self.briefs = [], [], []
+        self.helpers, self.briefs = [], []
         self.worktrees = []  # for each brief: did it get its own
-        self.agents, self.registered = [], []  # what each chat and sub-agent was started on
+        self.agents = []  # what each chat and sub-agent was started on
         self.catalog = {}  # by agent
         self.spent = {}  # each chat's Cost
         self.busy_with = {}  # by chat, as `doing` tells it
@@ -82,7 +82,7 @@ class FakeRunner:
 
     def _up(self, rid=None):
         if self.down:
-            raise RunnerError("ao is down")
+            raise RunnerError("the runner is down")
         if rid in self.lost:
             raise SessionLost(f"{rid} is lost")
 
@@ -100,11 +100,6 @@ class FakeRunner:
 
     def doing(self):
         return self.busy_with
-
-    def show(self, title, page):
-        self._up()
-        self.shown.append((title, page))
-        return True
 
     def subagents(self, parent=None):
         return [a for a in self.helpers if parent in (None, a.parent)]
@@ -137,9 +132,6 @@ class FakeRunner:
     def discard(self, rid):
         self.sessions[rid] = SessionStatus.GONE
 
-    def url(self, project, rid):
-        return f"ao://sessions/{project.runner_project}/{rid}"
-
     def online(self, rid):
         assert rid in self.sessions
         return self.net
@@ -147,11 +139,6 @@ class FakeRunner:
     def models(self, agent):
         self._up()
         return self.catalog.get(agent, [])
-
-    def register(self, project):
-        self._up()
-        self.registered.append((project.path.name, project.harness))
-        return project.path.name
 
     def tail(self, rid):
         return self.last
@@ -210,8 +197,8 @@ def repo(tmp_path):
 @pytest.fixture
 def ops(tmp_path, repo):
     models = {r: f"m-{r}" for r in ("lead", "cheap", "strong", "review")}
-    project = Project(name="app", path=repo, runner_project="app")
-    now = Settings("cursor", "chat", "auto", models, {"app": project})
+    project = Project(name="app", path=repo)
+    now = Settings("cursor", models, {"app": project})
     cfg = Config(tmp_path / "home", now)
     return Ops(cfg, Store(cfg.home / "cabana.db"), FakeRunner())
 

@@ -476,10 +476,10 @@ def test_the_chat_closes(ops, task, tree):
 
 def test_runner_outage_does_not_undo_a_merge(ops, task, tree):
     q = ops.request_push(task, request())
-    ops.runner.status = lambda: (_ for _ in ()).throw(RunnerError("ao is down"))
+    ops.runner.status = lambda: (_ for _ in ()).throw(RunnerError("the runner is down"))
     ops.approve(q)
     assert finished(ops, task, q)
-    assert "ao is down" in ops.store.events(task, "chat")[-1]["body"]
+    assert "the runner is down" in ops.store.events(task, "chat")[-1]["body"]
 
 
 # with a remote, or unsure
@@ -567,9 +567,9 @@ def test_card_status_and_failure(ops, task, tree, repo, sup, monkeypatch):
 
 
 def test_command_line(ops, task, tree, repo, monkeypatch, capsys):
-    monkeypatch.delenv("AO_SESSION_ID", raising=False)
+    monkeypatch.delenv("CABANA_CHAT_ID", raising=False)
     monkeypatch.setattr(cli.config, "load", lambda: ops.cfg)
-    monkeypatch.setattr(cli, "BothRunners", lambda _: ops.runner)
+    monkeypatch.setattr(cli, "AcpRunner", lambda _: ops.runner)
     monkeypatch.setattr("sys.stdin", io.StringIO(request(before_merge="Migrate.")))
 
     def run(*args):
@@ -621,25 +621,13 @@ def test_doctor_checks_the_base_branch_instead_of_the_forge(ops, repo, monkeypat
 
 
 @pytest.mark.parametrize(
-    ("status", "line"),
-    [
-        ("authorized", "ok    claude-code is installed and logged in (its model"),
-        (
-            "configured",
-            "ok    claude-code is installed and logged in (login not verified, its model",
-        ),
-        ("unknown", "FAIL  claude-code is installed and logged in (its model"),
-    ],
+    ("state", "line"),
+    [("ready", "ok    "), ("login", "FAIL  "), ("missing", "FAIL  ")],
 )
-def test_doctor_reads_the_login_status(ops, tmp_path, monkeypatch, capsys, status, line):
-    tools = tmp_path / "tools"
-    tools.mkdir()
-    listed = json.dumps({"supported": [{"id": "claude-code", "authStatus": status}]})
-    (tools / "ao").write_text(f"#!/bin/sh\necho '{listed}'\n")
-    (tools / "ao").chmod(0o755)
-    monkeypatch.setenv("PATH", str(tools), prepend=":")
+def test_doctor_reads_the_login(ops, monkeypatch, capsys, state, line):
+    monkeypatch.setattr(cli.onboard, "agent_state", lambda agent: state)
     monkeypatch.setattr(cli.service, "loaded", lambda: False)
     cfg = ops.cfg
     cfg.projects["app"] = replace(cfg.projects["app"], harness="claude-code")
     cli.doctor(cfg)
-    assert line in capsys.readouterr().out
+    assert f"{line}claude-code is installed and logged in, with Node" in capsys.readouterr().out

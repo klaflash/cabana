@@ -22,7 +22,7 @@ def saved(ops, repo):
     """Settings in a file, with automerge once it is earned."""
     roles = "".join(f'{r} = "m"\n' for r in config.ROLES)
     path = json.dumps(str(repo))
-    text = f'[models]\n{roles}\n[projects.app]\npath = {path}\nrunner_project = "app"\nautomerge = "earned"\n'
+    text = f'[models]\n{roles}\n[projects.app]\npath = {path}\nautomerge = "earned"\n'
     (ops.cfg.home / "config.toml").write_text(text)
     ops.cfg.reload()
     return ops

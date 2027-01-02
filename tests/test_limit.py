@@ -11,8 +11,7 @@ from test_cloud import ASK, world  # noqa: F401
 from cabana import cli, store
 from cabana.runner import chats
 from cabana.runner.acp import AcpRunner
-from cabana.runner.ao import AoRunner
-from cabana.runner.base import RunnerError, SessionStatus, Tail, plan_model
+from cabana.runner.base import RunnerError, SessionStatus, Tail, plan_model, tail_of
 from cabana.supervisor import IDLE_POLLS
 from cabana.web.app import create_app, view
 
@@ -67,46 +66,33 @@ def test_it_works_for_every_agent(ops, task, sup):
     assert ops.runner.sent == [] and limits(ops) == [("codex", "m-lead")]
 
 
-# As `ao` 0.16.2 returned it for a real limit.
+# As Codex sent it for a real limit.
 CODEX = (
     "You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit "
     "https://chatgpt.com/settings/usage to purchase more credits or try again at 12:13 AM."
 )
-RESETS = {"usageLimit": {"autoResume": False, "resetsAt": "2026-12-28T05:13:50Z"}}
+RESETS = "2026-12-28T05:13:50Z"
 
 
 @pytest.mark.parametrize(
-    ("error", "mark", "limit"),
+    ("error", "resets", "limit"),
     [
         (CODEX, RESETS, True),
-        (CODEX, {}, True),  # without a time when it resets
-        ("You’ve hit your usage limit for m-lead. Switch to another model now", {}, True),
+        (CODEX, "", True),  # without a time when it resets
+        ("You’ve hit your usage limit for m-lead. Switch to another model now", "", True),
         ("Some other wording", RESETS, True),
-        ("The model is not supported", {}, False),
+        ("The model is not supported", "", False),
     ],
 )
-def test_ao_tells_a_limit_from_another_error(monkeypatch, error, mark, limit):
-    entries = [
-        {"kind": "message", "role": "user", "text": "Go"},
-        {"kind": "message", "role": "assistant", "text": "Round 1 is running."},
-        {"kind": "activity", "activityKind": "error", "status": "failed", "summary": error},
-        {"kind": "activity", "activityKind": "ao_action", "summary": "Terminated an agent"},
-    ]
-    turns = [{"state": "failed", "errorMessage": error, **mark}]
-    ao = AoRunner.__new__(AoRunner)
-    monkeypatch.setattr(ao, "_ao", lambda *a: {"transcript": {"entries": entries, "turns": turns}})
-    resets = "2026-12-28T05:13:50Z" if mark else ""
-    assert ao.tail("x") == Tail("Round 1 is running.", error, limit, resets, error == CODEX)
-    entries.append({"kind": "message", "role": "user", "text": "Go on"})
-    turns.append({"state": "running"})
-    assert ao.tail("x") == Tail("Round 1 is running.")
+def test_a_limit_is_told_from_another_error(error, resets, limit):
+    said = [(None, False), ("Round 1 is running.", False), (error, True)]
+    out = tail_of(said, limited=bool(resets), resets=resets)
+    assert out == Tail("Round 1 is running.", error, limit, resets, error == CODEX)
+    assert tail_of([*said, (None, False)]) == Tail("Round 1 is running.")
 
 
-def test_an_agent_that_quotes_the_message_has_no_limit(monkeypatch):
-    entries = [{"kind": "message", "role": "assistant", "text": CODEX}]
-    ao = AoRunner.__new__(AoRunner)
-    monkeypatch.setattr(ao, "_ao", lambda *a: {"transcript": {"entries": entries}})
-    assert ao.tail("x") == Tail(CODEX)
+def test_an_agent_that_quotes_the_message_has_no_limit():
+    assert tail_of([(CODEX, False)]) == Tail(CODEX)
 
 
 def test_the_warning_ends_with_the_next_turn_that_works(ops, task, sup):
@@ -190,7 +176,7 @@ def test_the_page_can_dismiss_it(ops, task, sup):
 
 def test_the_terminal_warns_and_starts_all_the_same(ops, task, monkeypatch, capsys):
     monkeypatch.setattr(cli.config, "load", lambda *a: ops.cfg)
-    monkeypatch.setattr(cli, "BothRunners", lambda cfg: ops.runner)
+    monkeypatch.setattr(cli, "AcpRunner", lambda cfg: ops.runner)
     ops.store.add_limit("cursor", "m-lead")
     monkeypatch.setattr(cli.config, "own_chat", lambda: None)
     cli.run(cli.parser().parse_args(["start", f"T{task}"]))
@@ -207,7 +193,7 @@ def test_the_terminal_says_when_it_resets(ops, task, capsys):
     )
 
 
-def test_an_old_limit_says_nothing_about_a_new_turn(tmp_path, ops, monkeypatch):
+def test_an_old_limit_says_nothing_about_a_new_turn(tmp_path):
     chat = chats.Chat.create(tmp_path, "acp-1")
     acp = AcpRunner.__new__(AcpRunner)
     acp.home = tmp_path
@@ -216,13 +202,6 @@ def test_an_old_limit_says_nothing_about_a_new_turn(tmp_path, ops, monkeypatch):
     assert acp.tail("acp-1").limit
     chat.add(role="user", text="Go on")
     assert acp.tail("acp-1") == Tail("")
-
-    entries = [{"role": "user", "text": "Go"}, {"role": "assistant", "text": LIMIT}]
-    ao = AoRunner.__new__(AoRunner)
-    monkeypatch.setattr(ao, "_ao", lambda *a: {"transcript": {"entries": entries}})
-    assert ao.tail("x").limit
-    entries.append({"role": "user", "text": "Go on"})
-    assert not ao.tail("x").limit
 
 
 def test_the_cloud_does_not_retry_either(world):  # noqa: F811
@@ -244,7 +223,7 @@ def test_an_outage_is_not_a_limit(ops, task, sup, monkeypatch):
     ops.start(task)
 
     def down(rid):
-        raise RunnerError("ao is down")
+        raise RunnerError("the runner is down")
 
     monkeypatch.setattr(ops.runner, "tail", down)
     ends(ops, sup)

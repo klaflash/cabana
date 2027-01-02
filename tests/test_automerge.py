@@ -286,7 +286,6 @@ review = "a"
 
 [projects.app]  # mine
 path = "/x"
-runner_project = "app"
 """
 
 
@@ -323,11 +322,11 @@ def test_the_page_sets_it_for_a_task(ops, sup):
 
 def test_the_command_line_sets_it(ops, monkeypatch, repo, capsys):
     monkeypatch.setattr(config, "load", lambda: ops.cfg)
-    monkeypatch.delenv("AO_SESSION_ID", raising=False)
+    monkeypatch.delenv("CABANA_CHAT_ID", raising=False)
     for flags, want in ((["--automerge"], 1), (["--ask"], 0), ([], None)):
         cli.run(cli.parser().parse_args(["new", "Fix it", "-p", "app", *flags]))
         assert ops.store.tasks()[-1]["automerge"] == want
-    monkeypatch.setenv("AO_SESSION_ID", "s1")
+    monkeypatch.setenv("CABANA_CHAT_ID", "s1")
     with pytest.raises(CabanaError, match="for the user"):
         cli.run(cli.parser().parse_args(["new", "Fix it", "-p", "app", "--automerge"]))
 

@@ -17,7 +17,6 @@ from cabana.runner.base import (
     FINISHED,
     NO_USAGE,
     Cost,
-    Partial,
     SessionStatus,
     Subagent,
     Tail,
@@ -58,26 +57,12 @@ class Supervisor:
         self.costs: dict[str, Cost] = {}  # by chat, likewise
         self.doing: dict[str, dict] = {}  # by chat that works right now, likewise
         self.repo_urls: dict[str, str | None] = {}  # by project, shown in the UI
-        # The runner and agent that each project was applied with. Empty at launch, so every project
-        # is applied once, including changes made while this was not running.
-        self.applied: dict[str, tuple[str, str]] = {}
 
     def refresh(self) -> None:
-        """Pick up changes to config.toml, and tell the runner about a project's new agent."""
+        """Pick up changes to config.toml."""
         self.ops.cfg.reload()
-        now, failed = self.ops.cfg.now, []
+        now = self.ops.cfg.now
         self.repo_urls = {name: forge.repo_url(p) for name, p in now.projects.items()}
-        for name in now.projects:
-            p = now.project(name)
-            if self.applied.get(name) == (p.runner, p.harness):
-                continue
-            try:
-                self.runner.register(p)
-                self.applied[name] = p.runner, p.harness
-            except CabanaError as e:  # tried again at the next refresh
-                failed.append(f"{name}: agent not applied: {forge.without_logins(str(e))}")
-        if failed:
-            raise CabanaError("\n".join(failed))
 
     def tick(self) -> None:
         self._reminders()
@@ -89,9 +74,7 @@ class Supervisor:
             self.error = str(e)
             raise
         self.checked_at = now()
-        if not isinstance(statuses, Partial):
-            statuses = Partial(statuses, {})
-        self.error = " ".join(statuses.errors.values()) or None
+        self.error = None
         try:
             self.subagents = self.runner.subagents()
         except CabanaError as e:  # nothing depends on these, so carry on with the old list
@@ -111,8 +94,6 @@ class Supervisor:
             if a.state in FINISHED and a.active_at:
                 self.store.subagent_done(a.id, a.active_at)
         for s in self.store.open_sessions():
-            if statuses.hides(s["runner_id"]):
-                continue  # its runner is down, so its status stays
             status = statuses.get(s["runner_id"], SessionStatus.GONE)
             self.store.set("session", s["id"], status=status, status_at=now())
             if s["turn_open"] and not self.store.due(s["task_id"]):
@@ -130,8 +111,6 @@ class Supervisor:
     def _check_turn(self, s, status: SessionStatus) -> None:
         if status in (SessionStatus.WORKING, SessionStatus.STARTING):
             self.store.set("session", s["id"], turn_seen=1, idle_polls=0)
-        elif status is SessionStatus.NEEDS_RUNNER:
-            self._stopped(s, "Needs an answer in Orchestrator", "Open this chat in Orchestrator.")
         elif status in ENDED and (s["turn_seen"] or older_than(s["turn_at"], START_GRACE)):
             polls = s["idle_polls"] + 1
             self.store.set("session", s["id"], idle_polls=polls)
@@ -178,14 +157,12 @@ class Supervisor:
                     model = "" if limit.every else s["model"]
                     self.store.add_limit(s["agent"], model, limit.resets)
 
-    def _deliver(self, statuses: Partial, turns: dict[int, tuple | None]) -> None:
+    def _deliver(self, statuses: dict[str, SessionStatus], turns: dict[int, tuple | None]) -> None:
         """`turns` are from before `statuses`, so a turn that began since is not taken as over."""
         for task_id in dict.fromkeys(m["task_id"] for m in self.store.pending()):
             if self.store.task(task_id)["cloud"]:
                 continue  # `cloud_loop` sends these
             s = self.store.session(task_id)
-            if s and statuses.hides(s["runner_id"]):
-                continue
             busy = s and statuses.get(s["runner_id"]) in (
                 SessionStatus.WORKING,
                 SessionStatus.STARTING,

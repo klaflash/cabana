@@ -1,18 +1,15 @@
 """Quick tasks: their own agent and model, and one message that holds the whole workflow."""
 
 import sqlite3
-import tomllib
 from dataclasses import replace
 
 import pytest
-from conftest import sh
 from fastapi.testclient import TestClient
 
 from cabana import cli, config
 from cabana.config import QUICK, CabanaError, check_cursor, has_cursor
 from cabana.store import MIGRATIONS, SCHEMA, Store
 from cabana.web.app import create_app
-from cabana.worktree import git, keep_fast
 
 HOST = "http://127.0.0.1:4317"
 CLAUDE = {r: "c@low" for r in config.ROLES}
@@ -140,26 +137,6 @@ def test_only_quick_tasks_are_fast(ops):
     on(ops, "codex")
     ops.start(ops.store.new_task("Other", "app", name="Other", workflow="simple"))
     assert ops.runner.fast == []
-
-
-def test_a_fast_chat_stays_fast_after_a_resume(ops, repo, tmp_path, monkeypatch):
-    start = ops.runner.start
-    tree = tmp_path / "tree"
-
-    def with_worktree(project, name, prompt, model, branch, fast=False):
-        sh("git", "worktree", "add", "-b", branch, str(tree), cwd=repo)
-        return start(project, name, prompt, model, branch, fast)
-
-    monkeypatch.setattr(ops.runner, "start", with_worktree)
-    t = quick(ops)
-    ops.pick_lead(t, "codex", QUICK["codex"])
-    ops.start(t)
-    file = tree / ".codex/config.toml"
-    assert tomllib.loads(file.read_text()) == {"service_tier": "fast"}
-    assert git(tree, "status", "--porcelain") == ""  # never committed
-    file.write_text("mine = 1\n")
-    keep_fast(tree)
-    assert file.read_text() == "mine = 1\n"
 
 
 def test_each_agent_has_its_own_quick_model(tmp_path):

@@ -116,7 +116,6 @@ export function matches(search: string, about: string): boolean {
 // Sub-agent states from the runner. A state not listed here shows its own name.
 const AGENT = new Map<string, Tone>([
   ['working', 'work'],
-  ['needs_input', 'need'],
   ['done', 'ok'],
   ['stopped', 'bad'],
   ['failed', 'bad'],
@@ -124,7 +123,7 @@ const AGENT = new Map<string, Tone>([
 
 function agentLine(a: Subagent): { tone: Tone; text: string } {
   // One that finished reads as ended once its chat is closed, which says nothing new.
-  const known = (AGENT.has(a.state) && a.state !== 'needs_input') || (a.state === 'ended' && a.done_at !== null);
+  const known = AGENT.has(a.state) || (a.state === 'ended' && a.done_at !== null);
   const state = known ? '' : a.state.replaceAll('_', ' ');
   return { tone: AGENT.get(a.state) ?? 'mute', text: [a.doing, state].filter(Boolean).join(', ') };
 }
@@ -183,7 +182,7 @@ export function stepCount(steps: Step[]): string {
 
 /** When a sub-agent began and ended, or now if it still works. Null if that is not known. */
 function spanOf(a: Subagent): [number, number] | null {
-  const running = a.state === 'working' || a.state === 'needs_input';
+  const running = a.state === 'working';
   const end = running ? Date.now() : a.done_at && new Date(a.done_at).getTime();
   return a.started_at && end ? [new Date(a.started_at).getTime(), end] : null;
 }

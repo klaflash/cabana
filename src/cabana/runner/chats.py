@@ -11,7 +11,7 @@ import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
-PREFIX = "acp-"  # of a chat's ID. All others belong to `ao`
+PREFIX = "acp-"  # of a chat's ID
 LINE = 200  # characters of what a tool call was for
 
 

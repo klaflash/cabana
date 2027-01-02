@@ -11,11 +11,9 @@ SCRIPT = Path(__file__).parents[1] / "scripts/init.sh"
 
 FAKES = {
     "brew": """for last; do :; done
-[ "$last" != agent-orchestrator ] || last=ao
 cp "$SPARE/$last" "$BIN/$last"
 """,
     "uv": '[ "$1 $2" != "tool dir" ] || echo "$HOME/tools"',
-    "ao": "",
     "terminal-notifier": "",
     "open": "",
     "curl": '[ -z "${DOWN:-}" ]',
@@ -73,7 +71,6 @@ def test_a_new_computer_then_again(mac):
     assert [c for c in calls if c.startswith("brew")] == [
         "brew install uv",
         "brew install terminal-notifier",
-        "brew install --cask agent-orchestrator",
     ]
     assert "setup.sh " in calls and calls[-1] == PAGE
     # setup.sh finds cabana at once. Your own terminal needs a new window.

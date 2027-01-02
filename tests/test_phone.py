@@ -132,7 +132,6 @@ CLOSED = [
     ("POST", "/api/setup/cancel/github"),
     ("POST", "/api/setup/git"),
     ("POST", "/api/setup/notifications"),
-    ("POST", "/api/setup/orchestrator"),
     ("POST", "/api/files/find"),
     ("POST", "/api/files/pick"),
     ("GET", "/api/repositories"),

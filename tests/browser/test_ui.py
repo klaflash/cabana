@@ -528,7 +528,7 @@ def test_task_menu_keys_leave_the_decision_alone(w, ui):
     trigger = button(page, "More task actions")
     trigger.focus()
     press(page, "Enter")
-    focused(page, page.get_by_role("menuitem", name="Open in Orchestrator"))
+    focused(page, page.get_by_role("menuitem", name="Copy chat path"))
     press(page, "b", "Escape")
     focused(page, trigger)
     expect(option(page, "SQLite")).to_be_checked()
@@ -707,10 +707,10 @@ def test_undelivered_followup_shows_why(w, ui):
     q = w.ask(w.task())
     w.ops.followup(q, "Why?")
     w.runner.down = True
-    w.store.set("message", w.store.pending()[0]["id"], error="ao is down")
+    w.store.set("message", w.store.pending()[0]["id"], error="the runner is down")
     page = ui()
     expect(page.get_by_role("main").get_by_text("Not delivered, retrying")).to_be_visible()
-    expect(page.get_by_text("ao is down")).to_be_visible()
+    expect(page.get_by_text("the runner is down")).to_be_visible()
 
 
 # pushes
@@ -726,9 +726,6 @@ def test_push_facts_and_approve(w, ui):
     for text in (*facts, "Signs everyone out", "R1", "Used the old form", "D1"):
         # a commit hash can contain "d1"
         expect(main.get_by_text(text, exact=text == "D1")).to_be_visible()
-    expect(page.get_by_role("link", name="Open in Orchestrator")).to_have_attribute(
-        "href", "ao://sessions/app/s1"
-    )
     button(page, "Approve and merge").click()
     expect(page.get_by_text("Pushed, merges when checks pass")).to_be_visible()
     assert w.store.task(t)["pr_url"] == PR
@@ -771,8 +768,7 @@ def test_merge_review_menu(w, ui):
     press(page, "Enter")
     menu = page.get_by_role("menu")
     expect(menu.get_by_text(re.compile("^Commit "))).to_be_visible()
-    first = menu.get_by_role("menuitem", name="Open in Orchestrator")
-    expect(first).to_have_attribute("href", "ao://sessions/app/s1")
+    first = menu.get_by_role("menuitem", name="Copy chat path")
     focused(page, first)
     press(page, "End")
     cancel = menu.get_by_role("menuitem", name="Cancel task")
@@ -1097,8 +1093,6 @@ def test_what_a_running_agent_does(w, ui, page):
     status = main.get_by_role("button", name="Build: Running tests 4m", exact=True)
     expect(status).to_be_visible()
     expect(main.get_by_text(test)).to_have_count(0)
-    expect(task_menu(page).get_by_role("menuitem", name="Copy chat path")).to_have_count(0)
-    press(page, "Escape")
     status.click()
     expect(main.get_by_text(test)).to_be_visible()
     expect(main.get_by_text("The form is done. Now its tests.")).to_be_visible()
@@ -1254,10 +1248,10 @@ def test_draft_cursor_and_focus_survive_updates(w, ui, where):
     w.store.add_item(late, "stopped", "Stopped early twice", "x")  # a new card
     w.ops.followup(1, "Meanwhile?")  # the same card changes
     w.runner.down = True  # a banner appears above it
-    with pytest.raises(Exception, match="ao is down"):
+    with pytest.raises(Exception, match="the runner is down"):
         w.sup.tick()
     expect(page.get_by_text("Meanwhile?")).to_be_visible()
-    expect(page.get_by_text("Orchestrator unreachable.")).to_be_visible()
+    expect(page.get_by_text("Agents unreachable.")).to_be_visible()
     if where == "queue":
         expect(card(page, "Stopped early twice")).to_be_visible()
     assert caret(page) == [9, "half a thought"]
@@ -1450,7 +1444,8 @@ def test_cancel_a_started_task(w, ui):
     button(dialog, "Cancel task").click()
     main = page.get_by_role("main")
     expect(main.get_by_text("Cancelled", exact=True)).to_be_visible()
-    expect(button(page, "More task actions")).to_have_count(0)
+    expect(task_menu(page).get_by_role("menuitem")).to_have_text(["Copy chat path"])
+    press(page, "Escape")
     expect(page.get_by_label("Message the agent")).to_have_count(0)
     expect(side(page).get_by_text("Login")).to_have_count(0)
     expect(side(page).get_by_text("1 done")).to_have_count(0)
@@ -1553,13 +1548,13 @@ def test_add_link(w, ui):
 def test_sections_and_steps(w, ui):
     t = w.task(workflow="complex")
     w.helper(t, "Researcher: reading the docs", "m-cheap", "working")
-    w.helper(t, "Builder: writing it", "m-strong", "needs_input", 4)
+    w.helper(t, "Builder: writing it", "m-strong", "working", 4)
     w.helper(t, "Planner: the plan", "claude-opus-5-6@medium", "done", 72)
     w.store.set("task", t, summary="Half **done**.")
     w.store.event(t, "decided", "Kept the form")
     page = ui(f"#task/{t}")
     main = page.get_by_role("main")
-    for text in ("reading the docs", "writing it, needs input", "m-cheap", "Half done."):
+    for text in ("reading the docs", "writing it", "m-cheap", "Half done."):
         expect(main.get_by_text(text)).to_be_visible()
     expect(main.get_by_text("claude-opus-5-6@medium")).to_be_visible()
     expect(main.get_by_title("Time worked")).to_have_text(["1h 12m", "4m", "<1m"])
@@ -4099,13 +4094,13 @@ def test_runner_unreachable(w, ui):
     w.sup.tick()
     page = ui()
     w.runner.down = True
-    with pytest.raises(Exception, match="ao is down"):
+    with pytest.raises(Exception, match="the runner is down"):
         w.sup.tick()
-    expect(page.get_by_text("Orchestrator unreachable.")).to_be_visible()
-    expect(page.get_by_text(re.compile("Last reached now ago.*ao is down"))).to_be_visible()
+    expect(page.get_by_text("Agents unreachable.")).to_be_visible()
+    expect(page.get_by_text(re.compile("Last reached now ago.*the runner is down"))).to_be_visible()
     w.runner.down = False
     w.sup.tick()
-    expect(page.get_by_text("Orchestrator unreachable.")).to_have_count(0)
+    expect(page.get_by_text("Agents unreachable.")).to_have_count(0)
 
 
 # notification links
@@ -4480,7 +4475,7 @@ def test_the_robot_shows_what_happens(w, ui):
     assert "acknowledging" in seen()
     assert seen()[-1] not in ("acknowledging", "attention")
     w.runner.down = True
-    with pytest.raises(Exception, match="ao is down"):
+    with pytest.raises(Exception, match="the runner is down"):
         w.sup.tick()
     pose(page, "error")
 
@@ -4812,35 +4807,6 @@ def test_a_project_gets_its_own_agent_and_goes_back(w, ui):
     assert "claude" not in text.split("[agents.claude-code]")[0]  # kept only for tasks on it
 
 
-def test_a_project_runs_without_orchestrator(w, ui):
-    page = ui()
-    dialog = models_dialog(page)
-    scope, save = dialog.get_by_label("Settings for"), button(dialog, "Save")
-    expect(dialog.get_by_role("group", name="Runs in")).to_have_count(0)  # each project has its own
-    choose(page, scope, "app")
-    runs = dialog.get_by_role("group", name="Runs in")
-    expect(button(runs, "Orchestrator")).to_have_attribute("aria-pressed", "true")
-    expect(save).to_be_disabled()
-    button(runs, "Cabana").click()
-    choose(page, scope, "website")  # unsaved changes wait
-    expect(button(runs, "Orchestrator")).to_have_attribute("aria-pressed", "true")
-    choose(page, scope, "app")
-    expect(dialog.get_by_text("Cabana runs the agents itself")).to_be_visible()
-    save.click()
-    expect(page.get_by_text("Saved", exact=True)).to_be_visible()
-    expect(save).to_be_disabled()
-    projects = w.ops.cfg.projects
-    assert (projects["app"].runner, projects["website"].runner) == ("acp", "ao")
-    assert not projects["app"].harness  # it still uses the agent of all projects
-    dialog.get_by_role("radio", name="Own agent and models").click()
-    choose(page, dialog.get_by_label("Agent", exact=True), "Claude Code")
-    expect(button(runs, "Cabana")).to_have_attribute("aria-pressed", "true")
-    with page.expect_response("**/api/settings/project*") as saved:
-        save.click()
-    assert saved.value.ok
-    assert w.ops.cfg.project("app").harness == "claude-code"
-
-
 def test_a_model_that_is_not_listed_stays(w, ui):
     path = w.ops.cfg.home / "config.toml"
     path.write_text(path.read_text().replace('"m-lead"', '"retired-model"'))
@@ -4859,7 +4825,7 @@ def test_no_model_list_keeps_what_is_saved(w, ui):
     w.runner.down = True
     page = ui()
     dialog = models_dialog(page)
-    expect(dialog.get_by_text("Could not list Cursor’s models: ao is down")).to_be_visible()
+    expect(dialog.get_by_text("Could not list Cursor’s models: the runner is down")).to_be_visible()
     expect(dialog.get_by_label("Lead model")).to_have_text("m-lead")
     w.runner.down = False
     dialog.get_by_role("button", name="Try again").click()
@@ -5090,12 +5056,7 @@ def test_a_refused_project_keeps_what_you_typed(w, ui):
     button(dialog, "Add project").click()
     expect(page.get_by_text("Project 'app' already exists")).to_be_visible()
     expect(dialog.get_by_label("Name")).to_have_value("app")
-    w.runner.down = True
     dialog.get_by_label("Name").fill("other")
-    button(dialog, "Add project").click()
-    expect(page.get_by_text("ao is down")).to_be_visible()
-    assert "other" not in w.ops.cfg.projects
-    w.runner.down = False
     dialog.get_by_label("Name").press("Enter")
     expect(dialog).to_be_hidden()
     assert "other" in w.ops.cfg.projects
@@ -5244,8 +5205,6 @@ def test_set_up_a_new_computer_to_the_first_task(fresh):
     choose = button(page, "Choose a repository")
     expect(heading(page, "Set up Cabana")).to_be_visible()
     expect(choose).to_be_disabled()
-    button(page, "Open app: Orchestrator").click()
-    expect(page.get_by_text("Share usage analytics")).to_be_visible()
     button(page, "Install: Claude Code").click()
     row = page.get_by_role("group", name="Claude Code")
     expect(row.get_by_role("link", name="Open the page again")).to_have_attribute(
@@ -5264,7 +5223,6 @@ def test_set_up_a_new_computer_to_the_first_task(fresh):
     todo = page.get_by_role("list", name="Still to do")
     expect(todo.get_by_role("listitem")).to_have_text(["Save your name and email"])
     button(page, "Save").click()
-    # The settings of Orchestrator are only a warning.
     expect(todo).to_have_count(0)
     expect(choose).to_have_css("background-color", "rgb(255, 255, 255)")
     choose.click()
@@ -5284,7 +5242,6 @@ def test_set_up_a_new_computer_to_the_first_task(fresh):
     [t] = w.store.tasks()
     assert (t["project"], w.ops.cfg.now.harness) == ("recipes", "claude-code")
     assert (folder / "me/Repos/recipes/.git").is_dir()
-    assert (folder / "opened").read_text() == "-a Agent Orchestrator\n"
     # The guide opens only after the first project.
     w.beside("scratch")
     page.goto(f"{w.url}#setup")
@@ -5293,19 +5250,6 @@ def test_set_up_a_new_computer_to_the_first_task(fresh):
     button(dialog, "Add project").click()
     focused(page, text)
     expect(guide).to_have_count(0)
-
-
-def test_setup_remembers_the_orchestrator_settings(fresh):
-    page, _, _ = fresh
-    recommended = page.get_by_role("region", name="Recommended")
-    warning = recommended.get_by_text("Share usage analytics", exact=True)
-    expect(warning).to_be_visible()
-    button(recommended, "I turned both off").click()
-    expect(warning).to_have_count(0)
-    page.reload()
-    expect(page.get_by_text("Turned off", exact=True)).to_be_visible()
-    button(page, "Show steps: Orchestrator").click()
-    expect(warning).to_be_visible()
 
 
 def test_setup_installs_the_app(fresh):
@@ -5444,7 +5388,6 @@ def test_a_task_in_the_cloud(w, ui):
     expect(menu.get_by_role("menuitem", name="Open in Cursor")).to_have_attribute(
         "href", "https://cursor.com/agents/bc-1"
     )
-    expect(menu.get_by_text("Open in Orchestrator")).to_have_count(0)
     press(page, "Escape")
     expect(main.get_by_title("Runs on Cursor’s servers")).to_have_text("Cloud")
     [t] = w.store.tasks()

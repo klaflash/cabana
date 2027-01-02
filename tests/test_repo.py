@@ -39,9 +39,9 @@ def new(tmp_path, repo, monkeypatch):
     """Runs `cabana new` in a folder and gives the task's project and state."""
     home = tmp_path / "cabana-home"
     monkeypatch.setenv("CABANA_HOME", str(home))
-    monkeypatch.setenv("AO_SESSION_ID", "s1")  # an agent may save tasks
+    monkeypatch.setenv("CABANA_CHAT_ID", "s1")  # an agent may save tasks
     config.load()
-    config.append_project(home, config.Project("app", repo, "app"))
+    config.append_project(home, config.Project("app", repo))
 
     def run(folder, *args):
         monkeypatch.chdir(folder)
@@ -65,6 +65,6 @@ def test_new_outside_a_project_names_the_projects(new, repo, tmp_path):
     with pytest.raises(CabanaError, match="belongs to no project.*: app"):
         new(tmp_path)
     assert new(tmp_path, "-p", "app") == "app"
-    config.append_project(config.home_dir(), config.Project("twin", repo, "twin"))
+    config.append_project(config.home_dir(), config.Project("twin", repo))
     with pytest.raises(CabanaError, match="several projects.*: app, twin"):
         new(repo)

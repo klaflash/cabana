@@ -34,7 +34,8 @@ def install(home: Path, name: str) -> bool:
     with config.locked(home, "adapters"):
         if program(home, name).exists():
             return False
-        _check_node(name)
+        if not has_node():
+            raise RunnerError(f"{name} needs Node {NODE} or newer. Run `brew install node`.")
         path = folder(home, name)
         path.parent.mkdir(exist_ok=True)
         # Made elsewhere and moved, so an install that was cut off never counts.
@@ -101,13 +102,12 @@ def size(path: Path) -> int:
     return sum(f.lstat().st_size for f in path.rglob("*") if f.is_file() and not f.is_symlink())
 
 
-def _check_node(name: str) -> None:
+def has_node() -> bool:
     try:
         p = subprocess.run(
             ["node", "--version"], check=False, capture_output=True, text=True, timeout=10
         )
-        found = re.match(r"v(\d+)", p.stdout)
     except (OSError, subprocess.TimeoutExpired):
-        found = None
-    if not found or int(found[1]) < NODE or not shutil.which("npm"):
-        raise RunnerError(f"{name} needs Node {NODE} or newer. Run `brew install node`.")
+        return False
+    found = re.match(r"v(\d+)", p.stdout)
+    return bool(found and int(found[1]) >= NODE and shutil.which("npm"))

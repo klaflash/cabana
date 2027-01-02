@@ -88,7 +88,6 @@ def check_cursor() -> None:
 class Project:
     name: str
     path: Path
-    runner_project: str = ""  # its ID in Orchestrator, if it is there
     base: str = "main"
     forge: str = "github"
     forge_host: str = "github.com"
@@ -105,8 +104,6 @@ class Project:
     # How it finds other projects on this computer: by project, an environment variable or a hint.
     finds: dict[str, str] = field(default_factory=dict)
     automerge: bool | str | None = None  # None: the one in [push]
-    # What runs its agents: Orchestrator ("ao"), or cabana itself ("acp").
-    runner: str = "ao"
     # Its name on the server, like owner/app, if it has no folder on this computer. All its tasks then
     # run in the cloud, and `forge.away` says how to reach the server.
     repo: str = ""
@@ -114,6 +111,9 @@ class Project:
 
 NOWHERE = Path("/this project is not on this computer")  # the path of such a project
 
+
+# Settings of Orchestrator, which ran the agents until 2027. Older files still have them.
+PAST = {"runner", "runner_project"}
 
 EARNED = "earned"  # the third value of automerge, besides true and false (earned.py)
 NEEDED = 10  # approvals in a row until a workflow has earned it
@@ -124,8 +124,6 @@ class Settings:
     """What config.toml says at one moment. Its agents and models belong together."""
 
     harness: str
-    mode: str
-    permission: str
     models: dict[str, str]
     projects: dict[str, Project]
     agents: dict[str, dict[str, str]] = field(default_factory=dict)  # models of other agents
@@ -216,7 +214,7 @@ class Config:
 
 def own_chat() -> str | None:
     """The chat whose agent runs this command. None: you run it."""
-    return os.environ.get("CABANA_CHAT_ID") or os.environ.get("AO_SESSION_ID")
+    return os.environ.get("CABANA_CHAT_ID")
 
 
 def home_dir() -> Path:
@@ -254,6 +252,10 @@ def _check_retest(p: Project) -> None:
         raise TypeError(f"{p.name}.failed needs one group, around the name of the test")
 
 
+def _known(p: dict) -> dict:
+    return {k: v for k, v in p.items() if k not in PAST | {"path"}}
+
+
 def _project_path(p: dict) -> Path:
     if p.get("repo"):
         if "path" in p:
@@ -268,7 +270,7 @@ def parse(home: Path, text: str) -> Config:
         raw = tomllib.loads(text)
         runner = raw.get("runner", {})
         projects = {
-            name: Project(name=name, **{**p, "path": _project_path(p)})
+            name: Project(name=name, **_known(p), path=_project_path(p))
             for name, p in raw.get("projects", {}).items()
         }
         models = raw.get("models", {})
@@ -322,16 +324,12 @@ def parse(home: Path, text: str) -> Config:
                 f"{path}: {p.name} runs on {p.harness}, so set {p.name}.models for "
                 f"{', '.join(missing)} too."
             )
-        if p.runner not in ("ao", "acp"):
-            raise CabanaError(f"{path}: {p.name}.runner must be ao or acp.")
         if p.forge not in ("github", "gitlab"):
             raise CabanaError(f"{path}: {p.name}.forge must be github or gitlab.")
         if p.merge not in ("squash", "merge", "rebase"):
             raise CabanaError(f"{path}: {p.name}.merge must be squash, merge or rebase.")
     now = Settings(
         harness=harness,
-        mode=runner.get("mode", "chat"),
-        permission=runner.get("permission", "auto"),
         models=models,
         projects=projects,
         agents=agents,
@@ -386,10 +384,6 @@ def append_project(home: Path, p: Project) -> None:
     del values["harness"], values["models"]
     del values["finds"]  # you add this by hand
     del values["automerge"]  # it starts as the settings say
-    if p.runner == Project.runner:
-        del values["runner"]
-    if not p.runner_project:
-        del values["runner_project"]
     # JSON strings and string arrays are also valid TOML, except for a bare DEL.
     lines = [
         f"{k} = {json.dumps(v, ensure_ascii=False)}".replace("\x7f", "\\u007F")
@@ -409,10 +403,9 @@ def save_models(
     project: str,
     harness: str | None,
     models: dict[str, str] | None,
-    runner: str | None = None,
 ) -> None:
     """Change the agent and all four models of one project. Without them it goes back to the
-    global ones. Without a runner it keeps the one it has."""
+    global ones."""
     with locked(home):
         text = read(home)
         old = parse(home, text).now
@@ -426,8 +419,6 @@ def save_models(
         agent = old.harness_for(project)
         if new.models_set(agent) is None:
             text = edited_agent(text, agent, old.models_for(project))
-        if runner is not None:
-            text = edited_runner(text, project, runner)
         parse(home, text)
         write_whole(home / "config.toml", text)
 
@@ -715,22 +706,6 @@ def edited_finds(text: str, project: str, other: str, how: str) -> str:
         _put(lines, (*table, "finds"), other, how)
     else:
         _put(lines, table, "finds", finds)
-    return _joined(lines, end, want)
-
-
-def edited_runner(text: str, project: str, runner: str) -> str:
-    """The same for what runs a project's agents."""
-    if "\r\n" in text and text.count("\r\n") == text.count("\n"):
-        return edited_runner(text.replace("\r\n", "\n"), project, runner).replace("\n", "\r\n")
-    want = copy.deepcopy(tomllib.loads(text))
-    own = want["projects"][project]
-    own.pop("runner", None)
-    value = None if runner == Project.runner else runner
-    if value:
-        own["runner"] = value
-    lines = text.split("\n")
-    end = lines.pop() if lines[-1] == "" else None
-    _put(lines, ("projects", project), "runner", value)
     return _joined(lines, end, want)
 
 

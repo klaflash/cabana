@@ -45,9 +45,6 @@ prefix_rule(pattern=["git", "push"], decision="forbidden", justification="cabana
 prefix_rule(pattern=["gh", "pr", ["create", "merge"]], decision="forbidden", justification="cabana does this.")
 prefix_rule(pattern=["glab", "mr", ["create", "merge"]], decision="forbidden", justification="cabana does this.")
 """
-# `ao` starts a Codex chat in fast mode, but resumes it without. Codex then takes this instead.
-CODEX_CONFIG = ".codex/config.toml"
-CODEX_FAST = '# Written by cabana.\nservice_tier = "fast"\n'
 # Environment of every agent chat: Git sends each push to an address that does not exist, however
 # the command is written. A remote with its own pushurl is not covered.
 NO_PUSH = {
@@ -129,16 +126,6 @@ def _codex_rules(tree: Path) -> bool:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(CODEX)
     return True
-
-
-def keep_fast(tree: Path) -> None:
-    """Keep the Codex chat in this worktree fast after a resume. A file of the project's own stays."""
-    path = tree / CODEX_CONFIG
-    if path.exists():
-        return
-    _hide(tree, CODEX_CONFIG)
-    path.parent.mkdir(exist_ok=True)
-    path.write_text(CODEX_FAST)
 
 
 def _hide(tree: Path, name: str) -> None:

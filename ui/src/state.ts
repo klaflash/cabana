@@ -4,7 +4,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { toast } from 'sonner';
-import { type Added, type Asking, type Detail, elsewhere, get, type Model, type Item, type Lead, listen, type Past, type Runner, type ServerState, type Settings, type Setup, post as call, send, type Task, upload } from '@/api';
+import { type Added, type Asking, type Detail, elsewhere, get, type Model, type Item, type Lead, listen, type Past, type ServerState, type Settings, type Setup, post as call, send, type Task, upload } from '@/api';
 import { REACTIONS, type Reaction } from '@/components/robot';
 import { filesIn, isOver, labelOf } from '@/format';
 import type { Spoken } from '@/spoken';
@@ -545,8 +545,8 @@ export const files = {
 export const saveModels = (all: { agent: string; models: Record<string, Setup['models']>; quick: Record<string, string>; cloud?: Settings['cloud'] }) =>
   post('settings', '/api/settings', all, 'Saved');
 /** Without a setup, the project goes back to what all projects use. */
-export const saveProject = (project: string, setup: Setup | null, runner: Runner) =>
-  post('settings', '/api/settings/project', { project, ...setup, runner }, 'Saved');
+export const saveProject = (project: string, setup: Setup | null) =>
+  post('settings', '/api/settings/project', { project, ...setup }, 'Saved');
 /** Ends the warning that a plan has no usage left for this model, until it happens again. */
 export const dismissLimit = ({ agent, model }: Lead) => post('limit', '/api/limits/dismiss', { agent, model });
 /** Whether routine pushes merge without asking. Without a project, in all of them. */

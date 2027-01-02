@@ -12,8 +12,7 @@ from test_push import remote, request, tree  # noqa: F401
 from cabana import prompts
 from cabana.config import CabanaError
 from cabana.ops import SEND_BYTES, Ops
-from cabana.runner.ao import AoRunner
-from cabana.runner.base import RunnerError, SessionLost, SessionStatus, Subagent
+from cabana.runner.base import RunnerError, SessionStatus, Subagent
 from cabana.store import Store
 from cabana.web.app import view
 
@@ -167,7 +166,7 @@ def test_what_is_due_up_to_a_message(ops, started):
     assert "n" not in [m["body"] for m in store.notes(started)]
 
 
-def test_no_more_goes_out_at_once_than_ao_takes(ops, started, sup):
+def test_no_more_goes_out_at_once_than_fits(ops, started, sup):
     ops.stop(started)
     for n in range(3):
         ops.store.add_message(started, "answer", f"{n}" + "é" * 900)  # two bytes each
@@ -349,45 +348,6 @@ def refusal(code):
     e = RunnerError(code)
     e.code = code
     return e
-
-
-@pytest.mark.parametrize(
-    ("harness", "code", "loaded", "exits"),
-    [
-        ("cursor", None, True, False),
-        ("claude-code", None, True, True),
-        ("claude-code", "CHAT_NO_ACTIVE_TURN", True, True),  # a command may still run
-        ("claude-code", "CHAT_CONTROLLER_NOT_READY", False, False),
-        ("codex", None, True, True),
-    ],
-)
-def test_interrupting_an_ao_chat(ops, monkeypatch, harness, code, loaded, exits):
-    calls = []
-
-    def ao(self, *args, timeout=60):
-        calls.append(args[1:3])
-        if args[1] == "interrupt" and code:
-            raise refusal(code)
-        if args[0] == "subagent":
-            left = {"parentSessionId": "x", "state": "working"}
-            done = {"id": "old", "parentSessionId": "x", "state": "done"}
-            others = {"id": "other", "parentSessionId": "y", "state": "working"}
-            return {"data": [{"id": "gone"} | left, {"id": "a1"} | left, done, others]}
-        if args[1:] == ("exit-agent", "gone"):
-            raise SessionLost("gone")
-        return {"data": [{"id": "x", "harness": harness}]}
-
-    monkeypatch.setattr(AoRunner, "_ao", ao)
-    assert AoRunner(ops.cfg).interrupt("x") is loaded
-    ended = [rid for what, rid in calls if what == "exit-agent"]
-    assert ended == (["x", "gone", "a1"] if exits else [])
-
-
-def test_an_interrupt_that_ao_refuses_raises(ops, monkeypatch):
-    for error in (refusal("SOMETHING_ELSE"), SessionLost("gone")):
-        monkeypatch.setattr(AoRunner, "_ao", lambda *a, e=error, **kw: (_ for _ in ()).throw(e))
-        with pytest.raises(type(error)):
-            AoRunner(ops.cfg).interrupt("x")
 
 
 # the agent's side

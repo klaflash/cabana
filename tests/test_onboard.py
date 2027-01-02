@@ -15,6 +15,7 @@ from server import CATALOG, new_computer
 from cabana import cli, config, onboard, projects
 from cabana.config import CabanaError, Project
 from cabana.ops import Ops
+from cabana.runner import adapters
 from cabana.store import Store
 from cabana.supervisor import Supervisor
 from cabana.web.app import create_app
@@ -76,9 +77,20 @@ def test_an_agent_is_installed_logged_in_and_chosen(cfg, runner, jobs, fakes):
     assert ended(jobs, "claude-code") == ""
     now = onboard.state(cfg, runner)
     assert (now["agent"], now["unknown_models"]) == ("claude-code", [])
+    assert adapters.program(cfg.home, "claude-agent-acp").exists()
     # Nothing is left that would make cabana look for Cursor.
     assert cfg.now.models_on("cursor") is None and cfg.now.models == config.STANDARD["claude-code"]
     assert cfg.now.standard("", "quick")["agent"] == "claude-code"
+
+
+def test_an_agent_without_node_is_not_ready(cfg, jobs, fakes):
+    """Claude Code does not need Node itself, so it is often there without it."""
+    (fakes / "spare/claude").rename(fakes / "bin/claude")
+    (fakes / "claude").touch()
+    assert onboard.agent_state("claude-code") == "missing"
+    jobs.agent("claude-code")
+    assert ended(jobs, "claude-code") == ""
+    assert onboard.agent_state("claude-code") == "ready" and (fakes / "bin/node").exists()
 
 
 def test_a_failed_login_says_why_and_chooses_nothing(cfg, jobs):
@@ -108,7 +120,7 @@ def test_a_login_holds_off_an_update(cfg, jobs):
 
 
 def test_with_a_project_the_agent_stays(cfg, jobs, fakes, tmp_path):
-    config.append_project(cfg.home, Project("app", tmp_path, "app"))
+    config.append_project(cfg.home, Project("app", tmp_path))
     cfg.reload()
     (fakes / "go").touch()
     jobs.agent("claude-code")
@@ -207,14 +219,6 @@ def test_the_page_reaches_all_of_it(cfg, runner, fakes):
     assert web.post("/api/setup/cancel/nope").status_code == 200
 
 
-def test_the_orchestrator_app_opens(fakes):
-    onboard.open_orchestrator()
-    assert (fakes / "opened").read_text() == "-a Agent Orchestrator\n"
-    (fakes / "bin/open").write_text("#!/bin/sh\nexit 1\n")
-    with pytest.raises(CabanaError, match="Look for it in Applications"):
-        onboard.open_orchestrator()
-
-
 def test_doctor_leaves_the_rest_to_the_page(cfg, monkeypatch, capsys):
     monkeypatch.setattr(cli.service, "loaded", lambda: False)
     cli.doctor(cfg)
@@ -222,7 +226,6 @@ def test_doctor_leaves_the_rest_to_the_page(cfg, monkeypatch, capsys):
     assert "todo  an agent (choose one on the page)" in said and "cursor-agent" not in said
 
 
-@pytest.mark.parametrize("name", ["ao", "cursor-agent"])
 @pytest.mark.parametrize(
     ("script", "line"),
     [
@@ -232,12 +235,11 @@ def test_doctor_leaves_the_rest_to_the_page(cfg, monkeypatch, capsys):
         ("exit 1", "FAIL  {} printed no version (last tested: 1.2.3)\n"),
     ],
 )
-def test_doctor_only_notes_another_version(cfg, fakes, monkeypatch, capsys, name, script, line):
+def test_doctor_only_notes_another_version(cfg, fakes, monkeypatch, capsys, script, line):
     monkeypatch.setattr(cli.service, "loaded", lambda: False)
-    monkeypatch.setattr(cli.tomllib, "loads", lambda _: {"ao": "1.2.3", "cursor-agent": "1.2.3"})
-    for tool, arg in (("ao", "version"), ("cursor-agent", "--version")):
-        path = fakes / "bin" / tool
-        path.write_text(f'#!/bin/sh\n[ "$1" != {arg} ] || {{ {script}; }}\n')
-        path.chmod(0o755)
+    monkeypatch.setattr(cli.tomllib, "loads", lambda _: {"cursor-agent": "1.2.3"})
+    path = fakes / "bin/cursor-agent"
+    path.write_text(f'#!/bin/sh\n[ "$1" != --version ] || {{ {script}; }}\n')
+    path.chmod(0o755)
     cli.doctor(cfg)
-    assert line.format(name) in capsys.readouterr().out
+    assert line.format("cursor-agent") in capsys.readouterr().out

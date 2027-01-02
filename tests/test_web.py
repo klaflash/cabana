@@ -1,12 +1,10 @@
 import json
 import sqlite3
-import threading
 from dataclasses import replace
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 from fastapi.testclient import TestClient
-from test_cabana import FIXTURES, ao, question  # noqa: F401
+from test_cabana import question
 
 from cabana import config
 from cabana.config import CabanaError
@@ -35,7 +33,7 @@ def test_question_round_trip_in_the_browser(ops, task, sup, web):
     ops.reply(q, "**Because.**")
     [item] = view(ops, sup)["items"]
     assert item["waiting"] is None and item["name"] == "Login"
-    assert item["chat_url"] == "ao://sessions/app/s1"
+    assert item["chat_url"] is None
     assert "<strong>Because.</strong>" in item["thread"][1]["html"]
     r = web.post(f"/api/items/{q}/answer", json={"option": "b", "text": "but small"})
     assert r.json()["items"] == []
@@ -126,14 +124,14 @@ def test_undelivered_answer_and_outage_are_shown(ops, task, sup):
     ops.start(task)
     ops.answer(ops.ask(task, question()), "a")
     ops.runner.lost.add("s1")
-    ops.runner.start = lambda *a: (_ for _ in ()).throw(CabanaError("no ao"))
+    ops.runner.start = lambda *a: (_ for _ in ()).throw(CabanaError("no runner"))
     sup.tick()
-    assert view(ops, sup)["undelivered"][0]["error"] == "no ao"
+    assert view(ops, sup)["undelivered"][0]["error"] == "no runner"
     ops.runner.down = True
     with pytest.raises(CabanaError):
         sup.tick()
     state = view(ops, sup)["runner"]
-    assert state["error"] == "ao is down" and state["checked_at"]
+    assert state["error"] == "the runner is down" and state["checked_at"]
 
 
 # short names
@@ -257,7 +255,7 @@ def test_task_status_follows_the_task(ops, task, sup):
     ops.answer(q, "a")
     assert status(ops, sup, task) == ("working", "Sending")
     ops.runner.down = True
-    ops.store.set("message", ops.store.pending()[0]["id"], error="ao is down")
+    ops.store.set("message", ops.store.pending()[0]["id"], error="the runner is down")
     assert status(ops, sup, task) == ("undelivered", "Not delivered, retrying")
     ops.runner.down = False
     ops.store.db.execute("UPDATE message SET delivered_at = 'x'")
@@ -355,14 +353,6 @@ def test_failing_subagent_list_does_not_block_answers(ops, task, sup):
     ops.runner.subagents = lambda: (_ for _ in ()).throw(CabanaError("no such command"))
     sup.tick()
     assert len(ops.runner.sent) == 1
-
-
-def test_real_subagent_output(ao):  # noqa: F811
-    [a] = ao("subagent_ls_working").subagents()
-    assert (a.parent, a.name, a.state) == ("myapp-10", "Researcher: count scripts", "working")
-    assert (a.model, a.started_at) == ("grok-4.7-high", "2026-12-24T21:20:24.224292Z")
-    [a] = ao("subagent_ls_done").subagents()
-    assert (a.model, a.active_at) == ("claude-opus-5-6@medium", "2026-12-24T21:32:28.72502Z")
 
 
 def test_task_page_actions(ops, web, sup):
@@ -759,34 +749,8 @@ def test_failing_costs_keep_the_last_ones_and_do_not_block_answers(ops, task, su
     ops.runner.spent = {"s1": Cost(1, True)}
     sup.tick()
     ops.answer(ops.ask(task, question()), "a")
-    ops.runner.costs = lambda: (_ for _ in ()).throw(RunnerError("ao usage: gone"))
+    ops.runner.costs = lambda: (_ for _ in ()).throw(RunnerError("usage: gone"))
     sup.tick()
     sup.tick()
     assert len(ops.runner.sent) == 1 and sup.costs == {"s1": Cost(1, True)}
-    assert capsys.readouterr().err.count("ao usage: gone") == 1
-
-
-def test_real_costs(ao, monkeypatch):  # noqa: F811
-    reply = {"body": (FIXTURES / "usage_sessions.json").read_bytes()}
-
-    class Usage(BaseHTTPRequestHandler):
-        def do_GET(self):
-            self.send_response(200 if self.path == "/api/v1/usage/sessions" else 404)
-            self.end_headers()
-            self.wfile.write(reply["body"])
-
-        def log_message(self, *args): ...
-
-    runner = ao("subagent_ls_done")
-    with ThreadingHTTPServer(("127.0.0.1", 0), Usage) as server:
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        monkeypatch.setattr(runner, "_ao", lambda *args: {"port": server.server_port})
-        monkeypatch.setenv("http_proxy", "http://127.0.0.1:9")  # must not be used
-        assert runner.costs() == {"myapp-10": Cost(1.1437756, True), "myapp-12": Cost(0.5, False)}
-        for body in (b"<html>", b"[]", b'{"sessions": null}'):
-            reply["body"] = body
-            with pytest.raises(RunnerError, match="ao usage"):
-                runner.costs()
-        server.shutdown()
-    with pytest.raises(RunnerError, match="ao usage"):
-        runner.costs()  # nothing listens there now
+    assert capsys.readouterr().err.count("usage: gone") == 1

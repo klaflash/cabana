@@ -25,7 +25,6 @@ install() { # command, then what Homebrew calls it
 }
 install uv uv
 install terminal-notifier terminal-notifier
-install ao --cask agent-orchestrator
 
 # setup.sh stops if this folder is not on PATH, which only a new terminal would pick up.
 tools=$(uv tool dir --bin)

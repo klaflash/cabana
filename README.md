@@ -19,9 +19,8 @@ Do not clone into Desktop, Documents or Downloads: macOS keeps login services ou
 Left to you:
 
 - To get `cabana` as an app in the Dock, open its page in Safari and pick File > Add to Dock.
-- In the Orchestrator app's settings, turn off "Share usage analytics" (General) and "Automatic updates" (Updates). The setup page has a button that opens the app.
 - Once `cabana` is running, press ⌘K, type `/guide` and press Enter to see how it works. `/setup` opens the setup page again.
-- Homebrew installs the newest versions. If the check notes that another version of `ao` or `cursor-agent` was last tested, yours is untested but may work.
+- Homebrew installs the newest versions. If the check notes that another version of `cursor-agent` was last tested, yours is untested but may work.
 
 ## Tasks in the cloud
 

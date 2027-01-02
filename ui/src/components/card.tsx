@@ -87,15 +87,9 @@ function Acts({ item: i, page }: { item: Asked; page: boolean }) {
   );
   // The task page has this link at the top.
   const chat = !page && i.chat_url && (
-    i.cloud ? (
-      <External className={link} href={i.chat_url}>
-        Open in {ui.server?.cloud_agent.label}
-      </External>
-    ) : (
-      <a className={link} href={i.chat_url}>
-        Open in Orchestrator
-      </a>
-    )
+    <External className={link} href={i.chat_url}>
+      Open in {ui.server?.cloud_agent.label}
+    </External>
   );
   const resume = i.has_chat && main(i.pipeline || i.conflict ? 'Ask agent to fix' : 'Resume', () => act.resume(i));
   const dismiss = () => plain('Dismiss', () => act.dismiss(i));

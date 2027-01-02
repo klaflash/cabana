@@ -410,7 +410,7 @@ def test_requested_changes_reach_the_agent(ops, task, tree, sup):
 def test_agent_cannot_approve(ops, task, tree, monkeypatch):
     q = ops.request_push(task, request())
     monkeypatch.setenv("CABANA_HOME", str(ops.cfg.home))
-    monkeypatch.setenv("AO_SESSION_ID", "s1")
+    monkeypatch.setenv("CABANA_CHAT_ID", "s1")
     with pytest.raises(CabanaError, match="for the user"):
         cli.run(cli.parser().parse_args(["approve", f"Q{q}"]))
 
@@ -468,9 +468,9 @@ def test_older_chat_restarts_once_to_pick_up_the_block(ops, task, tree):
 def test_outage_while_restarting_keeps_the_message(ops, task, tree, sup):
     q = ops.request_push(task, request())
     ops.answer(q, "Rename it")
-    ops.runner.resume = lambda rid: (_ for _ in ()).throw(RunnerError("ao is down"))
+    ops.runner.resume = lambda rid: (_ for _ in ()).throw(RunnerError("the runner is down"))
     sup.tick()
-    assert ops.store.pending()[0]["error"] == "ao is down"
+    assert ops.store.pending()[0]["error"] == "the runner is down"
 
 
 @pytest.mark.parametrize(("steps", "auto"), [(None, True), ("Apply the migration.", False)])
@@ -534,7 +534,7 @@ def test_reply_can_add_a_new_picture_each_time(ops, task, tree, sup, tmp_path):
 
 @pytest.fixture
 def merged(ops, task, tree, remote, host, repo):
-    """The task's pull request was merged, and `ao` removed its worktree."""
+    """The task's pull request was merged, and its worktree is gone."""
     ops.approve(ops.request_push(task, request()))
     ops.store.set("task", task, pr=json.dumps({"state": "merged", "checks": "passed"}))
     sh("git", "worktree", "remove", "--force", str(tree), cwd=repo)
@@ -613,7 +613,7 @@ def test_cancel_keeps_what_is_saved_nowhere_else(ops, task, tree, remote, repo, 
     assert tree.exists() and has(branch, repo)
     assert ops.runner.sessions["s1"] is SessionStatus.STOPPED
     detail = view(ops, sup, task)["detail"]
-    assert branch in detail["kept"] and detail["chat_url"]
+    assert branch in detail["kept"] and detail["chat_path"]
     assert why == "elsewhere" or str(tree) in detail["kept"]
     assert ops.store.task(task)["cancelled"]
 
@@ -662,9 +662,10 @@ def test_a_branch_that_cannot_be_deleted_does_not_reopen_the_task(
 
 @pytest.fixture
 def in_use(ops, task, merged, remote, repo, tmp_path):
-    """The task is done, but `ao` has not removed its folder yet."""
+    """The task ran in the cloud and is done, but you have its branch in a folder."""
     sh("git", "worktree", "add", str(tmp_path / "still-here"), merged, cwd=repo)
     ops.done(task)
+    ops.store.set("task", task, cloud=1)
     assert has(merged, repo) and not has(merged, remote)
     ops.clear_branches()
     assert has(merged, repo) and ops.store.events(task, "branch") == []
@@ -694,7 +695,13 @@ def test_a_branch_whose_folder_has_changes_is_given_up(ops, task, in_use, repo, 
     assert has(in_use, repo) and "still there" in e["body"]
 
 
-def test_a_folder_that_the_runner_leaves_is_removed_later(ops, task, in_use, repo, tmp_path):
+def test_the_folder_of_a_chat_on_this_computer_goes_at_once(ops, task, in_use, repo, tmp_path):
+    ops.store.set("task", task, cloud=0)
+    ops.clear_branches()
+    assert not has(in_use, repo) and not (tmp_path / "still-here").exists()
+
+
+def test_a_folder_of_a_cloud_task_is_removed_later(ops, task, in_use, repo, tmp_path):
     ops.store.db.execute("UPDATE event SET created_at = '2026-01-01T00:00:00+00:00'")
     ops.clear_branches()
     [e] = ops.store.events(task, "branch")

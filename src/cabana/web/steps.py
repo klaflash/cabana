@@ -83,7 +83,7 @@ def loops_of(flow: Workflow) -> dict[int, dict]:
 
 def progress(agent: dict) -> str:
     """The state of a sub-agent's step. In a closed chat the runner no longer says how it ended."""
-    known = {"working": "now", "needs_input": "now", "done": "done"}
+    known = {"working": "now", "done": "done"}
     known |= {"stopped": "failed", "failed": "failed", "cancelled": "cancelled"}
     return known.get(agent["state"]) or ("done" if agent["done_at"] else "now")
 

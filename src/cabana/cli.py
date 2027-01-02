@@ -5,7 +5,6 @@ import shutil
 import subprocess
 import sys
 import tomllib
-from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
@@ -17,6 +16,7 @@ from cabana import (
     forge,
     local,
     notify,
+    onboard,
     projects,
     prompts,
     questions,
@@ -31,12 +31,9 @@ from cabana import (
 from cabana.config import CabanaError
 from cabana.ops import Ops
 from cabana.runner import adapters, chats
-from cabana.runner.acp import ADAPTED
-from cabana.runner.base import Runner, runner_of
-from cabana.runner.both import BothRunners
+from cabana.runner.acp import ADAPTED, AcpRunner
 from cabana.store import Store, parse_id, parse_part, testing
 from cabana.supervisor import serve
-from cabana.worktree import block_push
 
 HUMAN_ONLY = {
     "start",
@@ -148,7 +145,6 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--base", default="main")
     c.add_argument("--forge", choices=["github", "gitlab"], help="without it, read from origin")
     c.add_argument("--forge-host", help="without it, read from origin")
-    c.add_argument("--runner", choices=["ao", "acp"], default="ao", help="what runs its agents")
     for f in ("--test", "--lint", "--setup"):
         c.add_argument(f, action="append", default=[], help="command, repeatable")
     cmd("serve", "run the UI, deliver answers and watch chats")
@@ -190,7 +186,6 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("project")
     c.add_argument("other")
     c.add_argument("how", help="an environment variable, or a few words")
-    cmd("worktree-setup", "ao: stop agents in this worktree from pushing")
     cmd("done-step", "agent: finished with nothing to push or merge, summary on stdin", "task")
     return p
 
@@ -203,9 +198,8 @@ def list_chats(cfg: config.Config, store: Store, task_id: int) -> None:
     known, own = chats.read(cfg.home), False
     for s in sessions:
         rid = s["runner_id"]
-        if store.task(task_id)["cloud"] or runner_of(rid) != "acp":
-            place = "Cursor's cloud" if store.task(task_id)["cloud"] else "Orchestrator"
-            print(f"{rid} ({s['model']}): in {place}, not in files")
+        if store.task(task_id)["cloud"]:
+            print(f"{rid} ({s['model']}): in Cursor's cloud, not in files")
             continue
         for id_, m in known.items():
             if rid in (id_, m.get("parent")):
@@ -424,14 +418,13 @@ def project_here(cfg: config.Config) -> str:
     return found[0]
 
 
-def add_project(cfg: config.Config, runner: Runner, a) -> None:
+def add_project(cfg: config.Config, a) -> None:
     path = a.path.expanduser().absolute()
     projects.add(
-        *(cfg, runner, path, a.name, a.base, a.forge, a.forge_host),
+        *(cfg, path, a.name, a.base, a.forge, a.forge_host),
         test=a.test,
         lint=a.lint,
         setup=a.setup,
-        runs_on=a.runner,
     )
     print(f"Added {a.name}.")
 
@@ -450,8 +443,8 @@ def list_workflows(cfg: config.Config) -> None:
 
 
 def needed_adapters(cfg: config.Config) -> list[str]:
-    """Those for the projects' own agents, without Orchestrator. Others come with their first task."""
-    used = {cfg.harness_for(p.name) for p in cfg.projects.values() if p.runner == "acp"}
+    """Those for the projects' own agents. Others come with their first task."""
+    used = {cfg.harness_for(p.name) for p in cfg.projects.values()}
     return [kind.ADAPTER for agent, kind in ADAPTED.items() if agent in used]
 
 
@@ -478,12 +471,6 @@ def sync(cfg: config.Config) -> None:
             print(e, file=sys.stderr)
     for path in adapters.prune(cfg.home, [kind.ADAPTER for kind in ADAPTED.values()]):
         print(f"Deleted {path.name}, an old version")
-    for p in cfg.projects.values():
-        try:
-            BothRunners(cfg).register(replace(p, harness=cfg.harness_for(p.name)))
-        except CabanaError as e:
-            raise CabanaError(forge.without_logins(str(e))) from None
-        print(f"Applied settings to {p.name}")
 
 
 def notifier() -> None:
@@ -519,13 +506,12 @@ def doctor(cfg: config.Config) -> bool:
     if new and cursor and not shutil.which("cursor-agent"):
         check(False, "an agent (choose one on the page)", later=True)
         cursor = False
-    # Both update often, so another version than the tested one is only worth a note.
-    versions = [("ao", "version"), *([("cursor-agent", "--version")] if cursor else [])]
-    for tool, arg in versions:
-        found = run(tool, arg).strip()
-        note = "" if found.startswith(pinned[tool]) else f" (last tested: {pinned[tool]})"
+    # It updates often, so another version than the tested one is only worth a note.
+    if cursor:
+        found, tested = run("cursor-agent", "--version").strip(), pinned["cursor-agent"]
+        note = "" if found.startswith(tested) else f" (last tested: {tested})"
         works = re.match(r"\d+(\.\d+)+", found) is not None
-        check(works, f"{tool} {found[:40] or 'printed no version'}{note}")
+        check(works, f"cursor-agent {found[:40] or 'printed no version'}{note}")
     for name in needed_adapters(cfg):
         there = adapters.program(cfg.home, name).exists()
         check(there, f"{name} {adapters.pinned(name)} (cabana sync)")
@@ -549,21 +535,9 @@ def doctor(cfg: config.Config) -> bool:
         quick = cfg.quick["cursor"]
         check(quick in listed, f"quick model {quick}", later=new)
     if used := {cfg.harness, *cfg.agents, *(cfg.harness_for(p) for p in cfg.projects)} - {"cursor"}:
-        try:  # these agents have no model list to check against
-            agents = {
-                a["id"]: a for a in json.loads(run("ao", "agent", "ls", "--json"))["supported"]
-            }
-        except (ValueError, KeyError, TypeError):
-            agents = {}
-        for h in sorted(used):
-            status = agents.get(h, {}).get("authStatus")
-            # "configured" means ao found a login but has not verified it.
-            unsure = "login not verified, " if status == "configured" else ""
-            check(
-                status in ("authorized", "configured"),
-                f"{h} is installed and logged in ({unsure}its model names are not checked)",
-                later=new,
-            )
+        for h in sorted(used):  # the page checks their models
+            works = h in onboard.TOOLS and onboard.agent_state(h) == "ready"
+            check(works, f"{h} is installed and logged in, with Node", later=new)
     check(shutil.which("cabana") is not None, "cabana is on PATH")
     for name in ("cabana-protocol", "cabana-feature", "save", "workflow"):
         for root in (".agents", ".claude"):
@@ -574,9 +548,9 @@ def doctor(cfg: config.Config) -> bool:
             check(False, problem)
     for p in cfg.projects.values():
         check(p.path.is_dir(), f"project {p.name} at {p.path}")
-        if p.runner == "acp" and cursor and cfg.harness_for(p.name) == "cursor":
+        if cursor and cfg.harness_for(p.name) == "cursor":
             works = "ACP" in run("cursor-agent", "acp", "--help")
-            check(works, f"{p.name} can run without Orchestrator (cursor-agent acp)")
+            check(works, f"{p.name} can run its agents (cursor-agent acp)")
         try:
             alone = p.path.is_dir() and local.no_remote(p.path)
         except CabanaError:
@@ -630,7 +604,7 @@ def run(a) -> None:
         raise CabanaError(f"`cabana {a.cmd}` is for the user, not an agent.")
     cfg = config.load()
     store = Store(cfg.home / "cabana.db")
-    ops = Ops(cfg, store, BothRunners(cfg))
+    ops = Ops(cfg, store, AcpRunner(cfg))
     match a.cmd:
         case "new":
             if a.repeat and not a.at:
@@ -738,12 +712,9 @@ def run(a) -> None:
         case "merge":
             ops.merge(T(a.task))
             print("Merged. The task finishes when the pipeline passes.")
-        case "worktree-setup":
-            block_push(Path.cwd())
         case "project":
-            add_project(cfg, ops.runner, a)
+            add_project(cfg, a)
         case "serve":
-            ops.runner.log = True
             serve(ops)
         case "open":
             notify.open_item(Q(a.item), cfg.port)
@@ -811,9 +782,8 @@ def agent(store: Store, ops: Ops, a) -> None:
             raise CabanaError(f"This chat belongs to T{own['task_id']}, not T{task_id}.")
     if a.cmd == "ask":
         item_id = ops.ask(task_id, sys.stdin.read())
-        shown = ops.show(item_id) if runner_id else ""
         print(point_lines(store, store.item(item_id)))
-        print(f"Asked Q{item_id}.{shown} End your turn now.")
+        print(f"Asked Q{item_id}. End your turn now.")
     elif a.cmd == "request-push":
         item_id = ops.request_push(task_id, sys.stdin.read())
         tested = testing(store.item(item_id))

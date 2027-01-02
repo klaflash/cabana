@@ -56,7 +56,7 @@ function Banners() {
       )}
       {server.update.error && <Banner title="Cabana is not up to date.">{server.update.error}</Banner>}
       {error && (
-        <Banner title={error.startsWith('cabana') ? 'Agents unreachable.' : 'Orchestrator unreachable.'}>{`${reached}Answers are saved and sent later. ${error}`}</Banner>
+        <Banner title="Agents unreachable.">{`${reached}Answers are saved and sent later. ${error}`}</Banner>
       )}
       {server.undelivered.map((u, n) => (
         <Banner key={n} title={`Not delivered to ${u.name}, retrying.`}>

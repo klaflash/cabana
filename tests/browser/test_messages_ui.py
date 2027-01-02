@@ -110,7 +110,7 @@ def test_unsend_puts_the_message_after_your_draft(w, ui):  # noqa: F811
 def test_a_too_late_unsend_offers_to_stop_the_agent(w, ui):  # noqa: F811
     t = busy(w)
     w.ops.note(t, "Use tabs")
-    w.store.db.execute("UPDATE message SET tried_at = 'x', error = 'ao is down'")
+    w.store.db.execute("UPDATE message SET tried_at = 'x', error = 'the runner is down'")
     page = ui(f"#task/{t}")
     expect(page.get_by_role("main").get_by_text("Not delivered, retrying")).to_have_count(2)
     button(page, "Unsend").click()

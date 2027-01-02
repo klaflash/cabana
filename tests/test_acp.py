@@ -15,15 +15,14 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from conftest import FakeRunner, sh
+from conftest import sh
 
-from cabana import cli, config, projects, takeover
+from cabana import cli, config, takeover
 from cabana.config import CabanaError, Config, Project, Settings
 from cabana.ops import Ops
 from cabana.runner import adapters, chats, codex, cursor, host, processes
 from cabana.runner.acp import AcpRunner
 from cabana.runner.base import Model, RunnerError, SessionLost, SessionStatus, Tail
-from cabana.runner.both import BothRunners
 from cabana.store import Store
 from cabana.supervisor import Supervisor
 from cabana.web.app import doing_line
@@ -87,12 +86,12 @@ def end_host(home) -> None:
 
 @pytest.fixture
 def app(repo):
-    return Project("app", repo, "app", harness="cursor", models=MODELS, runner="acp")
+    return Project("app", repo, harness="cursor", models=MODELS)
 
 
 @pytest.fixture
 def cfg(home, app):
-    return Config(home, Settings("cursor", "chat", "auto", MODELS, {"app": app}))
+    return Config(home, Settings("cursor", MODELS, {"app": app}))
 
 
 @pytest.fixture
@@ -131,7 +130,6 @@ def test_a_chat_is_stored_for_agents(acp, home, lead, app):
     full = json.loads((folder(home, lead) / "tools" / "0001.json").read_text())
     assert full["output"]["stdout"] == "done\n"
     assert acp.tail(lead) == Tail("hello\n\none\n\ntwo")
-    assert acp.url(app, lead) is None
 
 
 def test_only_the_user_can_read_it(home, lead):
@@ -144,7 +142,7 @@ def test_only_the_user_can_read_it(home, lead):
 
 
 def test_what_the_agent_gets(acp, home, lead, app, monkeypatch):
-    acp.send(lead, "env CABANA_CHAT_ID\nenv AO_SESSION_ID\nenv GIT_CONFIG_KEY_0\nask")
+    acp.send(lead, "env CABANA_CHAT_ID\nenv CABANA_CHAT_ID\nenv GIT_CONFIG_KEY_0\nask")
     until(lambda: "allow_once" in "".join(said(home, lead)))
     text = "".join(said(home, lead))
     assert f"CABANA_CHAT_ID={lead}" in text and "pushInsteadOf" in text
@@ -155,11 +153,9 @@ def test_what_the_agent_gets(acp, home, lead, app, monkeypatch):
 
 
 def test_the_host_forgets_the_chat_that_started_it(acp, home, app, monkeypatch):
-    monkeypatch.setenv("AO_SESSION_ID", "other")
     monkeypatch.setenv("CABANA_CHAT_ID", "acp-other")
-    id_ = acp.start(app, "x", "env AO_SESSION_ID\nenv CABANA_CHAT_ID", "big-1-low", "b")
+    id_ = acp.start(app, "x", "env CABANA_CHAT_ID", "big-1-low", "b")
     until(lambda: said(home, id_))
-    assert "AO_SESSION_ID=None" in said(home, id_)[0]
     assert f"CABANA_CHAT_ID={id_}" in said(home, id_)[0]
 
 
@@ -519,13 +515,12 @@ def test_the_models_of_claude_code(both, claude_app):
     ]
 
 
-def test_a_task_on_claude_code_runs_without_orchestrator(both, claude_app):
+def test_a_task_on_claude_code(both, claude_app):
     task = both.store.new_task("One", "app", name="One")
     both.store.set("task", task, lead_agent="claude-code")
     both.start(task)
     s = both.store.session(task)
     assert s["runner_id"].startswith("acp-") and s["agent"] == "claude-code"
-    assert both.runner.by["ao"].started == []
     both.stop(task)
     assert both.runner.status_of(s["runner_id"]) is STOPPED
 
@@ -683,11 +678,10 @@ def test_codex_gets_nothing_of_the_chat_that_started_the_host(codex_app, home):
     assert json.loads(env["CODEX_CONFIG"]) == {"model": "gpt-6-luna"}  # your own effort counts
 
 
-# beside Orchestrator
+# whole tasks
 @pytest.fixture
 def both(cfg):
-    ops = Ops(cfg, Store(cfg.home / "cabana.db"), BothRunners(cfg, ao=FakeRunner()))
-    return ops
+    return Ops(cfg, Store(cfg.home / "cabana.db"), AcpRunner(cfg))
 
 
 def test_a_task_runs_from_start_to_done(both, home, capsys):
@@ -723,88 +717,13 @@ def test_a_local_merge_clears_its_folder(both, app):
     assert both.store.events(task, "branch")[-1]["body"] == f"{branch} was deleted here"
 
 
-def test_one_runner_down_leaves_the_other(both, home):
-    ao, acp_task = both.runner.by["ao"], both.store.new_task("One", "app", name="One")
-    both.start(acp_task)
-    ao_task = both.store.new_task("Two", "app", name="Two")
-    rid = ao.start(both.cfg.project("app"), "Two", "x", "m", "b")
-    both.store.add_session(ao_task, rid, "m", "cursor")
-    both.store.set("session", both.store.session(ao_task)["id"], status="working")
-    both.store.add_message(ao_task, "answer", "wait")
-    ao.down = True
-    sup = Supervisor(both)
-    for _ in range(6):
-        sup.tick()
-    assert sup.error == "ao is down"
-    assert both.store.session(ao_task)["status"] == "working"
-    assert both.store.session(ao_task)["runner_id"] == rid
-    assert both.store.pending(ao_task)[0]["error"] is None
-    assert both.store.session(acp_task)["status"] in ("idle", "working")
-    with pytest.raises(RunnerError):
-        both.runner.status_of(rid)
-
-
-def test_a_started_task_keeps_its_runner(both, app):
-    task = both.store.new_task("One", "app", name="One")
-    both.start(task)
-    now = both.cfg.now
-    both.cfg.now = replace(now, projects={"app": replace(now.projects["app"], runner="ao")})
-    assert both._setup(both.store.task(task)).runner == "acp"
-    new = both.store.new_task("Two", "app", name="Two")
-    assert both._setup(both.store.task(new)).runner == "ao"
-
-
-@pytest.mark.parametrize("agent", ["claude-code", "codex"])
-def test_another_agent_also_runs_without_orchestrator(both, agent):
-    task = both.store.new_task("One", "app", name="One")
-    both.store.set("task", task, lead_agent=agent)
-    assert both._setup(both.store.task(task)).runner == "acp"
-
-
-def test_another_agent_makes_the_project_known_to_orchestrator(both):
-    ao = both.runner.by["ao"]
-    project = both.cfg.now.projects["app"]
-    assert both.runner.register(project) == "" and ao.registered == []
-    codex = replace(project, runner="ao", harness="codex", runner_project="")
-    both.runner.start(codex, "One", "x", "m", "b")
-    assert ao.registered == [("repo", "codex")] and len(ao.started) == 1
-
-
-def test_a_project_on_orchestrator_is_not_registered_at_each_start(both):
-    ao, now = both.runner.by["ao"], both.cfg.now
-    known = replace(now.projects["app"], runner="ao", runner_project="app")
-    both.cfg.now = replace(now, projects={"app": known})
-    both.runner.start(known, "One", "x", "m", "b")
-    assert ao.registered == []
-
-
-def test_a_project_is_added_without_orchestrator(both, home, tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path / "me"))
-    both.runner.by["ao"].down = True
-    path = tmp_path / "new"
-    path.mkdir()
-    sh("git", "init", "-b", "main", cwd=path)
-    sh("git", "config", "user.email", "t@example.com", cwd=path)
-    sh("git", "config", "user.name", "t", cwd=path)
-    sh("git", "commit", "--allow-empty", "-m", "x", cwd=path)
-    (home / "config.toml").write_text((config.REPO / "config.example.toml").read_text())
-    cfg = config.load()
-    projects.add(cfg, both.runner, path, "new", "main", runs_on="acp")
-    p = config.load().projects["new"]
-    assert (p.runner, p.runner_project) == ("acp", "")
-    assert "runner_project" not in (home / "config.toml").read_text()
-
-
 def test_the_models_come_from_cursor(both, monkeypatch):
-    both.runner.by["ao"].down = True
     assert both.runner.models("cursor") == [
         Model("auto", "Auto", []),
         Model("big-1-low", "Big 1 - Low", []),
     ]
-    now = both.cfg.now
-    both.cfg.now = replace(now, projects={"app": replace(now.projects["app"], runner="ao")})
-    with pytest.raises(RunnerError, match="ao is down"):
-        both.runner.models("codex")
+    with pytest.raises(RunnerError, match="does not know the agent other"):
+        both.runner.models("other")
     monkeypatch.setenv("FAKE_LOGGED_OUT", "1")
     with pytest.raises(RunnerError, match="list its models: Not logged in"):
         both.runner.models("cursor")
@@ -837,7 +756,7 @@ def test_a_stopped_task_goes_on_with_another_agent(both, app, codex_app, home, m
     both.store.add_item(task, "stopped", "Stopped early twice", "last words")
     takeover.start(both, task, "codex")
     s = both.store.session(task)
-    assert s["runner_id"] != lead and both.runner.by["ao"].started == []
+    assert s["runner_id"] != lead
     prompt = said(home, s["runner_id"], "user")[0]
     assert worktree_for(app.path, branch)
     assert git(app.path, "show", f"{branch}:own.txt") == "x"
@@ -846,12 +765,6 @@ def test_a_stopped_task_goes_on_with_another_agent(both, app, codex_app, home, m
     assert f"- `{new}` (Builder: new): 1 commit not on yours, the last one unfinished" in prompt
     assert f"- `{same}` (Builder: same): all of it is on yours" in prompt
     assert s["agent"] == "codex"
-
-
-def test_no_host_for_projects_on_orchestrator(home, cfg):
-    runner = BothRunners(cfg, ao=FakeRunner())
-    assert runner.status() == {} and runner.subagents() == [] and runner.doing() == {}
-    assert host_pid(home) is None and not chats.folder(home).exists()
 
 
 def test_an_agent_may_not_approve(monkeypatch, home):
@@ -880,30 +793,37 @@ def test_details_go_after_30_days(both, home):
         assert said(home, id_) == ["kept"]
 
 
-def test_the_setting(tmp_path):
-    text = (config.REPO / "config.example.toml").read_text()
-    text += f'\n[projects.x]\npath = "{tmp_path}"\nrunner_project = "x"\nrunner = '
-    assert config.parse(tmp_path, text + '"acp"').now.projects["x"].runner == "acp"
-    with pytest.raises(CabanaError, match="must be ao or acp"):
-        config.parse(tmp_path, text + '"other"')
-    more = "\nharness = \"codex\"\nmodels = {lead='a', cheap='a', strong='a', review='a'}"
-    config.parse(tmp_path, text + '"acp"' + more)
+def test_without_a_chat_no_host_starts(acp, home):
+    assert acp.status() == {} and acp.subagents() == [] and acp.doing() == {}
+    assert host_pid(home) is None and not chats.folder(home).exists()
 
 
-@pytest.mark.parametrize("ends", ["\n", "\r\n"])
-def test_saving_the_setting(tmp_path, ends):
-    file = tmp_path / "config.toml"
+# files and chats from when Orchestrator ran the agents
+
+
+@pytest.mark.parametrize("runner", ["ao", "acp"])
+def test_its_settings_are_ignored(tmp_path, runner):
     text = (config.REPO / "config.example.toml").read_text()
-    text += f'\n[projects.x]  # mine\npath = "{tmp_path}"\n'
-    file.write_bytes(text.replace("\n", ends).encode())
-    models = {r: "a" for r in config.ROLES}
-    config.save_models(tmp_path, "x", None, None, "acp")
-    assert config.load(tmp_path).projects["x"].runner == "acp"
-    config.save_models(tmp_path, "x", "codex", models)  # another agent keeps the choice
-    assert config.load(tmp_path).projects["x"].runner == "acp"
-    config.save_models(tmp_path, "x", None, None, "ao")
-    assert config.load(tmp_path).projects["x"].runner == "ao"
-    left = file.read_bytes().decode()
-    assert "# mine" in left and 'runner = "acp"' not in left
-    with pytest.raises(CabanaError, match="must be ao or acp"):
-        config.save_models(tmp_path, "x", None, None, "other")
+    text = text.replace("[runner]\n", '[runner]\nmode = "chat"\npermission = "auto"\n')
+    text += f'\n[projects.x]\npath = "{tmp_path}"\nrunner_project = "x"\nrunner = "{runner}"\n'
+    (tmp_path / "config.toml").write_text(text)
+    assert config.load(tmp_path).projects["x"].path == tmp_path
+    config.save_models(tmp_path, "x", "codex", {r: "a" for r in config.ROLES})
+    assert config.load(tmp_path).projects["x"].harness == "codex"
+
+
+def test_its_chat_goes_on_in_a_new_one_on_the_same_branch(both, app, tmp_path):
+    task = both.store.new_task("One", "app", name="One")
+    branch, tree = both.branch_name(both.store.task(task)), tmp_path / "elsewhere"
+    sh("git", "worktree", "add", "-b", branch, str(tree), cwd=app.path)
+    (tree / "f").write_text("x\n")
+    sh("git", "add", "f", cwd=tree)
+    sh("git", "commit", "-m", "f", cwd=tree)
+    both.store.set("task", task, branch=branch)
+    both.store.add_session(task, "app-7", "m", "cursor")
+    Supervisor(both).tick()
+    assert both.store.session(task)["status"] == "gone"
+    both._reopen(task, "say new")
+    assert both.store.session(task)["runner_id"].startswith("acp-") and not tree.exists()
+    assert (worktree_for(app.path, branch) / "f").exists()
+    both.done(task, force=True)

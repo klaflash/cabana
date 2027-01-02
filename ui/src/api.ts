@@ -369,8 +369,6 @@ export interface Setup {
   models: Record<Role, string>;
 }
 
-/** What runs a project's Cursor tasks: Orchestrator, or Cabana itself. */
-export type Runner = 'ao' | 'acp';
 
 /** Whether routine pushes merge without asking: never, always, or once a workflow has earned it in a project. */
 export type Asking = boolean | 'earned';
@@ -390,7 +388,7 @@ export interface Settings {
     problem: string | null; // of that file
   };
   others: Record<string, Setup['models'] | null>; // agents that are not the one in `all`
-  projects: Record<string, Setup & { own: boolean; runner: Runner }>; // not own: the same as `all`
+  projects: Record<string, Setup & { own: boolean }>; // not own: the same as `all`
 }
 
 export interface Model {

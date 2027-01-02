@@ -1,10 +1,7 @@
 import io
 import json
 import plistlib
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from functools import partial
-from pathlib import Path
 
 import pytest
 from conftest import sh
@@ -12,14 +9,11 @@ from conftest import sh
 from cabana import cli, config, prompts, service
 from cabana.config import CabanaError, Project
 from cabana.notify import notify, open_item
-from cabana.runner.ao import AoRunner, to_status
-from cabana.runner.base import RunnerError, SessionLost, SessionStatus, Tail, tail_of
-from cabana.runner.network import PROVIDER_HOST
+from cabana.runner.base import RunnerError, SessionStatus, Tail, tail_of
+from cabana.runner.network import PROVIDER_HOST, reaches
 from cabana.store import Store
 from cabana.supervisor import IDLE_POLLS, OFFLINE_POLLS, Supervisor
 from cabana.web.app import view_item
-
-FIXTURES = Path(__file__).parent / "fixtures/ao"
 
 
 def question(**changes):
@@ -489,143 +483,12 @@ def test_reminder_fires_once(ops, task, sup):
     assert (item["kind"], item["brief"]) == ("reminder", "vendor")
 
 
-# ao adapter, against real captured output
-
-
-def fixture(name):
-    return json.loads((FIXTURES / f"{name}.json").read_text())
-
-
-def test_failed_start_is_gone():
-    assert to_status({"provisionState": "failed", "activity": "idle"}) is SessionStatus.GONE
-
-
-def test_real_statuses():
-    assert to_status(fixture("session_ls_working")["data"][0]) is SessionStatus.WORKING
-    assert to_status(fixture("session_ls_terminated")["data"][0]) is SessionStatus.GONE
-
-
-@pytest.mark.parametrize(
-    ("activity", "expected"),
-    [
-        ("idle", "idle"),
-        ("exited", "stopped"),
-        ("waiting_input", "needs_runner"),
-        ("blocked", "needs_runner"),
-        ("brand_new_state", "unknown"),
-        (None, "unknown"),
-    ],
-)
-def test_activity_mapping(activity, expected):
-    assert to_status({"activity": activity}) == expected
-
-
-@pytest.fixture
-def ao(ops, tmp_path, monkeypatch):
-    """An `ao` command that prints a fixture and records its arguments."""
-
-    def install(name, code=0):
-        exe = tmp_path / "bin/ao"
-        exe.parent.mkdir(exist_ok=True)
-        out = f"cat '{FIXTURES / name}.json'" + (" >&2" if code else "")
-        exe.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{tmp_path}/args"\n{out}\nexit {code}\n')
-        exe.chmod(0o755)
-        monkeypatch.setenv("PATH", f"{exe.parent}:/usr/bin:/bin")
-        return AoRunner(ops.cfg)
-
-    install.args = lambda: (tmp_path / "args").read_text().splitlines()
-    return install
-
-
-def test_spawn_arguments(ao, ops):
-    rid = ao("spawn").start(ops.cfg.projects["app"], "T1 x", "--steer me", "m", "cabana/T1-x")
-    assert rid == "myapp-2"
-    assert "--prompt=--steer me" in ao.args() and "--branch=cabana/T1-x" in ao.args()
-
-
-def test_a_fast_start_goes_through_the_action(ao, ops):
-    project = replace(ops.cfg.projects["app"], harness="codex")
-    assert ao("spawn").start(project, "T1 x", "go", "gpt@low", "b", fast=True) == "myapp-2"
-    _, call, action, given = ao.args()
-    assert (call, action) == ("call", "session.spawn")
-    assert json.loads(given.removeprefix("--input=")) == {
-        "projectId": "app",
-        "displayName": "T1 x",
-        "displayNameExplicit": True,
-        "harness": "codex",
-        "mode": "chat",
-        "approvalMode": "auto",
-        "model": "gpt",
-        "effort": "low",
-        "fastMode": True,
-        "branch": "b",
-        "prompt": "go",
-    }
-
-
-FLAKY = (
-    "session cabana-{n} failed to start: spawn cabana-{n}: chat controller: ACP session/new: "
-    '{{"data":{{"message":"Failed to initialize session services"}}}}'
-)
-
-
-@pytest.mark.parametrize(
-    ("fails", "error", "starts", "ok"),
-    [(2, FLAKY, 3, True), (9, FLAKY, 3, False), (9, "branch is taken", 1, False)],
-)
-def test_a_flaky_start_is_tried_again(ops, monkeypatch, fails, error, starts, ok):
-    calls = []
-
-    def fake(self, *args, timeout=60):
-        calls.append(args)
-        n = sum(c[0] == "spawn" for c in calls)
-        if args[0] == "spawn" and n <= fails:
-            raise RunnerError("ao spawn: " + error.format(n=n))
-        return {"session": {"id": f"cabana-{n}"}}
-
-    monkeypatch.setattr(AoRunner, "_ao", fake)
-    monkeypatch.setattr("cabana.runner.ao.RETRY_SECONDS", 0)
-    start = partial(AoRunner(ops.cfg).start, ops.cfg.projects["app"], "T1 x", "go", "m", "b")
-    if ok:
-        assert start() == "cabana-3"
-    else:
-        with pytest.raises(RunnerError):
-            start()
-    assert len({c for c in calls if c[0] == "spawn"}) == 1  # always the same request
-    assert sum(c[0] == "spawn" for c in calls) == starts
-    killed = [c[-1] for c in calls if c[:2] == ("session", "kill")]
-    assert killed == [f"cabana-{n}" for n in range(1, starts)]
-
-
-@pytest.mark.parametrize(
-    "name", ["error_unknown_session", "error_resume_terminated", "error_restore_terminated"]
-)
-def test_lost_errors(ao, name):
-    with pytest.raises(SessionLost):
-        ao(name, 1).resume("x")
-
-
-def test_other_errors_are_not_lost(ao):
-    with pytest.raises(RunnerError) as e:
-        ao("error_send_while_exited", 1).send("x", "hi")
-    assert not isinstance(e.value, SessionLost)
-
-
-def test_proxy_skips_the_direct_connection_check(ops, monkeypatch):
+def test_proxy_skips_the_direct_connection_check(monkeypatch):
     monkeypatch.setitem(PROVIDER_HOST, "cursor", "nope.invalid")
     monkeypatch.setattr("cabana.runner.network.getproxies", dict)
-    runner = AoRunner(ops.cfg)
-    runner.harnesses = {"s1": "cursor", "s2": "claude-code", "s3": None}
-    assert not runner.online("s1")
-    assert runner.online("s3") and runner.online("unknown")
+    assert not reaches("cursor") and reaches(None)
     monkeypatch.setattr("cabana.runner.network.getproxies", lambda: {"https": "http://proxy:80"})
-    assert runner.online("s1")
-
-
-def test_tail(ao):
-    text = ao("session_get_idle_transcript").tail("x").said
-    assert "probe command" in text
-    assert "connection test" not in text  # that was our own message
+    assert reaches("cursor")
 
 
 # store, config, CLI
@@ -646,7 +509,7 @@ def test_store_reopens(ops, task):
 
 def test_project_config_round_trip(tmp_path):
     cfg = config.load(tmp_path)
-    p = Project("my-app", tmp_path / 'we"ird', "app", test=["npm test -- 'a b'"])
+    p = Project("my-app", tmp_path / 'we"ird', test=["npm test -- 'a b'"])
     config.append_project(cfg.home, p)
     assert config.load(tmp_path).projects == {"my-app": p}
 
@@ -654,7 +517,6 @@ def test_project_config_round_trip(tmp_path):
 CLAUDE = """
 [projects.app]
 path = "/x"
-runner_project = "app"
 harness = "claude-code"
 [projects.app.models]
 lead = "opus@low"
@@ -663,7 +525,7 @@ strong = "opus@medium"
 """
 
 
-def test_project_agent_and_models(tmp_path, ao):
+def test_project_agent_and_models(tmp_path):
     path = config.load(tmp_path).home / "config.toml"
     base = path.read_text()
     path.write_text(base + CLAUDE)
@@ -677,19 +539,10 @@ def test_project_agent_and_models(tmp_path, ao):
     assert (cfg.harness_for("app"), cfg.model("app", "lead")) == ("claude-code", "opus@low")
     assert (cfg.harness_for("gone"), cfg.model("gone", "lead")) == ("cursor", cfg.models["lead"])
 
-    app = cfg.projects["app"]
-    runner = ao("spawn")
-    runner.cfg = cfg
-    runner.start(app, "T1 x", "go", cfg.model("app", "lead"), "b")
-    assert {"--harness=claude-code", "--model=opus", "--effort=low"} <= set(ao.args())
-    runner.start_subagent(app, "Researcher: x", "brief", cfg.model("app", "cheap"))
-    assert {"--agent=claude-code", "--model=sonnet"} <= set(ao.args())
-    assert not [a for a in ao.args() if a.startswith("--effort")]
-
 
 def test_a_project_can_replace_one_model(tmp_path):
     path = config.load(tmp_path).home / "config.toml"
-    one = '\n[projects.app]\npath = "/x"\nrunner_project = "app"\nmodels = {lead = "m"}\n'
+    one = '\n[projects.app]\npath = "/x"\nmodels = {lead = "m"}\n'
     path.write_text(path.read_text() + one)
     cfg = config.load(tmp_path)
     assert cfg.model("app", "lead") == "m" and cfg.model("app", "cheap") == cfg.models["cheap"]
@@ -699,7 +552,7 @@ def test_agent_cannot_answer_or_touch_another_task(ops, task, monkeypatch, capsy
     other = ops.store.new_task("other", "app")
     ops.start(task)
     monkeypatch.setenv("CABANA_HOME", str(ops.cfg.home))
-    monkeypatch.setenv("AO_SESSION_ID", "s1")
+    monkeypatch.setenv("CABANA_CHAT_ID", "s1")
     for args in (["answer", "Q1", "a"], ["decided", f"T{other}", "x"]):
         with pytest.raises(CabanaError):
             cli.run(cli.parser().parse_args(args))
@@ -816,45 +669,10 @@ def test_click_opens_the_app_from_chrome(tmp_path, monkeypatch, running):
 
 
 def test_service_can_find_its_tools(tmp_path, monkeypatch):
-    exe = tmp_path / "ao"
+    exe = tmp_path / "codex"
     exe.write_text("")
     exe.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path))
     d = service.definition(tmp_path / "home", "/x/cabana")
     assert d["EnvironmentVariables"]["PATH"].startswith(f"{tmp_path}:/opt/homebrew/bin")
     assert d["ProgramArguments"] == ["/x/cabana", "serve"] and d["KeepAlive"]
-
-
-# visuals in the agent's own chat
-
-
-def with_visuals(tmp_path):
-    (tmp_path / "a.html").write_text('<p class="x">dots</p>')
-    (tmp_path / "b.svg").write_text("<svg/>")
-    return question(
-        options=[
-            {"key": "a", "label": "<Dots>", "visual": str(tmp_path / "a.html")},
-            {"key": "b", "label": "Bar", "visual": str(tmp_path / "b.svg")},
-        ]
-    )
-
-
-def test_visuals_show_in_the_chat_too(ops, task, tmp_path):
-    q = ops.ask(task, with_visuals(tmp_path))
-    assert "now show" in ops.show(q)
-    [(title, page)] = ops.runner.shown
-    assert title == f"Q{q} Which store?"
-    assert "&lt;p class=&quot;x&quot;&gt;dots" in page and "data:image/svg+xml;base64," in page
-    assert "a. &lt;Dots&gt;</b> (recommended)" in page and "default-src &#x27;none" in page
-
-
-def test_chat_that_cannot_show_visuals_keeps_the_question(ops, task, tmp_path):
-    q = ops.ask(task, with_visuals(tmp_path))
-    ops.runner.down = True
-    assert "not in this chat" in ops.show(q)
-    assert ops.store.item(q)["state"] == "open"
-
-
-def test_question_without_visuals_shows_nothing(ops, task):
-    assert ops.show(ops.ask(task, question())) == ""
-    assert ops.runner.shown == []

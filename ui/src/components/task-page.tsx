@@ -125,8 +125,8 @@ function TaskMenu({ t, d, commit, pr, workflow }: { t: Task; d: Detail; commit?:
               </Menu.Item>
             )}
             {d.chat_url && (
-              <Menu.LinkItem className={item} href={d.chat_url} target={t.cloud ? '_blank' : undefined} rel="noreferrer" closeOnClick>
-                {t.cloud ? `Open in ${label}` : 'Open in Orchestrator'}
+              <Menu.LinkItem className={item} href={d.chat_url} target="_blank" rel="noreferrer" closeOnClick>
+                Open in {label}
               </Menu.LinkItem>
             )}
             {d.chat_path && (

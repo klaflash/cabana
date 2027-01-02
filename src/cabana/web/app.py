@@ -53,7 +53,7 @@ from cabana.config import (
 from cabana.ops import Ops
 from cabana.phone import Phone
 from cabana.runner import chats
-from cabana.runner.base import FINISHED, RUNNING, SessionStatus, runner_of
+from cabana.runner.base import FINISHED, RUNNING, SessionStatus
 from cabana.store import Store, automatic, older_than, testing
 from cabana.supervisor import Supervisor
 from cabana.visuals import framed
@@ -610,9 +610,9 @@ def view_task(ops: Ops, supervisor: Supervisor, t, line: str) -> dict:
         else None,
         "chat": None if s is None else "open" if loaded else "closed",
         "chat_url": ops.chat_url(t, s) if s and not gone else None,
-        # Where cabana stores this chat. None: another app has it.
+        # Where cabana stores this chat. None: it is in the cloud.
         "chat_path": str(chats.folder(ops.cfg.home) / s["runner_id"])
-        if s and runner_of(s["runner_id"]) == "acp"
+        if s and not t["cloud"]
         else None,
         "doing": view_doing(ops, supervisor, t, s),
         "working": loaded and s["status"] in (SessionStatus.WORKING, SessionStatus.STARTING),
@@ -682,7 +682,6 @@ def view_settings(now: Settings, home: Path) -> dict:
                 "agent": now.harness_for(name),
                 "models": now.models_for(name),
                 "own": bool(p.harness or p.models),
-                "runner": p.runner,
             }
             for name, p in sorted(now.projects.items())
         },
@@ -910,7 +909,6 @@ class ProjectModels(BaseModel):
     project: str
     agent: str | None = None  # without an agent and models, it uses the ones of all projects
     models: dict[str, str] | None = None
-    runner: Literal["ao", "acp"] | None = None  # None: as it is
 
 
 class AllModels(BaseModel):
@@ -1414,7 +1412,6 @@ def create_app(supervisor: Supervisor) -> FastAPI:
     def models(agent: str):
         return runner.models(agent)
 
-    # The supervisor's next round tells the runner about a new agent.
     @app.post("/api/settings")
     def save(body: AllModels, task: int | None = None):
         if site:  # no other models are used
@@ -1449,7 +1446,7 @@ def create_app(supervisor: Supervisor) -> FastAPI:
 
     @near.post("/api/settings/project")
     def save_project(body: ProjectModels, task: int | None = None):
-        save_models(cfg.home, body.project, body.agent, body.models, body.runner)
+        save_models(cfg.home, body.project, body.agent, body.models)
         cfg.reload()
         with opened() as ops:
             return shown(ops, task) | {"settings": settings_of(ops)}
@@ -1536,11 +1533,6 @@ def create_app(supervisor: Supervisor) -> FastAPI:
         onboard.allow_notifications()
         return jobs.view()
 
-    @here.post("/api/setup/orchestrator")
-    def setup_orchestrator():
-        onboard.open_orchestrator()
-        return jobs.view()
-
     @here.get("/api/phone")
     def phone_state():
         return phone.view()
@@ -1561,7 +1553,7 @@ def create_app(supervisor: Supervisor) -> FastAPI:
     @here.post("/api/projects")
     def add_project(body: NewProject, task: int | None = None):
         projects.add(
-            *(cfg, runner, body.path, body.name.strip(), body.base.strip(), body.forge),
+            *(cfg, body.path, body.name.strip(), body.base.strip(), body.forge),
             (body.host or "").strip(),
             test=body.test,
             lint=body.lint,

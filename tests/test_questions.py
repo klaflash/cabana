@@ -250,5 +250,3 @@ def test_pictures_of_each_question(ops, task, tmp_path, sup, web):  # noqa: F811
     for x in card["questions"]:
         for url in (x["visual"], *(o["visual"] for o in x["options"])):
             assert url is None or web.get(url).status_code == 200
-    ops.show(q)
-    assert ops.runner.shown[-1][1].count("<iframe") == 5

@@ -90,7 +90,7 @@ def other(ops, tmp_path):
     for k, v in (("user.email", "t@example.com"), ("user.name", "t")):
         sh("git", "config", k, v, cwd=path)
     sh("git", "commit", "--allow-empty", "-m", "x", cwd=path)
-    ops.cfg.projects["api"] = Project(name="api", path=path, runner_project="api")
+    ops.cfg.projects["api"] = Project(name="api", path=path)
     return path
 
 
@@ -309,7 +309,7 @@ def test_checks_find_the_other_repository(ops, task, tree, server):
 
 def test_finds_is_read_and_checked(tmp_path):
     text = (config.REPO / "config.example.toml").read_text()
-    text += '\n[projects.web]\npath = "/web"\nrunner_project = "web"\nfinds = {api = "API_DIR"}\n'
+    text += '\n[projects.web]\npath = "/web"\nfinds = {api = "API_DIR"}\n'
     assert config.parse(tmp_path, text).projects["web"].finds == {"api": "API_DIR"}
     with pytest.raises(CabanaError, match="web.finds must be text"):
         config.parse(tmp_path, text.replace('"API_DIR"}', "3}"))
@@ -396,11 +396,9 @@ def test_a_conflict_in_the_other_repository(ops, task, tree, other, server, sup)
 CONFIG = """
 [projects.app]  # mine
 path = "/app"
-runner_project = "app"
 
 [projects.api]
 path = "/api"
-runner_project = "api"
 """
 
 
@@ -416,7 +414,7 @@ def saved(ops, task, tree, server):
 def test_the_lead_saves_how_one_finds_the_other(ops, task, saved, monkeypatch, capsys):
     assert f"cabana finds T{task} PROJECT OTHER HOW" in ops.open_repo(task, "api")
     before = saved.read_text()
-    monkeypatch.setattr(cli, "BothRunners", lambda cfg: ops.runner)
+    monkeypatch.setattr(cli, "AcpRunner", lambda cfg: ops.runner)
     cli.run(cli.parser().parse_args(["finds", f"T{task}", "app", "api", "API_DIR"]))
     assert "recorded as D1" in capsys.readouterr().out
     line = '\nfinds = {api = "API_DIR"}\n'
@@ -448,7 +446,7 @@ def test_what_cannot_be_saved(ops, task, saved, args, why):
 @pytest.mark.parametrize("table", ['finds = {web = "WEB"}', '\n[projects.app.finds]\nweb = "WEB"'])
 @pytest.mark.parametrize("ends", ["\n", "\r\n"])
 def test_saving_keeps_the_other_ones(table, ends):
-    text = CONFIG.replace('runner_project = "app"\n', f'runner_project = "app"\n{table}\n')
+    text = CONFIG.replace('path = "/app"\n', f'path = "/app"\n{table}\n')
     new = config.edited_finds(text.replace("\n", ends), "app", "api", 'the "x" file')
     assert tomllib.loads(new)["projects"]["app"]["finds"] == {"web": "WEB", "api": 'the "x" file'}
     assert "# mine" in new and new.count("\n") == new.count(ends)

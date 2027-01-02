@@ -150,7 +150,7 @@ def test_a_done_and_merged_task_of_this_checkout_starts_one_update(world):
 def test_a_symlink_to_the_checkout_counts(world, tmp_path):
     link = tmp_path / "link"
     link.symlink_to(world.repo)
-    world.ops.cfg.now.projects["linked"] = Project("linked", link, "linked")
+    world.ops.cfg.now.projects["linked"] = Project("linked", link)
     world.merged_upstream()
     world.done(project="linked")
     update.start(world.ops)
@@ -159,8 +159,8 @@ def test_a_symlink_to_the_checkout_counts(world, tmp_path):
 
 def test_other_tasks_start_nothing(world):
     projects = world.ops.cfg.now.projects
-    projects["cabana"] = Project("cabana", world.origin, "cabana")  # only its name fits
-    projects["dev"] = Project("dev", world.repo, "dev", base="dev")
+    projects["cabana"] = Project("cabana", world.origin)  # only its name fits
+    projects["dev"] = Project("dev", world.repo, base="dev")
     world.merged_upstream()
     world.done(project="cabana")
     world.done(project="dev")
@@ -783,7 +783,7 @@ def test_the_page_and_doctor_name_the_version_that_runs(world, monkeypatch, caps
     old = world.head()
     web = TestClient(create_app(supervisor.Supervisor(world.ops)), base_url=HOST)
     monkeypatch.setattr(service, "ask", lambda home, path: web.get(path).content)
-    (world.repo / "versions.toml").write_text('ao = "1"\ncursor-agent = "1"\n')
+    (world.repo / "versions.toml").write_text('cursor-agent = "1"\n')
     cli.doctor(world.ops.cfg)
     assert f"ok    it runs {old[:7]}\n" in capsys.readouterr().out
     world.merged_upstream()

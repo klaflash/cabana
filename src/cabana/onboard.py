@@ -16,6 +16,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 from cabana import config, forge, notify, robot
 from cabana.config import AGENTS, CabanaError, Config, locked
+from cabana.runner import adapters
+from cabana.runner.acp import ADAPTED
 from cabana.runner.base import Runner
 
 # The command, what Homebrew calls it, and how it logs in. Each opens the browser itself.
@@ -59,7 +61,7 @@ def logged_in(agent: str) -> bool:
 
 
 def agent_state(agent: str) -> str:
-    if not shutil.which(TOOLS[agent][0]):
+    if not shutil.which(TOOLS[agent][0]) or agent in ADAPTED and not adapters.has_node():
         return "missing"
     return "ready" if logged_in(agent) else "login"
 
@@ -115,19 +117,13 @@ def allow_notifications() -> None:
         said("open", NOTIFICATIONS)
 
 
-def open_orchestrator() -> None:
-    """Its own switches for updates and analytics have no command, so you set them in the app."""
-    if said("open", "-a", "Agent Orchestrator")[0]:
-        raise CabanaError("The Orchestrator app could not be opened. Look for it in Applications.")
-
-
 def unknown_models(cfg: Config, runner: Runner) -> list[str]:
     """The chosen agent's standard models that your plan does not list."""
     now = cfg.now
     try:
         listed = {m.id for m in runner.models(now.harness)}
     except CabanaError:
-        return []  # the page already says that ao cannot be reached
+        return []  # the first task says what is wrong
     used = dict.fromkeys(now.models[r].partition("@")[0] for r in config.ROLES)
     return [m for m in used if m not in listed] if listed else []
 
@@ -280,6 +276,11 @@ class Jobs:
 
         def work(job: Job) -> None:
             install(job, tool, label, *package)
+            if kind := ADAPTED.get(agent):
+                if not adapters.has_node():
+                    job.run("Installing Node", "brew", "install", "node", seconds=INSTALL_SECONDS)
+                job.doing = f"Installing {label}'s adapter"
+                adapters.install(self.cfg.home, kind.ADAPTER)
             if not logged_in(agent):
                 job.run(f"Log in to {label} in your browser", *login)
                 if not logged_in(agent):

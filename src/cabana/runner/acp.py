@@ -1,4 +1,4 @@
-"""Runs agents without Orchestrator, for projects with `runner = "acp"`. Talks to host.py."""
+"""Runs the agents, each as a program of its provider that speaks ACP. Talks to host.py."""
 
 import json
 import os
@@ -163,6 +163,8 @@ class AcpRunner:
                 raise RunnerError(f"`{command}` failed: {p.stdout.strip()[-300:]}")
 
     def _open(self, text: str, cwd: Path, agent: str, **about) -> str:
+        if agent not in host.AGENTS:
+            raise RunnerError(f"cabana does not know the agent {agent}.")
         if kind := ADAPTED.get(agent):
             adapters.install(self.home, kind.ADAPTER)
         if agent != "cursor":  # a host from before an update, which still works, knows no other
@@ -198,9 +200,6 @@ class AcpRunner:
             return {}
         except OSError as e:
             raise RunnerError(f"cabana's host: {e}") from e
-
-    def show(self, title: str, page: str) -> bool:
-        return False
 
     def subagents(self, parent: str | None = None) -> list[Subagent]:
         return [
@@ -259,9 +258,6 @@ class AcpRunner:
     def resume(self, runner_id: str) -> None:
         self._call("resume", OPEN_SECONDS, id=runner_id)
 
-    def url(self, project: Project, runner_id: str) -> str | None:
-        return None
-
     def discard(self, runner_id: str) -> None:
         known = chats.read(self.home)
         try:
@@ -306,8 +302,5 @@ class AcpRunner:
                 self._models[agent] = time.monotonic(), known
             return known
         if agent != "cursor":
-            raise RunnerError(f"cabana's own runner does not know {agent}.")
+            raise RunnerError(f"cabana does not know the agent {agent}.")
         return cursor.models()
-
-    def register(self, project: Project) -> str:
-        return ""  # it reads config.toml

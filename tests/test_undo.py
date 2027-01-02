@@ -200,7 +200,7 @@ def test_only_an_answer_on_a_task_that_is_not_done(ops, started, sup):
 def test_a_failed_stop_leaves_the_card_open(ops, started, sup):
     q = answered(ops, sup, started)
     ops.runner.down = True
-    with pytest.raises(CabanaError, match="is open again, .* ao is down. Press Stop"):
+    with pytest.raises(CabanaError, match="is open again, .* the runner is down. Press Stop"):
         undo.undo(ops, q)
     assert item(ops, q)["state"] == "open" and chat(ops, started)["stopped"]
 

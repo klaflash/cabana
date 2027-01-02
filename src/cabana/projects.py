@@ -18,7 +18,6 @@ from cabana.config import (
     locked,
     save_commands,
 )
-from cabana.runner.base import Runner
 from cabana.worktree import git
 
 # Where to look before there is a project to look beside.
@@ -281,7 +280,6 @@ def _commands(given: list[str]) -> list[str]:
 
 def add(
     cfg: Config,
-    runner: Runner,
     path: str | Path,
     name: str,
     base: str,
@@ -290,9 +288,8 @@ def add(
     test: list[str] = (),
     lint: list[str] = (),
     setup: list[str] = (),
-    runs_on: str = Project.runner,
 ) -> None:
-    """Check everything, tell the runner, then save. Without a forge and host, `origin` decides."""
+    """Check everything, then save. Without a forge and host, `origin` decides."""
     with locked(cfg.home, "projects"):
         cfg.reload()
         check_name(name)
@@ -317,14 +314,8 @@ def add(
             test=_commands(test),
             lint=_commands(lint),
             setup=_commands(setup),
-            runner=runs_on,
         )
         if remote["state"] == "none":
             local.check(project)
-        try:
-            known_as = runner.register(replace(project, harness=cfg.harness))
-        except CabanaError as e:
-            raise CabanaError(forge.without_logins(str(e))) from None
-        # If this fails, a retry is safe: the runner finds the project it already has.
-        append_project(cfg.home, replace(project, runner_project=known_as))
+        append_project(cfg.home, project)
         cfg.reload()

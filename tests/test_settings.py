@@ -6,13 +6,11 @@ import tomllib
 
 import pytest
 from fastapi.testclient import TestClient
-from test_cabana import ao  # noqa: F401
 
 from cabana import config
 from cabana.config import ROLES, CabanaError, Project
 from cabana.runner.base import Model, RunnerError
-from cabana.runner.network import PROVIDER_HOST
-from cabana.supervisor import Supervisor, attempt
+from cabana.supervisor import attempt
 from cabana.web.app import create_app
 
 HOST = "http://127.0.0.1:4317"
@@ -34,20 +32,17 @@ review = "c-review"
 
 [projects.plain]  # no models
 path = "/x/plain"
-runner_project = "plain"
 setup = [
   "npm ci",  # slow
 ]
 
 [projects.inline]
 path = "/x/inline"
-runner_project = "inline"
 harness = "claude-code"  # mine
 models = {lead = "a@low", cheap = "b", strong = "c", review = "d"}  # all four
 
 [projects.table]
 path = "/x/table"
-runner_project = "table"
 
 # a table of its own
 [projects.table.models]
@@ -55,7 +50,6 @@ lead = "t-lead"  # only this one
 
 [projects.last]
 path = "/x/last"
-runner_project = "last"
 harness = "cursor"
 """
 NEW = {r: f"n-{r}@high" for r in ROLES}
@@ -267,9 +261,7 @@ def test_windows_line_ends_are_kept(home):
 
 
 def test_adding_a_project_waits_for_a_save(home):
-    add = threading.Thread(
-        target=config.append_project, args=(home, Project("extra", home, "extra"))
-    )
+    add = threading.Thread(target=config.append_project, args=(home, Project("extra", home)))
     with config.locked(home):
         add.start()
         add.join(0.2)
@@ -303,25 +295,6 @@ def test_a_start_never_mixes_two_versions_of_the_settings(live, home):
     assert (p.harness, p.models["lead"]) == ("cursor", "c-lead")
 
 
-def test_the_runner_learns_a_new_agent_once_and_again_after_a_failure(live, home, ops):
-    sup = Supervisor(ops)
-    sup.refresh()  # a change made while it was not running still arrives
-    assert [name for name, _ in ops.runner.registered] == list(ops.cfg.projects)
-    ops.runner.registered.clear()
-    config.save_models(home, "plain", "claude-code", NEW)
-    ops.runner.down = True
-    for _ in range(2):
-        with pytest.raises(CabanaError, match="plain: agent not applied: ao is down"):
-            sup.refresh()
-    ops.runner.down = False
-    sup.refresh()
-    sup.refresh()
-    assert ops.runner.registered == [("plain", "claude-code")]
-    config.save_models(home, "plain", None, None)
-    sup.refresh()
-    assert ops.runner.registered[1:] == [("plain", "cursor")]
-
-
 def test_a_repeated_error_is_logged_once(capsys):
     def step():
         if errors:
@@ -331,25 +304,6 @@ def test_a_repeated_error_is_logged_once(capsys):
     for _ in range(5):
         attempt(step, last)
     assert capsys.readouterr().err == "a\nb\n" and last == {}
-
-
-def test_a_chat_keeps_its_own_provider(ao, monkeypatch):  # noqa: F811
-    runner = ao("session_ls_working")
-    runner.status()
-    [(rid, harness)] = runner.harnesses.items()
-    monkeypatch.setitem(PROVIDER_HOST, harness, "nope.invalid")
-    monkeypatch.setattr("cabana.runner.network.getproxies", dict)
-    assert not runner.online(rid)
-
-
-def test_model_list(ao):  # noqa: F811
-    assert ao("agent_models").models("claude-code") == [
-        Model("claude-haiku-4-5-20251001", "Claude Haiku 4.5", []),
-        Model("claude-opus-5-6", "Claude Opus 5.6", ["low", "medium", "high", "xhigh", "max"]),
-        # not "Opus 5.6", a shortcut for the one above
-        Model("bare", "bare", []),
-    ]
-    assert ao.args() == ["--json", "call", "agent.models", '--input={"agent": "claude-code"}']
 
 
 # the API
@@ -371,7 +325,6 @@ def test_settings_in_the_browser(web, live, home):
         "agent": "claude-code",
         "models": NEW,
         "own": True,
-        "runner": "ao",
     }
     assert out["leads"]["plain"] == {"agent": "claude-code", "model": "n-lead@high"}
     assert live.cfg.harness_for("plain") == "claude-code"
@@ -423,11 +376,11 @@ def test_model_list_in_the_browser(web, live, monkeypatch):
     assert listed == [{"id": "c-lead", "label": "C Lead", "efforts": [], "standard": ""}]
 
     def fail(agent):
-        raise RunnerError("ao is down")
+        raise RunnerError("the runner is down")
 
     monkeypatch.setattr(live.runner, "models", fail)
     r = web.get("/api/models/cursor")
-    assert (r.status_code, r.json()["detail"]) == (409, "ao is down")
+    assert (r.status_code, r.json()["detail"]) == (409, "the runner is down")
 
 
 @pytest.mark.parametrize("newline", ["\n", "\r\n"])

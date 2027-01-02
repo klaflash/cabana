@@ -23,7 +23,7 @@ def run(ops, monkeypatch):
     (ops.cfg.home / "config.toml").write_text(
         '[runner]\nharness = "cursor"\n[models]\n'
         + "".join(f'{r} = "m-{r}"\n' for r in ("lead", "cheap", "strong", "review"))
-        + f'[projects.app]\npath = "{ops.cfg.now.projects["app"].path}"\nrunner_project = "app"\n'
+        + f'[projects.app]\npath = "{ops.cfg.now.projects["app"].path}"\n'
     )
     return lambda *args: cli.run(cli.parser().parse_args(["edit", *args]))
 
@@ -159,7 +159,7 @@ def test_the_command(ops, run, capsys):
 def test_an_agent_can_edit_another_task(ops, run, task, monkeypatch):
     other = ops.store.new_task("Other", "app")
     ops.start(task)
-    monkeypatch.setenv("AO_SESSION_ID", "s1")
+    monkeypatch.setenv("CABANA_CHAT_ID", "s1")
     run(f"T{other}", "--workflow", "simple")
     assert ops.store.task(other)["workflow_by"] == "user"
 

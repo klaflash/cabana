@@ -1,4 +1,4 @@
-"""Runs the agents of projects with `runner = "acp"`, in a process of its own.
+"""Runs the agents, in a process of its own.
 
 `cabana serve` restarts with each update, which would cut off every turn. So the first chat starts
 this process, and it goes on without `serve`. It answers one JSON line per connection on a socket
@@ -32,7 +32,7 @@ TOGETHER_SECONDS = 1  # sub-agents that end this close together wake the lead on
 CANCEL_SECONDS = 3  # for a turn to end by itself before its process is ended
 AGENTS = {"cursor": cursor, "claude-code": claude, "codex": codex}
 START_TRIES = 3  # Cursor sometimes refuses a new chat, and accepts it a second later
-OURS = {"AO_SESSION_ID", "CABANA_CHAT_ID", "XPC_SERVICE_NAME"}
+OURS = {"CABANA_CHAT_ID", "XPC_SERVICE_NAME"}
 ENDED = {"completed", "failed"}  # tool calls
 
 

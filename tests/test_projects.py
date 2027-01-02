@@ -13,7 +13,6 @@ from fastapi.testclient import TestClient
 from cabana import cli, config, forge, projects
 from cabana.config import CabanaError
 from cabana.ops import Ops
-from cabana.runner.base import RunnerError
 from cabana.store import Store
 from cabana.supervisor import Supervisor
 from cabana.web.app import create_app
@@ -53,7 +52,7 @@ def ssh_calls(tmp_path, monkeypatch):
 @pytest.fixture
 def cfg(tmp_path, monkeypatch):
     monkeypatch.setenv("CABANA_HOME", str(tmp_path / "cabana-home"))
-    monkeypatch.delenv("AO_SESSION_ID", raising=False)
+    monkeypatch.delenv("CABANA_CHAT_ID", raising=False)
     return config.load()
 
 
@@ -125,7 +124,7 @@ def saved(cfg) -> str:
 )
 def test_reading_origin(cfg, tmp_path, ssh_calls, origin, state, kind, host):
     known = make(tmp_path / "known")
-    p = config.Project("known", known, "k", forge="gitlab", forge_host="code.known.example")
+    p = config.Project("known", known, forge="gitlab", forge_host="code.known.example")
     config.append_project(cfg.home, p)
     cfg.reload()
     path = make(tmp_path / "app", origin if not origin.startswith("-") else "x")
@@ -134,7 +133,7 @@ def test_reading_origin(cfg, tmp_path, ssh_calls, origin, state, kind, host):
     assert (found["state"], found["forge"], found["host"]) == (state, kind, host)
     assert bool(found["problem"]) == (state != "found")
     assert "SECRET" not in str(found) and "SECRET" not in repr(forge.origin(path))
-    url = forge.repo_url(config.Project("app", path, "app"))
+    url = forge.repo_url(config.Project("app", path))
     assert "SECRET" not in str(url)
     assert not any("Proxy" in call for call in ssh_calls())
 
@@ -199,7 +198,7 @@ def test_a_file_and_an_unreadable_folder(cfg, tmp_path):
 def test_nearby(cfg, runner, tmp_path):
     root = tmp_path / "code"
     app = make(root / "app")
-    projects.add(cfg, runner, app, "app", "main")
+    projects.add(cfg, app, "app", "main")
     for name in ("Beta", "alpha", ".hidden", "deep/inside"):
         make(root / name)
     (root / "plain").mkdir()
@@ -227,7 +226,7 @@ def test_nearby_without_projects_never_lists_the_home_folder(cfg, runner, tmp_pa
     make(home / "Repos/one")
     make(home / "private")
     assert projects.nearby(cfg) == [{"name": "one", "path": "~/Repos/one"}]  # once, on any disk
-    projects.add(cfg, runner, make(home / "app"), "app", "main")
+    projects.add(cfg, make(home / "app"), "app", "main")
     assert [r["name"] for r in projects.nearby(cfg)] == ["one"]
 
 
@@ -242,9 +241,8 @@ def test_add_from_the_page(web, cfg, runner, tmp_path):
     body = {"path": "~/Repos/app", "name": "app", "base": "main", "setup": ["npm ci", " "]}
     r = web.post("/api/projects", json=body)
     assert r.json()["projects"] == ["app"]
-    assert runner.registered == [("app", "cursor")]
     [p] = config.load().projects.values()
-    assert (p.path, p.runner_project, p.base) == (path.resolve(), "app", "main")
+    assert (p.path, p.base) == (path.resolve(), "main")
     assert (p.forge, p.forge_host, p.setup, p.test) == ("github", "github.com", ["npm ci"], [])
     assert "SECRET" not in found.text + r.text + saved(cfg)
     assert web.get("/api/repositories").json() == []
@@ -254,14 +252,13 @@ def test_add_from_the_page(web, cfg, runner, tmp_path):
 def test_other_sites_cannot_check_or_add(web, runner, tmp_path, path):
     body = {"path": str(make(tmp_path / "app")), "name": "app", "base": "main"}
     r = web.post(path, json=body, headers={"Origin": "https://evil.example"})
-    assert r.status_code == 403 and runner.registered == []
+    assert r.status_code == 403 and not config.load().projects
 
 
-def test_what_is_refused_never_reaches_the_runner(cfg, runner, tmp_path):
+def test_what_is_refused_is_not_saved(cfg, runner, tmp_path):
     app = make(tmp_path / "app")
-    projects.add(cfg, runner, app, "app", "main")
+    projects.add(cfg, app, "app", "main")
     sh("git", "worktree", "add", str(tmp_path / "tree"), cwd=app)
-    runner.registered.clear()
     before = saved(cfg)
     new = make(tmp_path / "new", "https://git.corp.example/me/new")
     gone = make(tmp_path / "gone", "/srv/git/x.git")
@@ -284,19 +281,19 @@ def test_what_is_refused_never_reaches_the_runner(cfg, runner, tmp_path):
         (gone, "gone", "main", "", "", "not on a server.*--forge"),
     ]:
         with pytest.raises(CabanaError, match=why) as e:
-            projects.add(cfg, runner, path, name, base, kind, host)
+            projects.add(cfg, path, name, base, kind, host)
         assert "SECRET" not in str(e.value)
-    assert runner.registered == [] and saved(cfg) == before
+    assert saved(cfg) == before
 
 
 def test_a_branch_that_is_only_on_the_remote(cfg, runner, tmp_path):
     path = make(tmp_path / "app", "https://github.com/me/app", branch="work")
     sh("git", "update-ref", "refs/remotes/origin/main", "HEAD", cwd=path)
-    projects.add(cfg, runner, path, "app", "main")
+    projects.add(cfg, path, "app", "main")
     assert cfg.projects["app"].base == "main"
 
 
-def test_two_adds_at_once_register_once(cfg, runner, tmp_path):
+def test_two_adds_at_once_save_one(cfg, runner, tmp_path):
     path, errors = make(tmp_path / "app"), []
     start = threading.Barrier(2)
 
@@ -304,7 +301,7 @@ def test_two_adds_at_once_register_once(cfg, runner, tmp_path):
         own = config.load()  # like the page and the CLI, in their own processes
         start.wait()
         try:
-            projects.add(own, runner, path, name, "main")
+            projects.add(own, path, name, "main")
         except CabanaError as e:
             errors.append(str(e))
 
@@ -314,47 +311,16 @@ def test_two_adds_at_once_register_once(cfg, runner, tmp_path):
     for t in threads:
         t.join(20)
     [name] = config.load().projects
-    assert errors == [f"Already added as {name}."] and len(runner.registered) == 1
-
-
-def test_a_runner_that_is_down_saves_nothing_and_a_retry_works(cfg, runner, tmp_path):
-    path, before = make(tmp_path / "app"), saved(cfg)
-    runner.down = True
-    with pytest.raises(CabanaError, match="ao is down"):
-        projects.add(cfg, runner, path, "app", "main")
-    assert saved(cfg) == before and not cfg.projects
-    runner.down = False
-    projects.add(cfg, runner, path, "app", "main")
-    assert list(cfg.projects) == ["app"]
-
-
-@pytest.mark.parametrize("said", [f"https://me:{TOKEN}@github.com/x", f"RET{TOKEN}@github.com/x"])
-def test_a_runner_error_never_shows_a_token(web, cfg, runner, tmp_path, monkeypatch, said):
-    path = make(tmp_path / "app")
-
-    def fail(*a):
-        raise RunnerError(f"ao project: cannot read {said} now")
-
-    register = runner.register
-    monkeypatch.setattr(runner, "register", fail)
-    r = web.post("/api/projects", json={"path": str(path), "name": "app", "base": "main"})
-    assert r.status_code == 409
-    assert r.json()["detail"] == "ao project: cannot read github.com/x now"
-    monkeypatch.setattr(runner, "register", register)
-    projects.add(cfg, runner, path, "app", "main")
-    monkeypatch.setattr(runner, "register", fail)
-    with pytest.raises(CabanaError) as e:  # logged by `cabana serve`
-        Supervisor(Ops(cfg, Store(cfg.home / "cabana.db"), runner)).refresh()
-    assert "agent not applied" in str(e.value) and "SECRET" not in str(e.value)
+    assert errors == [f"Already added as {name}."]
 
 
 def test_adding_keeps_the_rest_of_the_config_file(cfg, tmp_path):
     before = "# mine\n" + saved(cfg).rstrip("\n")  # no line end
     (cfg.home / "config.toml").write_text(before)
-    config.append_project(cfg.home, config.Project("one", tmp_path, "one"))
+    config.append_project(cfg.home, config.Project("one", tmp_path))
     assert saved(cfg).startswith(before + "\n[projects.one]\n")
     with pytest.raises(CabanaError, match="already exists"):
-        config.append_project(cfg.home, config.Project("one", tmp_path, "one"))
+        config.append_project(cfg.home, config.Project("one", tmp_path))
     assert list(config.load().projects) == ["one"]
 
 
@@ -363,7 +329,7 @@ def test_adding_keeps_the_rest_of_the_config_file(cfg, tmp_path):
 
 @pytest.fixture
 def cabana(cfg, runner, monkeypatch):
-    monkeypatch.setattr(cli, "BothRunners", lambda cfg: runner)
+    monkeypatch.setattr(cli, "AcpRunner", lambda cfg: runner)
 
     def run(*args):
         cli.run(cli.parser().parse_args(["project", "add", *map(str, args)]))
@@ -415,7 +381,7 @@ def test_an_option_wins_over_origin(cabana, tmp_path, origin, options, kind, hos
 def test_one_option_never_guesses_the_other(cabana, runner, tmp_path, origin, options, why):
     with pytest.raises(CabanaError, match=why):
         cabana("app", make(tmp_path / "app", origin), *options)
-    assert runner.registered == []
+    assert not config.load().projects
 
 
 @pytest.mark.parametrize(
@@ -427,28 +393,16 @@ def test_an_address_as_the_path_is_not_repeated(cabana, address):
     assert "SECRET" not in str(e.value)
 
 
-def test_sync_never_shows_a_token(cabana, cfg, runner, tmp_path, monkeypatch):
-    cabana("app", make(tmp_path / "app"))
-
-    def fail(*a):
-        raise RunnerError(f"no https://me:{TOKEN}@h.example/x or https://h.example/x?t={TOKEN} now")
-
-    monkeypatch.setattr(runner, "register", fail)
-    with pytest.raises(CabanaError) as e:
-        cli.sync(config.load())
-    assert str(e.value) == "no h.example/x or https://h.example/x now"
-
-
 def test_a_folder_name_with_a_control_character(cabana, tmp_path):
     path = make(tmp_path / "a\x7fb")
     assert cabana("app", path).path == path.resolve()
 
 
 def test_the_command_is_not_for_agents(cabana, runner, tmp_path, monkeypatch):
-    monkeypatch.setenv("AO_SESSION_ID", "s1")
+    monkeypatch.setenv("CABANA_CHAT_ID", "s1")
     with pytest.raises(CabanaError, match="for the user"):
         cabana("app", make(tmp_path / "app"))
-    assert runner.registered == []
+    assert not config.load().projects
 
 
 # an agent asks for one
@@ -457,7 +411,7 @@ def test_the_command_is_not_for_agents(cabana, runner, tmp_path, monkeypatch):
 @pytest.fixture
 def lead(cfg, runner, tmp_path):
     """A task in a project, and a repository beside it that is not one."""
-    projects.add(cfg, runner, make(tmp_path / "code/app"), "app", "main")
+    projects.add(cfg, make(tmp_path / "code/app"), "app", "main")
     make(tmp_path / "code/api", "https://github.com/me/api.git", branch="trunk")
     ops = Ops(cfg, Store(cfg.home / "cabana.db"), runner)
     task = ops.store.new_task("Show streaks", "app", name="Streaks")
@@ -492,7 +446,6 @@ def test_an_agent_asks_to_add_a_repository(lead, runner, tmp_path):
     p = ops.cfg.project("api")
     assert (p.base, p.forge_host) == ("trunk", "github.com")
     assert (p.setup, p.test, p.lint) == (["npm ci"], ["npm test", "echo `date`"], [])
-    assert "api" in [name for name, _ in runner.registered]
     [m] = ops.store.pending(task)
     assert f"`cabana repo T{task} api`" in m["body"]
 
@@ -508,7 +461,7 @@ def test_only_the_add_option_adds_the_repository(lead, tmp_path, said):
 
 def test_an_agent_cannot_approve_its_own_repository(lead, tmp_path, monkeypatch, capsys):
     ops, task = lead
-    monkeypatch.setenv("AO_SESSION_ID", ops.store.session(task)["runner_id"])
+    monkeypatch.setenv("CABANA_CHAT_ID", ops.store.session(task)["runner_id"])
     monkeypatch.setattr("sys.stdin", io.StringIO(wanted(tmp_path)))
     cli.run(cli.parser().parse_args(["request-project", f"T{task}"]))
     assert "Asked Q1" in capsys.readouterr().out
@@ -521,12 +474,13 @@ def test_an_agent_cannot_approve_its_own_repository(lead, tmp_path, monkeypatch,
 def test_a_repository_that_cannot_be_added_keeps_the_card(lead, runner, tmp_path):
     ops, task = lead
     q = ops.request_project(task, wanted(tmp_path))
-    runner.down = True
-    with pytest.raises(CabanaError, match="ao is down"):
+    path = tmp_path / "code/api"
+    path.rename(tmp_path / "moved")
+    with pytest.raises(CabanaError):
         ops.answer(q, "a")
     assert ops.store.item(q)["state"] == "open" and not ops.store.pending(task)
-    runner.down = False
-    projects.add(ops.cfg, runner, tmp_path / "code/api", "backend", "trunk")  # by yourself
+    (tmp_path / "moved").rename(path)
+    projects.add(ops.cfg, tmp_path / "code/api", "backend", "trunk")  # by yourself
     ops.answer(q, "a")
     assert f"`cabana repo T{task} backend`" in ops.store.pending(task)[0]["body"]
 

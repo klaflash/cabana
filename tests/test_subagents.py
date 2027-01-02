@@ -1,7 +1,6 @@
 import io
 
 import pytest
-from test_cabana import ao  # noqa: F401
 
 from cabana import cli
 from cabana.config import REPO, CabanaError
@@ -60,7 +59,7 @@ def test_a_subagent_cannot_start_another(ops, task):
 def test_needs_a_job_and_a_task_chat(ops, task, monkeypatch):
     with pytest.raises(CabanaError, match="stdin"):
         ops.subagent(task, "researcher", "docs", " ", "s1")
-    monkeypatch.delenv("AO_SESSION_ID", raising=False)
+    monkeypatch.delenv("CABANA_CHAT_ID", raising=False)
     monkeypatch.setattr("sys.stdin", io.StringIO("Job"))
     a = cli.parser().parse_args(["subagent", f"T{task}", "researcher", "docs"])
     with pytest.raises(CabanaError, match="inside a task's chat"):
@@ -72,7 +71,7 @@ def test_close_stops_the_lead_then_its_running_subagents(ops, task, monkeypatch)
     ops.runner.sessions["s1"] = SessionStatus.WORKING
     ops.runner.helpers = [
         helper("b1"),
-        helper("r1", state="needs_input"),
+        helper("r1", state="working"),
         helper("r2", state="done"),
         helper("b2", parent="elsewhere"),
     ]
@@ -103,22 +102,6 @@ def test_close_stays_open_if_a_subagent_may_still_run(ops, task, monkeypatch, er
         with pytest.raises(CabanaError):
             ops.close(task)
     assert bool(ops.store.session(task)["closed_at"]) is closed
-
-
-def test_start_arguments(ao, ops):  # noqa: F811
-    app = ops.cfg.projects["app"]
-    ao("spawn").start_subagent(app, "Builder: x", "-- not a flag", "m-strong")
-    assert ao.args() == [
-        *("--json", "subagent", "start", "--name=Builder: x", "--agent=cursor"),
-        *("--model=m-strong", "--"),
-        "-- not a flag",
-    ]
-
-
-def test_start_in_its_own_worktree(ao, ops):  # noqa: F811
-    app = ops.cfg.projects["app"]
-    ao("spawn").start_subagent(app, "Builder: x", "Job", "m-strong", worktree=True)
-    assert ao.args()[-4:] == ["--model=m-strong", "--worktree", "--", "Job"]
 
 
 def test_new_tasks_use_the_feature_workflow(ops, task):

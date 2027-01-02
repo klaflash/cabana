@@ -15,11 +15,9 @@ missing=0
 need() { # name, how to get it
   if command -v "$1" >/dev/null; then echo "ok    $1"; else echo "FAIL  $1: $2"; missing=1; fi
 }
-pinned() { sed -n "s/^$1 = \"\([^\"]*\)\".*/\1/p" versions.toml; }
 need git "xcode-select --install"
 need uv "brew install uv"
 need terminal-notifier "brew install terminal-notifier"
-need ao "brew install --cask agent-orchestrator (tested: $(pinned ao))"
 [ "$missing" = 0 ] || stop "run scripts/init.sh, which installs what is missing."
 
 step "cabana"
@@ -33,15 +31,7 @@ esac
 cabana ls >/dev/null # creates the config on first use
 echo "Config: ${CABANA_HOME:-$HOME/.cabana}/config.toml"
 
-step "Orchestrator service"
-if ao service status --json | grep -q '"installed": *true'; then
-  echo "Already installed."
-else
-  # The service copies these when it is installed.
-  AO_TELEMETRY_REMOTE=off DO_NOT_TRACK=1 AO_VERSION_REFRESH=off ao service install
-fi
-
-step "Skills and project settings"
+step "Skills and adapters"
 cabana sync
 
 step "cabana service"

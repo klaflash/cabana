@@ -197,10 +197,10 @@ def test_the_states_of_a_message(ops, started, sup):
     assert states(ops, sup, started) == [("Go", "queued")]
     ops.store.db.execute("UPDATE message SET tried_at = 'x'")
     assert states(ops, sup, started) == [("Go", "sending")]
-    ops.store.db.execute("UPDATE message SET error = 'no ao'")
+    ops.store.db.execute("UPDATE message SET error = 'no runner'")
     assert states(ops, sup, started) == [("Go", "failed")]
     assert line(ops, sup, started) == "Not delivered, retrying"
-    assert page(ops, sup, started)["undelivered"][0]["error"] == "no ao"
+    assert page(ops, sup, started)["undelivered"][0]["error"] == "no runner"
     ops.stop(started)
     assert states(ops, sup, started) == [("Go", "held")]
     assert line(ops, sup, started) == "Stopped" and not page(ops, sup, started)["undelivered"]

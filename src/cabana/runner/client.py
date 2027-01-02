@@ -129,7 +129,7 @@ class Agent:
         if method == "session/update":
             self.on_update(params["update"])
         elif method == "session/request_permission":
-            # The same as `ao`'s automatic approval. What worktree.py denies never gets here.
+            # Allow it. What worktree.py denies never gets here.
             kinds = {o["kind"]: o["optionId"] for o in reversed(params["options"])}
             pick = kinds.get("allow_once") or kinds.get("allow_always")
             outcome = (
