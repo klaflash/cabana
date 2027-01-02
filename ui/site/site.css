@@ -48,7 +48,7 @@ a svg, .copy svg { width: 17px; height: 17px; }
   color: var(--background);
   padding: 0 22px;
   height: 48px;
-  border-radius: 99px;
+  border-radius: var(--radius);
   font-weight: 500;
   justify-content: center;
   min-width: 202px;
@@ -192,10 +192,7 @@ main { isolation: isolate; overflow-x: clip; }
   height: 36px;
   padding-inline: 14px;
   gap: 8px;
-  color: var(--action);
-  background: color-mix(in srgb, var(--action) 16%, transparent);
 }
-.poster .copy:hover { background: color-mix(in srgb, var(--action) 23%, transparent); }
 .poster .copy::after { content: ''; position: absolute; inset: -4px 0; }
 .poster .hint {
   color: color-mix(in srgb, var(--foreground) 85%, var(--paper));
