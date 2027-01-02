@@ -269,19 +269,19 @@ function Brief({ t, d }: { t: Task; d: Detail }) {
   const { busy, edits } = useUi();
   const off = busy.has(`T${t.id}`) || t.line === 'Starting';
   const edit = edits[t.id];
-  if (d.text !== null && edit !== undefined) return <BriefEditor t={t} edit={edit} off={off} />;
+  if (d.draft !== null && edit !== undefined) return <BriefEditor t={t} edit={edit} off={off} />;
   return (
     <>
       {(t.title !== t.name || !d.body) && <p className="max-w-reading font-serif text-read wrap-anywhere">{t.title}</p>}
       {d.body && <Md html={d.body} className="not-first:mt-3.75" />}
-      {d.text !== null && (
+      {d.draft !== null && (
         <Button
           id="edit-brief"
           variant="outline"
           className="mt-3.75"
           disabled={off}
           onClick={() => {
-            flushSync(() => startEdit(t.id, d.text!, d.files));
+            flushSync(() => startEdit(t.id, d.draft!, d.files));
             byId('brief')?.focus();
           }}
         >
@@ -740,8 +740,8 @@ export function TaskPage({ id, state }: { id: number; state: ServerState }) {
         </Section>
       )}
       {over && decisions}
-      {(d.body || t.title !== t.name || d.text !== null) && (
-        <Section name="Original brief" closed={(!!d.summary && d.text === null) || items.length > 0}>
+      {(d.body || t.title !== t.name || d.draft !== null) && (
+        <Section name="Original brief" closed={(!!d.summary && d.draft === null) || items.length > 0}>
           <Brief t={t} d={d} />
         </Section>
       )}

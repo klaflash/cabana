@@ -294,3 +294,38 @@ def test_a_new_question_keeps_it_from_going_back(ops, sup, saved):
     question(ops, saved)
     sup.tick()
     assert ops.store.session(saved)
+
+
+def test_an_edit_while_its_questions_are_asked(ops, sup, saved):
+    ops.start(saved, settle=True)
+    item = question(ops, saved)
+    ops.describe(saved, body=BODY)  # nothing changed
+    assert ops.store.item(item)["state"] == "open"
+    ops.describe(saved, body="Days after all.")
+    assert ops.store.item(item)["state"] == "withdrawn"
+    sup.tick()
+    assert "edited T1" in ops.runner.sent[-1][1]
+    ops.describe(saved, body="Or months.")  # during its turn
+    for report in (lambda: question(ops, saved), lambda: None):
+        try:
+            report()
+        except CabanaError as e:
+            assert "edited T1" in str(e)
+    assert not ops.store.open_items(saved)
+    question(ops, saved)  # it has read the new text
+    sup.tick()
+    assert len(ops.runner.sent) == 1
+
+
+def test_an_edit_after_the_last_answer_asks_again(ops, sup, saved):
+    ops.start(saved, settle=True)
+    ops.settled(saved, "x")
+    ops.describe(saved, body="Days after all.")
+    sup.tick()
+    assert ops.store.session(saved) and ops.store.task(saved)["settling"] == 1
+
+
+def test_no_edit_once_it_builds(ops, saved):
+    ops.start(saved)
+    with pytest.raises(CabanaError, match="has started"):
+        ops.describe(saved, body="x")

@@ -34,3 +34,16 @@ def test_ready_and_not_scanned(w, ui):  # noqa: F811
     page.goto(f"{w.url}/#task/{other}")
     expect(page.get_by_text("Not scanned yet.")).to_be_visible()
     expect(page.get_by_role("link", name="Login, not started", exact=True)).to_be_visible()
+
+
+def test_edit_while_its_questions_are_asked(w, ui):  # noqa: F811
+    t = w.scanned(w.task("Add a streak", "Streak", start=False), open=["What breaks it?"])
+    w.ops.start(t, settle=True)
+    w.ask(t, "What breaks a streak?")
+    page = ui(f"#task/{t}")
+    button(page, "Original brief").click()
+    button(page, "Edit").click()
+    page.get_by_label("Task description").fill("Add a daily streak")
+    button(page, "Save").click()
+    expect(page.get_by_text("What breaks a streak?")).to_have_count(0)
+    assert w.store.task(t)["title"] == "Add a daily streak"

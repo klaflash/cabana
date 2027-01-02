@@ -628,13 +628,13 @@ def view_task(ops: Ops, supervisor: Supervisor, t, line: str) -> dict:
         (i["answered_at"], {"point": None, "card": view_answered(ops, i)}) for i in answered
     ]
     decisions.sort(key=lambda d: d[0])
+    text = "\n\n".join(x for x in (t["title"], t["body"]) if x)
     return {
         "id": t["id"],
         "scan": scan.lists(store, t),
         "body": typed.render(t["body"]),
-        "text": "\n\n".join(x for x in (t["title"], t["body"]) if x)
-        if s is None and t["state"] != "done"
-        else None,
+        "text": text if s is None and t["state"] != "done" else None,
+        "draft": text if (s is None or t["settling"]) and t["state"] != "done" else None,
         "workflow": t["workflow"],
         "workflow_by": t["workflow_by"],
         "automerge": None if t["automerge"] is None else bool(t["automerge"]),
@@ -1298,11 +1298,9 @@ def create_app(supervisor: Supervisor) -> FastAPI:
             if task_id in starting:
                 raise CabanaError(f"T{task_id} is already starting.")
             with ops.store.tx():
-                ops.describe(task_id, *split_text(body.text))
                 if body.files and ops.store.task(task_id)["cloud"]:
                     raise CabanaError(NOT_IN_CLOUD)
-                if body.files is not None:
-                    attached.replace(ops.store, task_id, body.files)
+                ops.describe(task_id, *split_text(body.text), body.files)
             return shown(ops, task)
 
     @app.post("/api/tasks/{task_id}/workflow")

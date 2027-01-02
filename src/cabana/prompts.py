@@ -363,6 +363,16 @@ task: change no files, commit nothing, choose no workflow and build nothing. Aft
    ```
 
 {rules}"""
+
+
+def edited(task_id: int) -> str:
+    return (
+        f"The user edited T{task_id}. Read it again with `cabana context T{task_id}`. An open card about the old text is "
+        "gone. Go on finding out what the user must decide, and ask again only what is still open. "
+        f"{RULES}"
+    )
+
+
 CHECK_SCAN = (
     "The light scan below is not proof. Before you plan or build, check its lists against the code as it is now and "
     "settle what the code answers. Ask the user the questions that are still open all at once, by the cabana-protocol "

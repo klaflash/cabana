@@ -295,7 +295,8 @@ export interface Detail {
   id: number;
   scan: Record<'open' | 'decided' | 'waits', Found[]> | null; // null: its text was not scanned yet
   body: string; // HTML
-  text: string | null; // the title and body as written, to edit. null once it has started
+  text: string | null; // the title and body as written. null once it has a chat
+  draft: string | null; // the same, to edit. Also while the chat only asks its open questions
   workflow: string | null; // null: the lead has not chosen yet
   automerge: boolean | null; // null: as the settings say
   workflow_by: 'user' | 'lead' | null;

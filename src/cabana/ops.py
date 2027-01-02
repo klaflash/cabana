@@ -337,6 +337,7 @@ class Ops:
         """The lead has no questions left. The supervisor puts the task back once its turn is over."""
         if not summary.strip():
             raise CabanaError("The summary is empty.")
+        self._refuse_old_text(task_id)
         with self.store.tx():
             if not self._named_task(task_id)["settling"]:
                 raise CabanaError(f"T{task_id} has started. Carry on with the task.")
@@ -661,15 +662,46 @@ class Ops:
             raise CabanaError(f"T{task_id} is starting, so it cannot be edited.")
         return t
 
-    def describe(self, task_id: int, title: str | None = None, body: str | None = None) -> None:
-        """Change what a task that has not started asks for. Call it in a transaction."""
-        self._editable(task_id)
+    def describe(
+        self,
+        task_id: int,
+        title: str | None = None,
+        body: str | None = None,
+        files: list[str] | None = None,
+    ) -> None:
+        """Change what a task that has not started asks for, also while only its questions are asked.
+        Call it in a transaction."""
+        t = self.store.task(task_id)
+        asking = t["state"] != "done" and t["settling"] and self.store.session(task_id)
+        if not asking:
+            self._editable(task_id)
+        before = scan.mark(self.store, t)
         if title is not None:
             if not title.strip():
                 raise CabanaError("A task needs a title.")
             self.store.set("task", task_id, title=title.strip())
         if body is not None:
             self.store.set("task", task_id, body=body)
+        if files is not None:
+            attached.replace(self.store, task_id, files)
+        if asking and scan.mark(self.store, self.store.task(task_id)) != before:
+            # Its questions were about the old text, so the chat asks again what is still open.
+            self.store.withdraw(task_id, "decision", "stopped")
+            self.store.withdraw_replies(task_id)
+            self.store.set("task", task_id, settling=1)
+            if not self._edit_on_its_way(task_id):
+                self.store.add_message(task_id, "answer", prompts.edited(task_id))
+            self.store.release(task_id)
+
+    def _edit_on_its_way(self, task_id: int):
+        told = prompts.edited(task_id)
+        return next((m for m in self.store.pending(task_id) if m["body"] == told), None)
+
+    def _refuse_old_text(self, task_id: int) -> None:
+        """The chat reports on a text that you edited during its turn. It hears so right here."""
+        if m := self._edit_on_its_way(task_id):
+            self.store.set("message", m["id"], delivered_at=now(), error=None)
+            raise CabanaError(prompts.edited(task_id))
 
     def pick_workflow(self, task_id: int, name: str | None) -> None:
         """Your choice for a task that has not started, which the lead cannot change. None: the lead
@@ -2413,6 +2445,7 @@ class Ops:
             (visual_path(x["visual"]), [visual_path(o["visual"]) for o in x["options"]])
             for x in asked
         ]
+        self._refuse_old_text(task_id)
         with self.store.tx():
             self._named_task(task_id)
             if any(i["kind"] == "decision" for i in self.store.open_items(task_id)):
