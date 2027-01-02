@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect } from 'react';
 import { flushSync } from 'react-dom';
+import { elsewhere } from '@/api';
 import { followCard, listenToArrows, tabInSidebar, toSidebar } from '@/arrows';
 import { Bar } from '@/components/bar';
 import { CompletedPage, RecentlyCompleted } from '@/components/completed-page';
@@ -32,6 +33,9 @@ const Banner = ({ title, children }: { title: string; children: string }) => (
 function Banners() {
   const { server, lost, outdated } = useUi();
   if (lost && server?.hosted) return <Banner title="Disconnected.">This page reconnects by itself.</Banner>;
+  if (lost && elsewhere) {
+    return <Banner title="Your computer cannot be reached.">It may be asleep, or your phone is not connected to Tailscale. This page reconnects by itself.</Banner>;
+  }
   if (lost && server?.update.running) {
     return (
       <Banner title="Updating Cabana.">
@@ -63,13 +67,13 @@ function Banners() {
   );
 }
 
-/** A hosted Cabana has its setup on its own pages. */
-const FirstProject = ({ at }: { at: string }) => (
+/** A hosted Cabana has its setup on its own pages, and your phone has none. */
+const FirstProject = ({ at }: { at?: string }) => (
   <Empty>
     <Sketch scene="new" />
     <Title serif>No projects yet…</Title>
-    <p className="mx-auto mt-2 mb-5 max-w-90 text-muted-foreground">Connect a repository, then describe a task for it. An agent starts on it.</p>
-    <a href={at} className={buttonVariants()}>Add project</a>
+    <p className="mx-auto mt-2 mb-5 max-w-90 text-muted-foreground">{at ? 'Connect a repository, then describe a task for it. An agent starts on it.' : 'Add one on your computer first.'}</p>
+    {at && <a href={at} className={buttonVariants()}>Add project</a>}
   </Empty>
 );
 
@@ -136,8 +140,8 @@ export function App() {
   const id = taskId();
   const waiting = server && waitingOn(server.tasks);
   // The first page, until there is a project to work on.
-  const first = onQueue() && !!server?.hosted && !server.projects.length;
-  const setup = !server?.hosted && (onSetup() || (onQueue() && !!server && !server.projects.length));
+  const first = onQueue() && (!!server?.hosted || elsewhere) && !!server && !server.projects.length;
+  const setup = !server?.hosted && !elsewhere && (onSetup() || (onQueue() && !!server && !server.projects.length));
   const queue = (onQueue() || onSetup()) && !setup && !first;
   const dots = !id && !setup && 'dotted';
 
@@ -203,7 +207,7 @@ export function App() {
           </header>
           {server && id && <TaskPage key={hash} id={id} state={server} />}
           {server && setup && <SetupPage state={server} />}
-          {server?.hosted && first && <FirstProject at={server.hosted.add_project} />}
+          {server && first && <FirstProject at={server.hosted?.add_project} />}
           {server && onLinks() && <LinksPage state={server} />}
           {server && onCompleted() && <CompletedPage state={server} />}
           {server && queue && (

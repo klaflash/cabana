@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { ServerState, Task } from '@/api';
+import { elsewhere, type ServerState, type Task } from '@/api';
 import { searchProject } from '@/components/bar';
 import { Chevron, Icon, type IconName, Mark } from '@/components/icons';
 import { type Pose, Robot } from '@/components/robot';
@@ -222,7 +222,7 @@ function Tasks({ state }: { state: ServerState }) {
           <a href={state.hosted.add_project} title="Add project" aria-label="Add project" className={cn(SMALL, '-mr-1.5')}>
             <Icon name="plus" />
           </a>
-        ) : (
+        ) : !elsewhere && (
           <button
             type="button"
             title="Add project"

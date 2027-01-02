@@ -4,7 +4,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { toast } from 'sonner';
-import { type Added, type Asking, type Detail, get, type Model, type Item, type Lead, listen, type Past, type Runner, type ServerState, type Settings, type Setup, post as call, send, type Task, upload } from '@/api';
+import { type Added, type Asking, type Detail, elsewhere, get, type Model, type Item, type Lead, listen, type Past, type Runner, type ServerState, type Settings, type Setup, post as call, send, type Task, upload } from '@/api';
 import { REACTIONS, type Reaction } from '@/components/robot';
 import { filesIn, isOver, labelOf } from '@/format';
 import type { Spoken } from '@/spoken';
@@ -519,11 +519,20 @@ function freeName(key: Key, name: string): string {
   return free;
 }
 
+function pickHere(key: Key): void {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.multiple = true;
+  input.onchange = () => files.copy(key, [...(input.files ?? [])]);
+  input.click();
+}
+
 /** Files and folders for a draft. */
 export const files = {
   copy: (key: Key, list: File[]) => list.forEach((f) => void adding(key, async () => [await upload(f, freeName(key, f.name))])),
   find: (key: Key, paths: string[]) => adding(key, () => call<Added[]>('/api/files/find', { paths })),
-  pick: (key: Key) => adding(key, () => call<Added[]>('/api/files/pick', {})),
+  /** The computer's own picker, or on your phone the phone's. */
+  pick: (key: Key) => (elsewhere ? pickHere(key) : adding(key, () => call<Added[]>('/api/files/pick', {}))),
   remove: (key: Key, path: string) => putFiles(key, filesOf(key).filter((f) => f.path !== path)),
 };
 

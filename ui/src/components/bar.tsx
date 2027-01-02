@@ -1,6 +1,6 @@
 import { type ComponentProps, Fragment, type KeyboardEvent as Press, type ReactNode, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import type { Link, ServerState, Task, Workflow } from '@/api';
+import { elsewhere, type Link, type ServerState, type Task, type Workflow } from '@/api';
 import { Attach, fileTag, NOT_IN_CLOUD, useFiles } from '@/components/files';
 import { Icon, type IconName, Mark } from '@/components/icons';
 import { LimitNotice } from '@/components/limit-notice';
@@ -475,7 +475,7 @@ export function Bar({ state }: { state: ServerState }) {
         ),
         pick: () => change({ project: '' }),
       },
-      {
+      ...(elsewhere && !hosted ? [] : [{
         key: ADD,
         show: (
           <>
@@ -485,7 +485,7 @@ export function Bar({ state }: { state: ServerState }) {
         ),
         // Closing the dialog returns to the text, which opens the bar again.
         pick: () => (hosted ? location.assign(hosted.add_project) : set({ dialog: { kind: 'project', added: (project) => change({ project }) } })),
-      },
+      }]),
     ],
     options: () => [
       {
@@ -519,7 +519,7 @@ export function Bar({ state }: { state: ServerState }) {
         ),
         pick: () => pickAgent(a),
       })),
-      ...(hosted ? [] : [{
+      ...(hosted || (elsewhere && !state.cloud) ? [] : [{
         key: 'cloud',
         off: state.cloud && !fresh.cloud && !!problemOf(chosen),
         show: commandRow(
@@ -541,7 +541,7 @@ export function Bar({ state }: { state: ServerState }) {
           pick: () => change({ merge: fresh.merge === merge ? undefined : merge }),
         };
       }),
-      ...(hosted ? [] : [{ key: 'add', show: commandRow('attach', '/add', 'Add files or folders'), pick: () => void give.pick() }]),
+      ...(hosted ? [] : [{ key: 'add', show: commandRow('attach', '/add', elsewhere ? 'Add files' : 'Add files or folders'), pick: () => void give.pick() }]),
       { key: 'name', show: commandRow('edit', '/name', 'Add a short name'), pick: () => setNaming(fresh.name ?? '') },
       {
         key: 'save',
@@ -578,18 +578,18 @@ export function Bar({ state }: { state: ServerState }) {
         show: commandRow('guide', '/guide', 'How Cabana works'),
         pick: () => set({ dialog: { kind: 'settings', at: 'Guide' } }),
       },
-      hosted ? {
+      ...(hosted ? [{
         key: 'account',
         show: commandRow('account', '/account', 'Keys, repositories and projects'),
         pick: () => location.assign(hosted.account),
-      } : {
+      }] : elsewhere ? [] : [{
         key: 'setup',
         show: commandRow('check', '/setup', 'Agents, GitHub and GitLab'),
         pick: () => {
           close();
           goTo('setup');
         },
-      },
+      }]),
     ],
     workflow: () =>
       [undefined, ...state.workflows].map((w) => ({

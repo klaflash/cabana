@@ -1,12 +1,13 @@
 import { type Dispatch, type ReactNode, type SetStateAction, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { COUNTS, lookOf, setLook, THEMES } from '@/appearance';
-import { get, type Role, type Runner, type Settings as Saved, type Setup } from '@/api';
+import { elsewhere, get, type Role, type Runner, type Settings as Saved, type Setup } from '@/api';
 import { Connections } from '@/components/connections';
 import { Guide } from '@/components/guide';
 import { Icon, type IconName } from '@/components/icons';
 import { AgentLogo } from '@/components/model-name';
 import { ModelPicker, useModels } from '@/components/model-picker';
+import { Phone } from '@/components/phone';
 import { Row, Segments, type Values } from '@/components/settings-dialog';
 import { Robot } from '@/components/robot';
 import { CloudItem, CloudSetting } from '@/components/setup-page';
@@ -79,6 +80,7 @@ const SECTIONS: [string, IconName][] = [
   ['Models', 'cube'],
   ['Workflows', 'models'],
   ['Connections', 'link'],
+  ['Phone', 'phone'],
   ['Appearance', 'palette'],
   ['Guide', 'guide'],
 ];
@@ -86,8 +88,9 @@ const SECTIONS: [string, IconName][] = [
 export function Settings({ agent, at: first = 'Models', workflow, closed }: { agent?: string; at?: string; workflow?: string; closed?: () => void }) {
   const { server } = useUi();
   const [at, setAt] = useState(first);
-  // A hosted Cabana has its connections on its account page.
-  const sections = SECTIONS.filter(([name]) => name !== 'Connections' || (server && !server.hosted));
+  // A hosted Cabana has its connections on its account page. On your phone, neither can be changed.
+  const local = server && !server.hosted && !elsewhere;
+  const sections = SECTIONS.filter(([name]) => local || !['Connections', 'Phone'].includes(name));
   const close = () => {
     set({ dialog: null });
     closed?.();
@@ -134,6 +137,11 @@ export function Settings({ agent, at: first = 'Models', workflow, closed }: { ag
           {at === 'Connections' && (
             <Section title="Connections">
               <Connections />
+            </Section>
+          )}
+          {at === 'Phone' && (
+            <Section title="Phone">
+              <Phone />
             </Section>
           )}
           <Section title="Appearance" hidden={at !== 'Appearance'}>
@@ -331,7 +339,7 @@ function SharedModels({ hidden, footer, saved, setSaved, tab: picked, setTab, dr
   const note = inCloud
     ? connected
       ? `Used for new ${account ? '' : '/cloud '}tasks in every project. A task that has started keeps its models.`
-      : `Add a key${account ? ' under Account' : ''} to change the models.`
+      : `Add a key${account ? ' under Account' : elsewhere ? ' on your computer' : ''} to change the models.`
     : tab === standard
       ? 'Used for new chats and sub-agents. A task that has started keeps its agent.'
       : `Used when you switch a task to it, for example with /${commandOf(tab)}.`;
@@ -367,13 +375,15 @@ function SharedModels({ hidden, footer, saved, setSaved, tab: picked, setTab, dr
         <TabsContent value={tab} tabIndex={-1} className="grid gap-3.5 pt-4 outline-none">
           {inCloud && !account && (
             <div className="divide-y rounded-2xl border">
-              <CloudItem
-                connected={connected}
-                onChange={(now) => {
-                  setChangedKey(now);
-                  if (now) loadModels(CLOUD); // another key can offer others
-                }}
-              />
+              {!elsewhere && (
+                <CloudItem
+                  connected={connected}
+                  onChange={(now) => {
+                    setChangedKey(now);
+                    if (now) loadModels(CLOUD); // another key can offer others
+                  }}
+                />
+              )}
               <CloudSetting
                 logo={<Robot className="h-5" />}
                 name="Cabana Cloud"

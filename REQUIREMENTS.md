@@ -31,6 +31,7 @@ Numbers are permanent. Never renumber or reuse them.
 - **RQ17** Links saved per task, easy to find again.
 - **RQ18** Close a chat or agent while its task stays open as blocked or waiting.
 - **RQ20** Your own UI, with parts that outlive any AI framework.
+- **RQ21** Your tasks, answers and approvals on your phone, free, while your computer is on.
 
 ## Nice to have
 
@@ -39,4 +40,4 @@ Numbers are permanent. Never renumber or reuse them.
 
 ## Does not matter
 
-Mobile, other model providers, and a fixed number of stages.
+A native mobile app, other model providers, and a fixed number of stages.

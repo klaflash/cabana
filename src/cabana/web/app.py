@@ -51,6 +51,7 @@ from cabana.config import (
     save_models,
 )
 from cabana.ops import Ops
+from cabana.phone import Phone
 from cabana.runner import chats
 from cabana.runner.base import FINISHED, RUNNING, SessionStatus, runner_of
 from cabana.store import Store, automatic, older_than, testing
@@ -978,6 +979,8 @@ def create_app(supervisor: Supervisor) -> FastAPI:
     origins = {h: f"http://{h}" for h in (f"127.0.0.1:{cfg.port}", f"localhost:{cfg.port}")}
     if site:
         origins = {site.host: site.address}
+    local = frozenset(origins)
+    phone = None if site else Phone(cfg.home, cfg.port)
     starting, starting_lock = supervisor.starting.tasks, supervisor.starting.lock
     page = version()
     # Read only once, because a pull can change the checkout under this process.
@@ -994,7 +997,15 @@ def create_app(supervisor: Supervisor) -> FastAPI:
             yield
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, dependencies=[Depends(working)])
-    here = APIRouter()  # what reads or changes this computer, so a hosted cabana has none of it
+
+    def at_the_computer(request: Request) -> None:
+        if request.headers.get("host") not in local:
+            raise HTTPException(403, "You can do this only on the computer itself.")
+
+    # What reads or changes this computer, so a hosted cabana has none of it. Your phone has only
+    # what is in `near`.
+    near = APIRouter()
+    here = APIRouter(dependencies=[Depends(at_the_computer)])
 
     @contextmanager
     def opened() -> Iterator[Ops]:
@@ -1028,11 +1039,16 @@ def create_app(supervisor: Supervisor) -> FastAPI:
     async def only_this_page(request: Request, call_next):
         # A site you visit can send requests here, and with DNS rebinding can read replies.
         host = request.headers.get("host")
-        if host not in origins:
+        access = phone and phone.access  # one reading, because it can be turned off meanwhile
+        if host in origins:
+            origin = origins[host]
+        elif access and host == access.host:
+            if problem := phone.refuses(request.headers):
+                return JSONResponse({"detail": problem}, 403)
+            origin = access.origin
+        else:
             return JSONResponse({"detail": "Unknown host."}, 403)
-        if request.method not in ("GET", "HEAD") and (
-            request.headers.get("origin") != origins[host]
-        ):
+        if request.method not in ("GET", "HEAD") and request.headers.get("origin") != origin:
             return JSONResponse({"detail": "Unknown origin."}, 403)
         response = await call_next(request)
         response.headers.setdefault("Content-Security-Policy", PAGE_CSP)
@@ -1068,12 +1084,14 @@ def create_app(supervisor: Supervisor) -> FastAPI:
         )
 
     @app.get("/api/stream")
-    async def stream(task: int | None = None, app: bool = False):
+    async def stream(request: Request, task: int | None = None, app: bool = False):
+        away = phone and request.headers.get("host") not in local
+
         async def states():
             last, quiet = None, 0
             shows: list[int] = []
             with opened() as ops, listed(shows) if app else nullcontext():
-                while True:
+                while not away or not phone.refuses(request.headers):  # it can be turned off
                     while shows:
                         yield f"event: show\ndata: {shows.pop(0)}\n\n"
                     state = json.dumps(shown(ops, task))
@@ -1380,11 +1398,11 @@ def create_app(supervisor: Supervisor) -> FastAPI:
     def cloud_models():
         return supervisor.ops.cloud.models()
 
-    @here.get("/api/version")
+    @near.get("/api/version")
     def running():
         return {"commit": commit, "name": update.name(commit) if commit else None}
 
-    @here.get("/api/models/{agent}")
+    @near.get("/api/models/{agent}")
     def models(agent: str):
         return runner.models(agent)
 
@@ -1421,7 +1439,7 @@ def create_app(supervisor: Supervisor) -> FastAPI:
         with opened() as ops:
             return shown(ops, task)
 
-    @here.post("/api/settings/project")
+    @near.post("/api/settings/project")
     def save_project(body: ProjectModels, task: int | None = None):
         save_models(cfg.home, body.project, body.agent, body.models, body.runner)
         cfg.reload()
@@ -1429,7 +1447,7 @@ def create_app(supervisor: Supervisor) -> FastAPI:
             return shown(ops, task) | {"settings": settings_of(ops)}
 
     # What you add to a new task. These return it, and the task is made with the paths.
-    @here.post("/api/files")
+    @near.post("/api/files")
     async def keep_file(name: str, request: Request):
         with opened() as ops:
             return await attached.save(cfg.home, ops.store, name, request.stream())
@@ -1515,6 +1533,18 @@ def create_app(supervisor: Supervisor) -> FastAPI:
         onboard.open_orchestrator()
         return jobs.view()
 
+    @here.get("/api/phone")
+    def phone_state():
+        return phone.view()
+
+    @here.post("/api/phone/on")
+    def phone_on():
+        return phone.turn_on()
+
+    @here.post("/api/phone/off")
+    def phone_off():
+        return phone.turn_off()
+
     # Changes nothing, but runs Git in the given folder, so other sites must not reach it.
     @here.post("/api/projects/check")
     def check_repository(body: Repository):
@@ -1533,6 +1563,7 @@ def create_app(supervisor: Supervisor) -> FastAPI:
             return shown(ops, task)
 
     if not site:
+        app.include_router(near)
         app.include_router(here)
     app.mount("/static", StaticFiles(directory=STATIC))
     return app

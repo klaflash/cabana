@@ -460,6 +460,20 @@ export interface Checked {
   remote: Remote;
 }
 
+/** Whether the page is open on your phone, through Tailscale (phone.tsx). */
+export interface PhoneAccess {
+  state: 'missing' | 'login' | 'ready'; // of Tailscale on this computer
+  on: boolean;
+  address: string | null;
+  login: string | null; // the only one who can open it
+  allow: string | null; // where you let Tailscale serve pages, if it asks
+  problem: string;
+}
+
+/** The page is open on another device than the computer that Cabana runs on. A hosted Cabana has its
+    own pages for what needs that computer, so check for it first. */
+export const elsewhere = !['127.0.0.1', 'localhost'].includes(location.hostname);
+
 const LOGIN = '/login'; // only a hosted Cabana asks for one
 
 /** Throws a message to show if it fails. */
@@ -468,7 +482,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   try {
     r = await fetch(path, init);
   } catch {
-    throw new Error(`cabana serve is not running.${init ? ' Nothing was saved.' : ''}`);
+    throw new Error(`${elsewhere ? 'Cabana cannot be reached.' : 'cabana serve is not running.'}${init ? ' Nothing was saved.' : ''}`);
   }
   if (r.status === 401) location.assign(LOGIN);
   const out = await r.json().catch(() => null);

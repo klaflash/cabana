@@ -413,7 +413,7 @@ def test_arrows_move_through_the_settings(w, ui):
     focused(page, dialog.get_by_role("combobox", name="Default agent"))
     press(page, "ArrowDown")
     focused(page, models_tab(dialog, "Cursor"))
-    press(page, "ArrowLeft", *["ArrowDown"] * 3, "Enter", "ArrowRight")
+    press(page, "ArrowLeft", *["ArrowDown"] * 4, "Enter", "ArrowRight")
     focused(page, dialog.get_by_role("group", name="Theme").locator("[aria-pressed=true]"))
 
 

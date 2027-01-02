@@ -569,3 +569,11 @@
     }
   }
 }
+
+/* An iPhone zooms the page into a text box whose text is smaller than this. */
+@supports (-webkit-touch-callout: none) {
+  input,
+  textarea {
+    font-size: max(16px, 1em);
+  }
+}

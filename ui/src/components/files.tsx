@@ -1,5 +1,5 @@
 import { type ClipboardEvent, type DragEvent, type RefObject, useState } from 'react';
-import type { Added } from '@/api';
+import { type Added, elsewhere } from '@/api';
 import { Icon } from '@/components/icons';
 import { OptionTag } from '@/components/option-tag';
 import { Tool } from '@/components/split-button';
@@ -45,7 +45,7 @@ export function useFiles(key: Key, box: RefObject<HTMLTextAreaElement | null>, o
       e.preventDefault();
       return take(data);
     }
-    const paths = off ? undefined : pathsIn(said);
+    const paths = off || elsewhere ? undefined : pathsIn(said);
     if (!paths) return;
     e.preventDefault();
     void files.find(key, paths).then((found) => {
@@ -78,8 +78,9 @@ export function useFiles(key: Key, box: RefObject<HTMLTextAreaElement | null>, o
 
 /** Opens the picker. Up and Down pass over it. */
 export function Attach({ of, onClick }: { of: Key; onClick: () => void }) {
+  const label = elsewhere ? 'Add files' : 'Add files or folders';
   return (
-    <Tool data-attach title="Add files or folders" aria-label="Add files or folders" disabled={useUi().busy.has(addingTo(of))} onClick={onClick}>
+    <Tool data-attach title={label} aria-label={label} disabled={useUi().busy.has(addingTo(of))} onClick={onClick}>
       <Icon name="attach" className="size-4" />
     </Tool>
   );

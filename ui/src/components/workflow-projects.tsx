@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { type Asking, get, type Settings, type Workflow } from '@/api';
+import { type Asking, elsewhere, get, type Settings, type Workflow } from '@/api';
 import { Chevron } from '@/components/icons';
 import { Counts, Earned, RoutinePushes } from '@/components/routine-pushes';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -71,9 +71,13 @@ export function WorkflowProjects({ shown }: { shown?: string }) {
         {!hosted && (
           <>
             Edit workflows or add your own in{' '}
-            <button type="button" className="font-mono text-xs text-foreground underline underline-offset-3" onClick={() => void openWorkflows()}>
-              ~/.cabana/workflows
-            </button>
+            {elsewhere ? (
+              <code className="font-mono text-xs">~/.cabana/workflows</code>
+            ) : (
+              <button type="button" className="font-mono text-xs text-foreground underline underline-offset-3" onClick={() => void openWorkflows()}>
+                ~/.cabana/workflows
+              </button>
+            )}
             . What automerge still asks about is in <code className="font-mono text-xs">~/.cabana/automerge.md</code>.{' '}
           </>
         )}
