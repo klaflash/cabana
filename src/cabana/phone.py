@@ -9,6 +9,8 @@ import json
 import os
 import re
 import shutil
+import socket
+import ssl
 import subprocess
 import threading
 from collections.abc import Mapping
@@ -23,6 +25,9 @@ from cabana.config import CabanaError, write_whole
 APP = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"  # it is also the command
 SCHEME = "https"
 SECONDS = 20
+CERTIFICATE_SECONDS = 45  # Tailscale gets one on the first visit, which has to wait for it
+QUICK_SECONDS = 3
+TRUSTED = "/etc/ssl/cert.pem"  # the authorities that macOS ships
 CONSENT = re.compile(r"https://login\.tailscale\.com/\S+")  # where you allow Serve, once
 NOT_RUNNING = "Open Tailscale on this computer and log in first."
 
@@ -119,9 +124,24 @@ class Phone:
     def _here(self) -> str:
         return f"http://127.0.0.1:{self.port}"
 
-    def view(self, allow: str | None = None) -> dict:
+    def _secure(self, host: str, seconds: float) -> bool:
+        """Connect like your phone does. It would warn you as long as there is no certificate."""
+        me = (asked("status") or {}).get("Self") or {}
+        name, _, port = host.rpartition(":")
+        try:
+            trusted = ssl.create_default_context(cafile=TRUSTED)
+            at = (me["TailscaleIPs"][0], int(port))
+            with (
+                socket.create_connection(at, seconds) as plain,
+                trusted.wrap_socket(plain, server_hostname=name),
+            ):
+                return True
+        except (OSError, KeyError, IndexError, ValueError):  # an SSLError is an OSError
+            return False
+
+    def view(self, allow: str | None = None, seconds: float = QUICK_SECONDS) -> dict:
         """For the page. `allow` is where you let Tailscale serve pages, if it asks for that."""
-        state, problem, on = "ready", "", False
+        state, problem, on, secure = "ready", "", False, False
         if not program():
             state = "missing"
         else:
@@ -131,12 +151,14 @@ class Phone:
                     state = "login"
                 elif self.access == now:
                     on = self._served(now.host) == self._here
+                    secure = on and self._secure(now.host, seconds)
             except CabanaError as e:
                 problem = str(e)
         address = self.access.origin if on and self.access else None
         return {
             "state": state,
             "on": on,
+            "secure": secure,
             "address": address,
             "login": self.access.login if on and self.access else None,
             "allow": allow,
@@ -167,7 +189,7 @@ class Phone:
                     notify.attempt(["open", allow])  # if it fails, the settings have the link
                 return self.view(allow)
             self._save(now)
-            return self.view()
+            return self.view(seconds=CERTIFICATE_SECONDS)
 
     def turn_off(self) -> dict:
         with self.changing:

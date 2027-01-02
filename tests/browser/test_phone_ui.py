@@ -45,6 +45,8 @@ def w(tmp_path, monkeypatch):
     monkeypatch.setattr(phones, "program", lambda: "tailscale")
     monkeypatch.setattr(phones, "asked", asked)
     monkeypatch.setattr(phones.Phone, "_serve", serve)
+    world.secure = False
+    monkeypatch.setattr(phones.Phone, "_secure", lambda self, host, seconds: world.secure)
     world.serve()
     yield world
     if world.sock:
@@ -88,6 +90,10 @@ def test_turn_it_on_and_off(w, page):
     expect(settings.get_by_role("button", name="Waiting for Tailscale")).to_be_disabled()
     assert w.opened == [["open", w.allow]]
     w.allow = None  # you allowed it, and it goes on by itself
+    expect(settings.get_by_text("The address has no certificate yet")).to_be_visible(timeout=8000)
+    expect(settings.get_by_role("img", name="QR code of the address")).to_have_count(0)
+    w.secure = True
+    settings.get_by_role("button", name="Try again").click()
     expect(settings.get_by_role("img", name="QR code of the address")).to_be_visible()
     expect(settings.get_by_text(f"http://{w.host}")).to_be_visible()
     expect(settings.get_by_text(f"Only {ME} can open it.")).to_be_visible()

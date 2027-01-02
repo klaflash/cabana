@@ -464,6 +464,7 @@ export interface Checked {
 export interface PhoneAccess {
   state: 'missing' | 'login' | 'ready'; // of Tailscale on this computer
   on: boolean;
+  secure: boolean; // its certificate is there, so your phone does not warn you
   address: string | null;
   login: string | null; // the only one who can open it
   allow: string | null; // where you let Tailscale serve pages, if it asks

@@ -1,6 +1,10 @@
 """The page on your phone through Tailscale: who gets in, and what is closed there."""
 
 import json
+import socket
+import ssl
+import subprocess
+import threading
 
 import pytest
 from fastapi.testclient import TestClient
@@ -57,6 +61,7 @@ def tailscale(tmp_path, monkeypatch):
     (folder / "served").write_text("{}")
     (folder / "serving").write_text(json.dumps(serving()))
     monkeypatch.setattr(phones, "program", lambda: str(command))
+    monkeypatch.setattr(Phone, "_secure", lambda self, host, seconds: True)
     return folder
 
 
@@ -230,3 +235,48 @@ def test_a_login_that_is_not_ascii(tmp_path):
     phone.access = phones.Access(HOST, "jürgen@example.com")
     assert not phone.refuses({"tailscale-user-login": "=?utf-8?q?j=C3=BCrgen@example.com?="})
     assert phone.refuses({"tailscale-user-login": "jurgen@example.com"})
+
+
+def test_it_says_if_there_is_no_certificate_yet(here, monkeypatch):
+    monkeypatch.setattr(Phone, "_secure", lambda self, host, seconds: False)
+    now = here.post("/api/phone/on").json()
+    assert (now["on"], now["secure"]) == (True, False)
+    monkeypatch.setattr(Phone, "_secure", lambda self, host, seconds: True)
+    assert here.get("/api/phone").json()["secure"]
+
+
+def test_only_a_trusted_certificate_for_the_name_counts(tmp_path, monkeypatch):
+    key, cert = tmp_path / "key.pem", tmp_path / "cert.pem"
+    subprocess.run(
+        [
+            *("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2"),
+            *("-keyout", str(key), "-out", str(cert), "-subj", "/CN=mac.example.ts.net"),
+            *("-addext", "subjectAltName=DNS:mac.example.ts.net"),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server.load_cert_chain(cert, key)
+    monkeypatch.setattr(phones, "asked", lambda *a: {"Self": {"TailscaleIPs": ["127.0.0.1"]}})
+    phone = Phone(tmp_path, 4317)
+    with socket.create_server(("127.0.0.1", 0)) as sock:
+        port = sock.getsockname()[1]
+
+        def answer():
+            while True:
+                try:
+                    plain, _ = sock.accept()
+                except OSError:
+                    return
+                try:
+                    server.wrap_socket(plain, server_side=True).close()
+                except OSError:
+                    plain.close()
+
+        threading.Thread(target=answer, daemon=True).start()
+        assert not phone._secure(f"mac.example.ts.net:{port}", 5)  # nobody trusts it
+        monkeypatch.setattr(phones, "TRUSTED", str(cert))
+        assert phone._secure(f"mac.example.ts.net:{port}", 5)
+        assert not phone._secure(f"other.example.ts.net:{port}", 5)
+    assert not phone._secure(f"mac.example.ts.net:{port}", 1)  # nothing answers

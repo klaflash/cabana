@@ -100,23 +100,29 @@ export function Phone() {
               <External className={link} href={now.allow}>Open the page again</External>
             </p>
           )}
-          <Button className="w-fit" disabled={busy || waits} onClick={() => void turn('on')}>{waits ? 'Waiting for Tailscale' : busy ? 'Turning on' : 'Turn on'}</Button>
+          <Button className="w-fit" disabled={busy || waits} onClick={() => void turn('on')}>{waits ? 'Waiting for Tailscale' : busy ? 'Getting the address ready' : 'Turn on'}</Button>
         </>
+      )}
+      {now?.on && !now.secure && (
+        <p role="status" className="text-sm">The address has no certificate yet, so your phone would show a warning. Try again in a minute.</p>
       )}
       {now?.on && now.address && (
         <>
-          <div className="flex items-center gap-5 max-sm:flex-col max-sm:items-start">
+          {now.secure && <div className="flex items-center gap-5 max-sm:flex-col max-sm:items-start">
             <Code text={now.address} />
             <div className="min-w-0 text-sm">
-              <p>Connect your phone to Tailscale, then scan this with its camera. The first time can take a few seconds.</p>
+              <p>Connect your phone to Tailscale, then scan this with its camera.</p>
               <p className="mt-2 flex items-center gap-1">
                 <span className="min-w-0 font-mono text-xs wrap-anywhere">{now.address}</span>
                 <CopyButton text={now.address} label="Copy address" />
               </p>
               <p className="mt-2 text-muted-foreground wrap-anywhere">Only {now.login} can open it.</p>
             </div>
+          </div>}
+          <div className="flex gap-2">
+            {!now.secure && <Button disabled={busy} onClick={() => void turn('on')}>Try again</Button>}
+            <Button variant="outline" disabled={busy} onClick={() => void turn('off')}>Turn off</Button>
           </div>
-          <Button variant="outline" className="w-fit" disabled={busy} onClick={() => void turn('off')}>{busy ? 'Turning off' : 'Turn off'}</Button>
         </>
       )}
       {problem && <p role="alert" className="text-sm text-bad wrap-anywhere">{problem}</p>}
