@@ -54,6 +54,22 @@ def test_it_links_to_the_beta_of_cabana_cloud(site, page):
     expect(link).to_have_attribute("href", "https://cloud.cabana.work/?from=site")
 
 
+@pytest.mark.parametrize("width", [320, 390, 768, 1440])
+def test_nothing_is_wider_than_the_screen(site, page, width):
+    page.set_viewport_size({"width": width, "height": 900})
+    page.goto(site)
+    expect(page.get_by_role("heading", name="Decisions, not chats.")).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth") == width
+
+
+def test_every_picture_loads(site, page):
+    page.goto(site)
+    pictures = page.locator("main img")
+    assert pictures.count() == 6
+    pictures.evaluate_all("all => all.forEach(i => { i.loading = 'eager' })")
+    pictures.evaluate_all("all => Promise.all(all.map(i => i.decode()))")
+
+
 def test_the_prompt_can_be_copied_from_the_page(site, page):
     page.context.grant_permissions(["clipboard-read", "clipboard-write"])
     page.goto(site)
@@ -65,7 +81,7 @@ def test_the_prompt_can_be_copied_from_the_page(site, page):
 def test_the_prompt_can_be_read_and_copied_in_a_window(site, page):
     page.context.grant_permissions(["clipboard-read", "clipboard-write"])
     page.goto(site)
-    page.get_by_role("button", name="View prompt").click()
+    page.get_by_role("button", name="View prompt").first.click()
     window = page.get_by_role("dialog", name="Install prompt")
     shown = window.get_by_label("Prompt instructions")
     expect(shown).to_contain_text(PROMPT)
