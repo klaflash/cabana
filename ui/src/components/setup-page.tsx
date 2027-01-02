@@ -32,8 +32,8 @@ const Group = ({ id, title, hint, warn, children }: { id: string; title: string;
   </section>
 );
 
-export const Done = ({ children }: { children: string }) => (
-  <span className="flex items-center gap-1.5 text-sm font-medium whitespace-nowrap">
+export const Done = ({ children, className }: { children: string; className?: string }) => (
+  <span className={cn('flex items-center gap-1.5 text-sm font-medium whitespace-nowrap', className)}>
     <Icon name="ok" tone="ok" />
     {children}
   </span>
@@ -288,6 +288,28 @@ function OrchestratorItem({ off, onOpen, onChange }: { off: boolean; onOpen: () 
   );
 }
 
+export function CloudSetting({ logo, name, status, action, children }: {
+  logo: ReactNode;
+  name: string;
+  status?: ReactNode;
+  action: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <div role="group" aria-label={name} className="px-4 py-3 text-sm">
+      <div className="ml-8 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+        <div className="-ml-8 flex items-center gap-3">
+          <span className="grid w-5 shrink-0 place-items-center">{logo}</span>
+          <span className="font-semibold">{name}</span>
+          {status}
+        </div>
+        {action}
+      </div>
+      <div className="mt-1 ml-8 text-xs text-pretty text-muted-foreground">{children}</div>
+    </div>
+  );
+}
+
 /** The key goes to the macOS Keychain and never comes back to this page. */
 export function CloudItem({ connected, hint, onChange }: { connected: boolean; hint?: string; onChange: (connected: boolean) => void }) {
   const [open, setOpen] = useState(false);
@@ -308,11 +330,16 @@ export function CloudItem({ connected, hint, onChange }: { connected: boolean; h
     }
     setBusy(false);
   };
+  const Row = hint ? Item : CloudSetting;
+  const status = connected && !open && <Done className={hint ? undefined : 'text-xs font-normal text-muted-foreground'}>Key added</Done>;
+  const link = cn('underline underline-offset-3', !hint && 'text-foreground');
+  const connect = hint ? 'outline' : 'default';
   return (
-    <Item
+    <Row
       logo={<Icon name="cursor" />}
       name="Cloud agents"
       hint={hint}
+      status={status}
       action={
         open ? (
           <Button
@@ -326,16 +353,16 @@ export function CloudItem({ connected, hint, onChange }: { connected: boolean; h
           </Button>
         ) : connected ? (
           <span className="flex items-center gap-2">
-            <Done>Key added</Done>
+            {hint && status}
             <Button variant="outline" aria-label="Replace: Cloud agents" onClick={() => setOpen(true)}>
               Replace
             </Button>
-            <Button variant="outline" aria-label="Remove: Cloud agents" disabled={busy} onClick={() => void send('cloud/remove')}>
+            <Button variant={hint ? 'outline' : 'ghost'} aria-label="Remove: Cloud agents" disabled={busy} onClick={() => void send('cloud/remove')}>
               Remove
             </Button>
           </span>
         ) : (
-          <Button variant="outline" aria-label="Connect: Cloud agents" onClick={() => setOpen(true)}>
+          <Button variant={connect} aria-label="Connect: Cloud agents" onClick={() => setOpen(true)}>
             Connect
           </Button>
         )
@@ -345,7 +372,7 @@ export function CloudItem({ connected, hint, onChange }: { connected: boolean; h
         <>
           {open && (
             <form
-              className="mb-3 flex flex-wrap items-end gap-3"
+              className="mb-3 flex flex-wrap items-end gap-3 text-foreground"
               onSubmit={(e) => {
                 e.preventDefault();
                 void send('cloud', { key });
@@ -354,11 +381,11 @@ export function CloudItem({ connected, hint, onChange }: { connected: boolean; h
               <Field label="API key">
                 <Input type="password" value={key} onChange={(e) => setKey(e.currentTarget.value)} autoFocus autoComplete="off" />
               </Field>
-              <Button type="submit" variant="outline" disabled={busy || !key.trim()}>
+              <Button type="submit" variant={connect} disabled={busy || !key.trim()}>
                 {busy ? 'Checking' : 'Connect'}
               </Button>
-              <p className="w-full text-sm text-muted-foreground">
-                <External className="underline underline-offset-3" href="https://grok.com/dashboard/api-keys">
+              <p className={cn('w-full text-muted-foreground', hint && 'text-sm')}>
+                <External className={link} href="https://grok.com/dashboard/api-keys">
                   Create a key
                 </External>{' '}
                 and set a spend limit there. Cabana keeps the key in the macOS Keychain.
@@ -371,18 +398,20 @@ export function CloudItem({ connected, hint, onChange }: { connected: boolean; h
             </p>
           )}
           {guide && (
-            <p className="text-sm text-muted-foreground">
+            <p className={hint ? 'text-sm text-muted-foreground' : undefined}>
               Cursor also needs access to your code. In its dashboard, under{' '}
-              <External className="underline underline-offset-3" href="https://grok.com/dashboard/integrations">
+              <External className={link} href="https://grok.com/dashboard/integrations">
                 Integrations
               </External>
-              , log in to GitHub or GitLab and allow your repositories. After adding one on GitLab, choose Manage &gt; Sync Repos
-              there. GitLab projects must be on gitlab.com.
+              , log in to GitHub or GitLab and allow your repositories.{' '}
+              <span className={hint ? undefined : 'mt-1.5 block'}>
+                After adding one on GitLab, choose Manage &gt; Sync Repos there. GitLab projects must be on gitlab.com.
+              </span>
             </p>
           )}
         </>
       )}
-    </Item>
+    </Row>
   );
 }
 
