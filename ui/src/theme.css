@@ -141,6 +141,7 @@
   --robot-bottom: #506b89;
   --robot-light: #91f5f9;
   --robot-glow: drop-shadow(0 0 .2px #75ffffaa) drop-shadow(0 0 .48px #4cf4ff5e);
+  --antenna-glow: var(--robot-glow);
   --robot-cream: #d7faf9;
   --robot-bad: #ff5252;
 }

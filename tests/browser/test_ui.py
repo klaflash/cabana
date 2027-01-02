@@ -4446,6 +4446,26 @@ def test_the_idle_robot_fades_in_the_closed_sidebar_and_blinks_in_the_open_one(w
     expect(visor).to_have_css("animation-name", "blink")
 
 
+def test_the_medium_robot_lights_its_antenna_only_during_the_flash(w, ui):
+    w.task()
+    w.sup.tick()
+    page = ui()
+    look(page, "Medium")
+    pose(page, "thinking")
+    antenna = side(page).locator(".antenna")
+    glow = side(page).locator(".visor").evaluate("el => getComputedStyle(el).filter")
+    antenna.evaluate("""el => {
+        const flash = el.getAnimations()[0]
+        flash.pause()
+        flash.currentTime = 1100
+    }""")
+    expect(antenna).to_have_css("fill", "rgb(145, 245, 249)")
+    expect(antenna).to_have_css("filter", glow)
+    antenna.evaluate("el => el.getAnimations()[0].currentTime = 0")
+    expect(antenna).to_have_css("fill", re.compile(r"url\("))
+    expect(antenna).not_to_have_css("filter", glow)
+
+
 def test_the_robot_shows_what_happens(w, ui):
     t = w.task()
     w.sup.tick()

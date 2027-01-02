@@ -36,7 +36,7 @@
     animation: robot-progress 2.4s steps(5) infinite;
   }
   &[data-pose="waking"] {
-    .antenna { fill: var(--robot-light); }
+    .antenna { fill: var(--robot-light); filter: var(--antenna-glow, none); }
     .visor { animation: robot-start 600ms steps(1) 400ms both; }
   }
   &[data-pose="acknowledging"] .upper { animation: robot-nod 400ms steps(1); }
@@ -59,7 +59,7 @@
   50% { x: 4px; }
 }
 @keyframes robot-flash {
-  83.333% { fill: var(--robot-light); }
+  83.333% { fill: var(--robot-light); filter: var(--antenna-glow, none); }
 }
 @keyframes robot-progress {
   0% { width: 0; }
@@ -85,8 +85,8 @@
   11.111%, 66.667% { transform: none; }
 }
 @keyframes robot-light {
-  22.222% { fill: var(--robot-light); }
-  55.556% { fill: var(--robot-top); }
+  22.222% { fill: var(--robot-light); filter: var(--antenna-glow, none); }
+  55.556% { fill: var(--robot-top); filter: none; }
 }
 @keyframes robot-spread {
   22.222% { transform: translateX(var(--spread)); }
