@@ -21,14 +21,12 @@ function ComboboxContent({
   label,
   placeholder = 'Search',
   empty,
-  footer,
   children,
   ...props
 }: Omit<ComboboxPrimitive.Popup.Props, 'children'> & {
   label: string;
   placeholder?: string;
   empty: ReactNode;
-  footer?: ReactNode; // stays below the list while it scrolls
   children: ComboboxPrimitive.List.Props['children'];
 }) {
   return (
@@ -58,7 +56,6 @@ function ComboboxContent({
           <ComboboxPrimitive.List className="flex-1 scroll-py-1 overflow-y-auto p-1 outline-none data-empty:p-0">
             {children}
           </ComboboxPrimitive.List>
-          {footer && <div className="border-t p-1">{footer}</div>}
         </ComboboxPrimitive.Popup>
       </ComboboxPrimitive.Positioner>
     </ComboboxPrimitive.Portal>

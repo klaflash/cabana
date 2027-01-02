@@ -17,6 +17,7 @@ const COMMANDS = [
 ] as const;
 const TYPED = 'Use this path'; // the item for a path you typed
 const CLONE = 'Clone this repository'; // for a name you typed
+const COPIES = { name: '', path: '' }; // the last item, which shows or hides the local copies
 
 /** A folder on this computer, or with `remote` a repository on a server. `local` is its copy on this
  *  computer, which is used instead of cloning again. */
@@ -66,7 +67,7 @@ const RepositoryPath = ({ path }: { path: string }) => (
 /** Every word has to be in the path, which ends in the name. */
 function matches(r: Choice, query: string): boolean {
   const words = query.toLowerCase().split(/\s+/);
-  return r.name === TYPED || r.name === CLONE || words.every((word) => r.path.toLowerCase().includes(word));
+  return r === COPIES || r.name === TYPED || r.name === CLONE || words.every((word) => r.path.toLowerCase().includes(word));
 }
 
 function PickRepository({ path, onPick }: { path: string; onPick: (choice: Choice) => void }) {
@@ -101,6 +102,7 @@ function PickRepository({ path, onPick }: { path: string; onPick: (choice: Choic
     ...listed.filter((r) => r.path !== exact?.path),
     ...remote.slice(copied.length),
     ...(named ? (away?.accounts ?? []).map((a) => remoteChoice({ ...a, name: typed }, CLONE)) : []),
+    ...(extra.length ? [COPIES] : []),
   ];
   const how = away?.accounts.length ? 'Type owner/name or a full path.' : 'Type its full path.';
   const none = [items.length ? 'No repository matches.' : 'None found.', how, ...(away?.problems ?? [])].join(' ');
@@ -108,7 +110,11 @@ function PickRepository({ path, onPick }: { path: string; onPick: (choice: Choic
     <Combobox
       items={items}
       value={path ? { name: '', path } : null}
-      onValueChange={(r) => r && onPick(r)}
+      onValueChange={(r, details) => {
+        if (r !== COPIES) return r && onPick(r);
+        details.cancel(); // the list stays open
+        setAll(!all);
+      }}
       onInputValueChange={setQuery}
       itemToStringLabel={(r) => r.path}
       isItemEqualToValue={(a, b) => a.path === b.path}
@@ -130,21 +136,14 @@ function PickRepository({ path, onPick }: { path: string; onPick: (choice: Choic
         label="Search repositories"
         placeholder="Search or type a path"
         empty={error || (found ? none : 'Looking for repositories')}
-        footer={
-          extra.length > 0 && (
-            <button
-              type="button"
-              onMouseDown={(e) => e.preventDefault()} // the search box keeps the focus
-              onClick={() => setAll(!all)}
-              className="w-full rounded-lg px-2.5 py-1.5 text-left text-sm text-muted-foreground hover:bg-accent hover:text-foreground"
-            >
-              {all ? 'Hide' : 'Show'} local copies
-            </button>
-          )
-        }
       >
-        {(r: Choice) => (
-          <ComboboxItem key={`${r.name} ${r.path}`} value={r} className="py-1.5">
+        {(r: Choice) => r === COPIES ? (
+          // It stays in view while the list scrolls.
+          <ComboboxItem key="copies" value={r} className="sticky -bottom-1 -mx-1 -mb-1 rounded-none border-t bg-popover px-3.5 py-1.5 font-normal text-muted-foreground data-highlighted:text-foreground">
+            {all ? 'Hide' : 'Show'} local copies
+          </ComboboxItem>
+        ) : (
+          <ComboboxItem key={`${r.name} ${r.path}`} value={r} className="scroll-mb-11 py-1.5">
             <span className="flex items-center gap-2">
               {r.name}
               {r.remote && <Icon name={r.remote.forge} tone="mute" className="size-3.5" />}

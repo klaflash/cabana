@@ -4965,7 +4965,10 @@ def test_add_a_nearby_repository(w, ui):
     dialog = add_dialog(page)
     expect(button(dialog, "Add project")).to_be_disabled()
     dialog.get_by_label("Repository", exact=True).click()
-    expect(page.get_by_role("option")).to_have_count(2)  # not the project's own repository
+    # Not the project's own repository. The last one shows the local copy of the first.
+    expect(page.get_by_role("option")).to_have_text(
+        [re.compile("^budget-app"), re.compile("^notes"), "Show local copies"]
+    )
     box = page.get_by_role("combobox", name="Search repositories")
     focused(page, box)
     page.keyboard.press("Escape")
@@ -5006,24 +5009,30 @@ def test_a_remote_hides_its_local_copies(w, ui, monkeypatch):
     dialog = add_dialog(page)
     dialog.get_by_label("Repository", exact=True).click()
     options = page.get_by_role("option")
-    expect(options).to_have_count(3)  # budget, notes and recipes
+    expect(options).to_have_count(4)  # budget, notes, recipes and the last one
     expect(options.filter(has_text="github.com")).to_have_count(2)
     box = page.get_by_role("combobox", name="Search repositories")
     box.fill("copy")  # only in the name of the folder
     expect(options).to_have_count(1)
     expect(options).to_contain_text("a-budget-copy")
-    box.fill("me/budget")
-    expect(options).to_have_count(1)
     box.fill("budget")
-    expect(options).to_have_count(1)
-    focused(page, box)
-    page.keyboard.press("Tab")
-    focused(page, button(page, "Show local copies"))
+    expect(options).to_have_count(2)
+    page.keyboard.press("ArrowDown")
+    last = options.last
+    expect(last).to_have_text("Show local copies")
+    expect(last).to_have_attribute("data-highlighted", "")
     page.keyboard.press("Enter")
-    expect(options).to_have_count(3)
-    button(page, "Hide local copies").click()
-    expect(options).to_have_count(1)
-    options.click()  # takes the copy named like the repository, and clones nothing
+    expect(options).to_have_count(4)
+    expect(last).to_have_text("Hide local copies")
+    expect(last).to_have_attribute("data-highlighted", "")  # Enter again takes it back
+    focused(page, box)
+    page.keyboard.press("Enter")
+    expect(options).to_have_count(2)
+    last.click()
+    expect(options).to_have_count(4)
+    last.click()
+    expect(options).to_have_count(2)
+    options.first.click()  # takes the copy named like the repository, and clones nothing
     expect(dialog.get_by_text("GitHub on github.com")).to_be_visible()
     button(dialog, "Add project").click()
     expect(page.get_by_text("Added budget")).to_be_visible()
