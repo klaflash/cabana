@@ -3135,6 +3135,13 @@ def dictate(page, text):
         ("app: fix the footer", "fix the footer", "app", []),
         ("At app fix the footer", "fix the footer", "app", []),
         ("In the website project, fix it", "fix it", "website", []),
+        ("In the project website, fix it", "fix it", "website", []),
+        ("In project app fix the footer", "fix the footer", "app", []),
+        ("Fix the footer in the project app.", "Fix the footer.", "app", []),
+        ("Create a task in app, fix the footer", "fix the footer", "app", []),
+        ("Create a project in app. Fix the footer", "Fix the footer", "app", []),
+        ("Create a new task in the web site project: fix it", "fix it", "website", []),
+        ("create task for project app fix it, make it simple", "fix it", "app", ["Simple"]),
         ("Fix the footer, make it simple, in app", "Fix the footer", "app", ["Simple"]),
         ("In app, fix it. Make it complex. Then ship.", "fix it. Then ship.", "app", ["Complex"]),
         ("Redo the footer with a mockup in app", "Redo the footer", "app", ["Mockup first"]),
@@ -3151,6 +3158,9 @@ def dictate(page, text):
         ("Fix the login in the app", None, None, []),
         ("Fix it in app settings today", None, None, []),
         ("Look at apple in application", None, None, []),
+        ("Create a task in the list when I click", None, None, []),
+        ("Let agents create a task in app by themselves", None, None, []),
+        ("Fix the login in the project", None, None, []),
     ],
 )
 def test_dictated_words_become_tags(w, ui, said, left, project, options):
@@ -3207,11 +3217,34 @@ def test_a_removed_tag_puts_its_words_back(w, ui):
     tagged(bar)
 
 
-def test_a_misheard_project_is_only_suggested(w, ui):
+def test_a_removed_project_puts_its_opening_back(w, ui):
     page = ui()
     bar = composer(page)
     text = bar.get_by_label("Search or describe a task")
-    dictate(page, "In web side, fix the footer")
+    dictate(page, "Create a task in app")
+    expect(text).to_have_value("")
+    button(bar, "Remove app").click()
+    expect(text).to_have_value("Create a task in app")
+    text.press("End")
+    dictate(page, ". ")  # "in app" is now at the end, and stays text too
+    expect(text).to_have_value("Create a task in app. ")
+    tagged(bar)
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "In web side",
+        "Create a task in web side",
+        "In the project web side",
+        "Create a project in project web side",
+    ],
+)
+def test_a_misheard_project_is_only_suggested(w, ui, said):
+    page = ui()
+    bar = composer(page)
+    text = bar.get_by_label("Search or describe a task")
+    dictate(page, f"{said}, fix the footer")
     expect(button(bar, "Remove website")).to_have_count(0)
     expect(bar.get_by_role("button", name="Use project website")).to_be_visible()
     page.keyboard.press("Tab")

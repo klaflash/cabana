@@ -21,6 +21,10 @@ type Meaning = Pick<Spoken, 'kind' | 'value'>;
 
 const LEAD = String.raw`(?:(?:in|for|at)\s+|@)`;
 const REPO = String.raw`\s+(?:project|repo|repository)`;
+/** "Project" may also come before the name, as in "in the project goals". */
+const NAMED = String.raw`(?:the\s+)?(?:project|repo|repository)\s+`;
+/** What you may say before the project, only at the start: later it is about the work. */
+const OPENING = String.raw`(?:create\s+(?:a\s+)?(?:new\s+)?(?:task|project)\s+)?`;
 const START = String.raw`(?<=^|[\s,.;:!?])`;
 /** A workflow's name may be said with spaces for its hyphens. The longest first. */
 const optionsOf = (workflows: string[]) => new RegExp(
@@ -38,6 +42,8 @@ const stop = (ended: boolean) => String.raw`(?=[,;:!?]|\.(?:\s|$)|[ \t]*\n${ende
 const loose = (name: string) => (name.match(/[\p{L}\p{N}]/gu) ?? []).join('[ ._-]*');
 const plain = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 const keyOf = (phrase: string) => phrase.toLowerCase().trim();
+/** You put this project back, maybe with its opening: then "in cabana" alone stays text too. */
+const refused = (phrase: string, ignore: string[]) => ignore.some((i) => i === keyOf(phrase) || i.endsWith(` ${keyOf(phrase)}`));
 
 /** Takes the phrase out, with the punctuation that joined it to the rest. */
 export function cut(text: string, from: number, length: number, meaning: Meaning): { text: string; found: Spoken } {
@@ -132,15 +138,15 @@ function project(text: string, projects: string[], ended: boolean, ignore: strin
     if (!letters) continue;
     // While you type "in cabana", it may still become "in cabana-ui".
     const unsure = !ended && projects.some((p) => p !== name && plain(p).startsWith(plain(name)));
-    const said = `${LEAD}(?:the ${letters}${REPO}|${letters}(?:${REPO})?)`;
+    const said = `${LEAD}(?:the ${letters}${REPO}|(?:${NAMED})?${letters}(?:${REPO})?)`;
     const tries = [
-      new RegExp(String.raw`^\s*(${said})(?:${stop(ended)}${unsure ? '' : String.raw`|(?=\s)`})`, 'iu'),
+      new RegExp(String.raw`^\s*(${OPENING}${said})(?:${stop(ended)}${unsure ? '' : String.raw`|(?=\s)`})`, 'iu'),
       new RegExp(String.raw`^\s*(${letters})(?=\s*:\s)`, 'iu'),
       ...(ended ? [new RegExp(String.raw`${START}(${said})(?=[\s.!?]*$)`, 'iu')] : []),
     ];
     for (const t of tries) {
       const m = t.exec(text);
-      if (!m || ignore.includes(keyOf(m[1]))) continue;
+      if (!m || refused(m[1], ignore)) continue;
       return cut(text, m.index + m[0].indexOf(m[1]), m[1].length, { kind: 'project', value: name });
     }
   }
@@ -203,13 +209,14 @@ export function almost(text: string, projects: string[], ignore: string[]) {
   const word = String.raw`[\p{L}\p{N}._-]*[\p{L}\p{N}]`;
   let best: { text: string; found: Spoken; off: number } | undefined;
   for (let n = 3; n; n--) {
-    const said = String.raw`(${LEAD}(${word}(?:\s+${word}){${n - 1}}))`;
-    for (const t of [
-      new RegExp(String.raw`^\s*${said}(?=[\s,.;:!?]|$)`, 'iu'),
-      new RegExp(String.raw`${START}${said}(?=[\s.!?]*$)`, 'iu'),
-    ]) {
+    const words = String.raw`(${word}(?:\s+${word}){${n - 1}})`;
+    // First without "project", which may be part of the name.
+    for (const t of ['', NAMED].flatMap((named) => [
+      new RegExp(String.raw`^\s*(${OPENING}${LEAD}${named}${words})(?=[\s,.;:!?]|$)`, 'iu'),
+      new RegExp(String.raw`${START}(${LEAD}${named}${words})(?=[\s.!?]*$)`, 'iu'),
+    ])) {
       const m = t.exec(text);
-      if (!m || ignore.includes(keyOf(m[1]))) continue;
+      if (!m || refused(m[1], ignore)) continue;
       for (const name of projects) {
         const off = distance(plain(m[2]), plain(name));
         const most = plain(name).length < 4 ? 0 : plain(name).length < 7 ? 1 : 2;
