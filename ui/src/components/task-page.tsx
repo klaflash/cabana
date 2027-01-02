@@ -22,6 +22,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { ITEM, ItemNote, POPUP, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { WorkflowName } from '@/components/workflow-name';
 import { age, agentLineOf, clockTime, doingLine, dollars, grouped, isOver, labelOf, lineOf, partCount, projectOf, roundsOf, standardsOf, stateOf, STATUS, stepCount, stepLine, stepTime, totalOf, worked } from '@/format';
+import { controlKey } from '@/lib/control-key';
 import { cn } from '@/lib/utils';
 import { addingTo, briefKey, byId, endEdit, endHandoff, filesOf, getUi, set, setEdit, startEdit, task, toggled, useUi } from '@/state';
 import { whenText } from '@/when';
@@ -307,7 +308,7 @@ function BriefEditor({ t, edit, off }: { t: Task; edit: string; off: boolean }) 
           onChange={(e) => setEdit(t.id, e.target.value)}
           onPaste={give.onPaste}
           onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return;
+            if (e.nativeEvent.isComposing || controlKey(e, () => setEdit(t.id, ''))) return;
             if (e.key === 'Escape') e.currentTarget.blur();
             if (e.key === 'Enter' && e.metaKey) {
               e.preventDefault();

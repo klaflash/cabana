@@ -4,6 +4,7 @@ import { Attach, FileTags, NOT_IN_CLOUD, useFiles, Written } from '@/components/
 import { SplitButton } from '@/components/split-button';
 import { Button } from '@/components/ui/button';
 import { isOver } from '@/format';
+import { controlKey } from '@/lib/control-key';
 import { cn } from '@/lib/utils';
 import { byId, keyOf, sendNow, setDraft, shownOf, task, unsend, useUi, wrote } from '@/state';
 
@@ -51,7 +52,7 @@ export function DraftBox({
           onChange={(e) => setDraft(id, e.target.value)}
           onPaste={give.onPaste}
           onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return;
+            if (e.nativeEvent.isComposing || controlKey(e, () => setDraft(id, ''))) return;
             if (e.key === 'Escape') e.currentTarget.blur();
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault();

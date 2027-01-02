@@ -442,6 +442,26 @@ def test_control_keys_select_and_clear_the_text_of_the_search(w, ui):
     focused(page, box)
 
 
+def test_control_keys_work_in_the_other_text_boxes(w, ui):
+    w.ask(w.task())
+    t = w.store.new_task("Fix the footer", "app")
+    page = ui()
+
+    def check(box):
+        box.fill("half an answer")
+        press(page, "Control+a")
+        page.keyboard.type("Something else")
+        expect(box).to_have_value("Something else")
+        press(page, "ArrowLeft", "Control+c")
+        expect(box).to_have_value("")
+        focused(page, box)
+
+    check(page.get_by_label("Your message"))
+    page.goto(f"{w.url}/#task/{t}")
+    button(page, "Edit").click()
+    check(page.get_by_label("Task description"))
+
+
 def test_empty_queue(w, ui):
     w.working(w.task())
     page = ui()
