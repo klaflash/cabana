@@ -4013,7 +4013,9 @@ def test_disconnected_and_back(w, ui):
     page = ui()
     option(page, "Postgres").click()
     w.stop()
-    expect(page.get_by_text("Disconnected.")).to_be_visible()
+    page.wait_for_timeout(5000)  # a restart takes less, and is not worth a banner
+    expect(page.get_by_text("Disconnected.")).to_have_count(0)
+    expect(page.get_by_text("Disconnected.")).to_be_visible(timeout=15000)
     alert, bar = page.get_by_role("alert"), page.get_by_role("form", name="Search or start a task")
     assert alert.bounding_box()["y"] < bar.bounding_box()["y"]
     button(page, "Go with Postgres").click()
@@ -4054,9 +4056,8 @@ def test_a_new_version_reloads_the_page(w, ui, monkeypatch):
     page = ui(f"#task/{t}")
     kept = mark(page)
     restarted(w, monkeypatch, web.version())
-    expect(page.get_by_text("Disconnected.")).to_have_count(0, timeout=8000)
     w.task("Other", "Other")
-    expect(side(page).get_by_text("Other")).to_have_count(1)
+    expect(side(page).get_by_text("Other")).to_have_count(1, timeout=8000)  # it is back
     assert kept()  # the same version
     restarted(w, monkeypatch)
     reloaded(page)

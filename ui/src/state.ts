@@ -30,6 +30,7 @@ export type Listed = { models: Model[]; error?: string };
 interface Ui {
   server: ServerState | null; // the last state from the server
   lost: boolean; // the stream is down
+  gone: boolean; // for longer than a restart takes
   outdated: boolean; // the server has a newer page than this one
   hash: string; // which page
   open: number | null | undefined; // expanded item. undefined: open the first. null: you closed it
@@ -75,6 +76,7 @@ interface Ui {
 let ui: Ui = {
   server: null,
   lost: false,
+  gone: false,
   outdated: false,
   hash: location.hash,
   open: undefined,
@@ -222,6 +224,8 @@ function receive(next: ServerState): void {
   if (linked && has(linked)) showItem(linked);
 }
 
+const GONE_MS = 10_000;
+let going: ReturnType<typeof setTimeout> | undefined;
 let version: string | undefined; // the first one the server named, so this page's own
 
 /** Something you typed or picked that a reload would lose. An answered card keeps its own. */
@@ -250,12 +254,17 @@ function connect(): void {
     (state) => {
       version ??= state.version;
       const back = ui.lost;
-      set({ lost: false, outdated: state.version !== version });
+      clearTimeout(going);
+      going = undefined;
+      set({ lost: false, gone: false, outdated: state.version !== version });
       receive(state);
       if (back) react('waking');
       renew();
     },
-    () => set({ lost: true }),
+    () => {
+      set({ lost: true });
+      going ??= setTimeout(() => set({ gone: true }), GONE_MS); // every retry ends up here
+    },
     (item) => goTo(`#item/${item}`),
   );
 }

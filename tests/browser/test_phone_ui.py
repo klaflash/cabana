@@ -153,4 +153,4 @@ def test_turned_off_while_it_is_open(w, phone):
     expect(phone.get_by_text("Which color?").first).to_be_visible()
     off = f"{w.url}/api/phone/off"
     assert phone.request.post(off, headers={"Origin": w.url}).ok
-    expect(phone.get_by_text("Your computer cannot be reached.")).to_be_visible()
+    expect(phone.get_by_text("Your computer cannot be reached.")).to_be_visible(timeout=15000)

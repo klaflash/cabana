@@ -31,19 +31,19 @@ const Banner = ({ title, children }: { title: string; children: string }) => (
 );
 
 function Banners() {
-  const { server, lost } = useUi();
-  if (lost && server?.hosted) return <Banner title="Disconnected.">This page reconnects by itself.</Banner>;
-  if (lost && elsewhere) {
-    return <Banner title="Your computer cannot be reached.">It may be asleep, or your phone is not connected to Tailscale. This page reconnects by itself.</Banner>;
-  }
-  if (lost && server?.update.running) {
+  const { server, lost, gone } = useUi();
+  if (lost && server?.update.running && !server.hosted && !elsewhere) {
     return (
       <Banner title="Updating Cabana.">
         This page reconnects by itself. If it does not within two minutes, run `scripts/setup.sh` in Cabana's folder.
       </Banner>
     );
   }
-  if (lost) {
+  if (gone || (lost && !server)) {
+    if (server?.hosted) return <Banner title="Disconnected.">This page reconnects by itself.</Banner>;
+    if (elsewhere) {
+      return <Banner title="Your computer cannot be reached.">It may be asleep, or your phone is not connected to Tailscale. This page reconnects by itself.</Banner>;
+    }
     return <Banner title="Disconnected.">Start it with `cabana serve`. This page reconnects by itself.</Banner>;
   }
   if (!server) return null;
