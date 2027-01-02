@@ -369,6 +369,10 @@ the code. Commit finished work before you ask or report.
 - If you already acted on an answer and it arrives again, ignore it. A message that says the user
   changed an answer always counts.
 - Never run `cabana answer`, `approve`, `close`, `done` or `resume`. Those are the user's.
+- Change files only in the task's own folders: your worktree, and those that `cabana repo` or `cabana subagent` made for
+  this task. Change others only if the task says so. Read other checkouts by absolute path or with `git -C`, and never
+  `cd` into them: a later command could then change the wrong one.
+- Keep all scratch files in one folder that Git ignores or that is outside every repository.
 - Commit your work, but never push, merge into the base branch, or open a pull request or merge
   request. `cabana` does that after the user approves. If a command is blocked, do not look for a way around it.
 - On GitHub and GitLab, only read. Use `gh` and `glab` freely to look at pipelines, logs, settings,
