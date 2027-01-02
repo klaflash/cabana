@@ -31,7 +31,7 @@ const Banner = ({ title, children }: { title: string; children: string }) => (
 );
 
 function Banners() {
-  const { server, lost, outdated } = useUi();
+  const { server, lost } = useUi();
   if (lost && server?.hosted) return <Banner title="Disconnected.">This page reconnects by itself.</Banner>;
   if (lost && elsewhere) {
     return <Banner title="Your computer cannot be reached.">It may be asleep, or your phone is not connected to Tailscale. This page reconnects by itself.</Banner>;
@@ -51,9 +51,6 @@ function Banners() {
   const reached = checked_at ? `Last reached ${age(checked_at)} ago. ` : '';
   return (
     <>
-      {outdated && (
-        <Banner title="Cabana was updated.">This page reloads once you send or clear what you typed.</Banner>
-      )}
       {server.update.error && <Banner title="Cabana is not up to date.">{server.update.error}</Banner>}
       {error && (
         <Banner title="Agents unreachable.">{`${reached}Answers are saved and sent later. ${error}`}</Banner>

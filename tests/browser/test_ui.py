@@ -4061,7 +4061,6 @@ def test_a_new_version_reloads_the_page(w, ui, monkeypatch):
     restarted(w, monkeypatch)
     reloaded(page)
     expect(heading(page, "Login")).to_be_visible()
-    expect(page.get_by_text("Cabana was updated.")).to_have_count(0)
 
 
 def test_a_new_version_waits_for_what_you_typed(w, ui, monkeypatch):
@@ -4071,9 +4070,8 @@ def test_a_new_version_waits_for_what_you_typed(w, ui, monkeypatch):
     box.fill("half an answer")
     kept = mark(page)
     restarted(w, monkeypatch)
-    expect(page.get_by_text("Cabana was updated.")).to_be_visible(timeout=8000)
     w.task("Other", "Other")  # more news does not matter
-    expect(side(page).get_by_text("Other")).to_have_count(1)
+    expect(side(page).get_by_text("Other")).to_have_count(1, timeout=8000)  # from the new one
     assert kept()
     expect(box).to_have_value("half an answer")
     box.fill("")
@@ -4096,9 +4094,8 @@ def test_a_new_version_waits_for_a_pick_or_note(w, ui, monkeypatch, where):
         page.get_by_label("Search or describe a task").fill("an idea")
     kept = mark(page)
     restarted(w, monkeypatch)
-    expect(page.get_by_text("Cabana was updated.")).to_be_visible(timeout=8000)
     w.task("Other", "Other")
-    expect(side(page).get_by_text("Other")).to_have_count(1)
+    expect(side(page).get_by_text("Other")).to_have_count(1, timeout=8000)  # from the new one
     assert kept()
     if where == "pick":  # answering is what it waited for
         button(page, "Go with Postgres").click()
