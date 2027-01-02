@@ -116,6 +116,7 @@ def test_a_question_takes_files(w, ui):  # noqa: F811
     expect(button(main, "Answer and continue")).to_be_visible()  # no longer the recommended option
     page.get_by_label(box).fill("Like this?")
     button(main, "Ask").click()
+    expect(button(main, "Remove design.png")).to_have_count(0)  # until then the box has it too
     expect(main.get_by_text("Like this?")).to_be_visible()
     expect(main.get_by_text("design.png")).to_be_visible()
     give(page, "paste", "final.png", box=box)
