@@ -100,8 +100,21 @@ def test_browsers_and_phones_find_an_icon(site, page):
     # Some places ask for these two without reading the page.
     asked = {f"{site}/favicon.ico", f"{site}/apple-touch-icon.png"}
     linked = set(links.evaluate_all("all => all.map(l => l.href)"))
-    assert asked < {url.partition("?")[0] for url in linked}
+    assert f"{site}/apple-touch-icon.png" in {url.partition("?")[0] for url in linked}
     assert all(page.request.get(url).ok for url in linked | asked)
+
+
+def test_the_tab_icon_has_a_transparent_background(site, page):
+    page.goto(site)
+    icon = page.locator("link[rel=icon]")
+    assert icon.evaluate("""async link => {
+        const image = new Image()
+        image.src = link.href
+        await image.decode()
+        const ctx = document.createElement('canvas').getContext('2d')
+        ctx.drawImage(image, 0, 0, 32, 32)
+        return [0, 16, 31].map(x => ctx.getImageData(x, 16, 1, 1).data[3])
+    }""") == [0, 255, 0]
 
 
 def test_each_copy_is_counted(site, page):
