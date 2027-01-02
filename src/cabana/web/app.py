@@ -76,6 +76,9 @@ ITEM_STATUS = {
     "finished": ("finished", "Finished"),
 }
 TYPES = {".html": "text/html; charset=utf-8", ".png": "image/png", ".svg": "image/svg+xml"}
+DELETED = "deleted"  # a file in a task's folder, once whatever hosts cabana deleted its pictures
+DELETED_TEXT = ("This picture was deleted", "to save space.")
+DELETED_STYLE = "font:13px system-ui,sans-serif;fill:#8b8b8b;color:#8b8b8b;text-align:center"
 
 # Images may come from any site, for the icons of saved links.
 PAGE_CSP = (
@@ -117,6 +120,26 @@ def render(text: str) -> str:
 
 def visual_url(task_id: int, name: str | None) -> str | None:
     return f"/files/T{task_id}/{name}" if name else None
+
+
+def deleted(folder: Path, name: str) -> Response | None:
+    """What shows in place of a picture that was deleted to save space."""
+    if not (folder / DELETED).exists():
+        return None
+    if name.endswith(".html"):
+        kind, body = ".html", framed(f'<p style="{DELETED_STYLE}">{" ".join(DELETED_TEXT)}</p>')
+    else:  # also for a .png, because a browser goes by the type
+        first, second = DELETED_TEXT
+        kind, body = (
+            ".svg",
+            (
+                '<svg xmlns="http://www.w3.org/2000/svg" width="420" height="72">'
+                f'<text y="50%" text-anchor="middle" style="{DELETED_STYLE}">'
+                f'<tspan x="50%" dy="-.3em">{first}</tspan><tspan x="50%" dy="1.4em">{second}</tspan>'
+                "</text></svg>"
+            ),
+        )
+    return Response(body, media_type=TYPES[kind], headers={"Content-Security-Policy": VISUAL_CSP})
 
 
 def is_reply(i) -> bool:
@@ -1033,6 +1056,8 @@ def create_app(supervisor: Supervisor) -> FastAPI:
             raise HTTPException(404)
         path = cfg.home / "files" / folder / name
         if not path.is_file():
+            if gone := deleted(path.parent, name):
+                return gone
             raise HTTPException(404)
         if path.suffix == ".html":
             body = framed(path.read_text(errors="replace")).encode()

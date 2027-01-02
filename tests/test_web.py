@@ -84,6 +84,20 @@ def test_each_option_has_its_own_visual(ops, task, web, sup, tmp_path):
     assert web.get("/files/T1/..%2F..%2Fcabana.db").status_code == 404
 
 
+def test_a_deleted_picture_says_why_it_is_gone(ops, task, web):
+    folder = ops.cfg.home / "files" / f"T{task}"
+    folder.mkdir(parents=True)
+    assert web.get(f"/files/T{task}/Q1.png").status_code == 404
+    (folder / "deleted").touch()
+    for name, kind in (("Q1.png", "image/svg+xml"), ("Q1-a.html", "text/html; charset=utf-8")):
+        r = web.get(f"/files/T{task}/{name}")
+        assert r.status_code == 200 and r.headers["content-type"] == kind
+        assert "was deleted" in r.text and "sandbox" in r.headers["content-security-policy"]
+    assert web.get(f"/files/T{task}/deleted").status_code == 404
+    (folder / "Q2.png").write_bytes(b"new")  # the task went on
+    assert web.get(f"/files/T{task}/Q2.png").content == b"new"
+
+
 def test_missing_option_visual_rejects_the_question(ops, task):
     options = [{"key": "a", "label": "x", "visual": "/nope.html"}, {"key": "b", "label": "y"}]
     with pytest.raises(CabanaError, match="visual"):
