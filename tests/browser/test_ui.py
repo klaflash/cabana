@@ -3363,6 +3363,22 @@ def test_bar_ignores_updates_and_shortcuts(w, ui):
     assert w.store.item(q)["state"] == "open"
 
 
+def test_tags_stay_above_the_text_and_the_button_at_its_end(w, ui):
+    page = ui()
+    bar = composer(page)
+    project(page, "app")
+    text = bar.get_by_label("Search or describe a task")
+    page.keyboard.type("Fix it")
+    tag, line = button(bar, "Remove app").bounding_box(), text.bounding_box()
+    assert tag["y"] + tag["height"] <= line["y"]
+    start = button(bar, "Start task").bounding_box()
+    assert abs(start["y"] + start["height"] / 2 - line["y"] - line["height"] / 2) < 2
+    page.keyboard.insert_text(" and check every page" * 20)
+    long, start = text.locator("..").bounding_box(), button(bar, "Start task").bounding_box()
+    assert long["height"] > 2 * start["height"]
+    assert abs(start["y"] + start["height"] - long["y"] - long["height"]) < 2
+
+
 def test_bar_pushes_the_page_down_and_closes_when_you_tab_out(w, ui):
     w.ask(w.task())
     page = ui()

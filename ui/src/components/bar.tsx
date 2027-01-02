@@ -1160,7 +1160,7 @@ export function Bar({ state }: { state: ServerState }) {
         {naming !== undefined ? (
           <span className="shrink-0 text-work max-sm:w-full">Short name</span>
         ) : tags.length ? (
-          <div className="flex w-max max-w-full flex-none flex-wrap items-center gap-1.5 max-sm:w-full">
+          <div className={cn('flex flex-none flex-wrap items-center gap-1.5', open ? 'w-full' : 'w-max max-w-full max-sm:w-full')}>
             {tags.map(({ key, ...t }, n) => (
               <OptionTag
                 key={key}
@@ -1177,7 +1177,7 @@ export function Bar({ state }: { state: ServerState }) {
         ) : (
           <Icon name={creating ? 'edit' : 'search'} />
         )}
-        <div className={cn('flex flex-1 items-center gap-2.5 max-sm:gap-1', tags.length > 0 && naming === undefined && 'flex-[1_0_min(100%,384px)]')}>
+        <div className={cn('flex flex-1 items-center gap-2.5 max-sm:gap-1', !open && tags.length > 0 && naming === undefined && 'flex-[1_0_min(100%,384px)]')}>
           {naming !== undefined ? (
             <input
               autoFocus
@@ -1314,53 +1314,57 @@ export function Bar({ state }: { state: ServerState }) {
               ))}
             </span>
           )}
-          {open && (text || naming !== undefined) && (
-            <button
-              type="button"
-              aria-label={naming !== undefined ? 'Cancel name' : 'Clear text'}
-              onClick={() => (naming !== undefined ? setName() : clear())}
-              className="shrink-0 rounded-lg p-1 text-muted-foreground transition-colors ease-out hover:bg-field hover:text-foreground max-sm:hidden"
-            >
-              <Icon name="clear" className="size-4" />
-            </button>
-          )}
-          {open && naming !== undefined && (
-            <div className="flex shrink-0 items-center gap-1.25">
-              <Tool onClick={() => setName()} className="px-2.25">
-                Cancel
-              </Tool>
-              <button
-                type="button"
-                disabled={!naming.trim()}
-                onClick={() => setName(naming)}
-                className={cn(PRIMARY, 'min-w-26.25 rounded-lg px-3 disabled:bg-field disabled:text-muted-foreground max-sm:min-w-0 max-sm:px-2.25')}
-              >
-                Set name
-                <Icon name="enter" className="size-4" />
-              </button>
+          {open && (
+            <div className="flex shrink-0 items-center gap-2.5 self-end max-sm:gap-1">
+              {(text || naming !== undefined) && (
+                <button
+                  type="button"
+                  aria-label={naming !== undefined ? 'Cancel name' : 'Clear text'}
+                  onClick={() => (naming !== undefined ? setName() : clear())}
+                  className="shrink-0 rounded-lg p-1 text-muted-foreground transition-colors ease-out hover:bg-field hover:text-foreground max-sm:hidden"
+                >
+                  <Icon name="clear" className="size-4" />
+                </button>
+              )}
+              {naming !== undefined && (
+                <div className="flex shrink-0 items-center gap-1.25">
+                  <Tool onClick={() => setName()} className="px-2.25">
+                    Cancel
+                  </Tool>
+                  <button
+                    type="button"
+                    disabled={!naming.trim()}
+                    onClick={() => setName(naming)}
+                    className={cn(PRIMARY, 'min-w-26.25 rounded-lg px-3 disabled:bg-field disabled:text-muted-foreground max-sm:min-w-0 max-sm:px-2.25')}
+                  >
+                    Set name
+                    <Icon name="enter" className="size-4" />
+                  </button>
+                </div>
+              )}
+              {naming === undefined && (
+                <SplitButton
+                  label={label}
+                  icon="enter"
+                  disabled={!!idle}
+                  onClick={act}
+                  menu={
+                    splits
+                      ? {
+                          id: 'task-actions',
+                          label: 'Task actions',
+                          icon: fresh.save ? 'upward' : 'save',
+                          text: fresh.save ? 'Start task' : 'Save for later',
+                          onClick: saveInstead,
+                        }
+                      : undefined
+                  }
+                  at={acting}
+                  onAt={setActing}
+                  onEscape={() => openMenu()}
+                />
+              )}
             </div>
-          )}
-          {open && naming === undefined && (
-            <SplitButton
-              label={label}
-              icon="enter"
-              disabled={!!idle}
-              onClick={act}
-              menu={
-                splits
-                  ? {
-                      id: 'task-actions',
-                      label: 'Task actions',
-                      icon: fresh.save ? 'upward' : 'save',
-                      text: fresh.save ? 'Start task' : 'Save for later',
-                      onClick: saveInstead,
-                    }
-                  : undefined
-              }
-              at={acting}
-              onAt={setActing}
-              onEscape={() => openMenu()}
-            />
           )}
         </div>
       </div>
