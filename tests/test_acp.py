@@ -23,6 +23,7 @@ from cabana.ops import Ops
 from cabana.runner import adapters, chats, codex, cursor, host, processes
 from cabana.runner.acp import AcpRunner
 from cabana.runner.base import Model, RunnerError, SessionLost, SessionStatus, Tail
+from cabana.runner.host import described
 from cabana.store import Store
 from cabana.supervisor import Supervisor
 from cabana.web.app import doing_line
@@ -380,6 +381,27 @@ def test_what_it_does_now(acp, home, lead):
     now = until(lambda: (d := acp.doing().get(lead)) and d["for"] and d)
     assert now["for"] == f"sleep {N8}; echo done" and now["kind"] == "execute"
     assert now["recent"] == [{"text": "hello"}, {"text": "looking"}]
+
+
+def test_what_an_agent_says_about_its_command():
+    told = {"input": {"command": "x", "description": " Count\n the rows "}}
+    assert described(told) == "Count the rows"
+    assert (
+        described({"input": {"command": "x"}}) == described({}) == described({"input": "x"}) == ""
+    )
+
+
+def test_the_line_of_a_command(app):
+    does = {"kind": "execute", "for": "npm run build", "says": "Build it for the phone"}
+    assert doing_line(does, app) == "Build it for the phone"
+    assert doing_line(does | {"says": ""}, app) == "Building the project"
+    del does["says"]  # the host is older than the page
+    assert doing_line(does, app) == "Building the project"
+    assert doing_line(does | {"for": "cd /a/b"}, app) == "Running cd /a/b"
+    tested = replace(app, test=["make check"])
+    assert doing_line(does | {"for": "cd x && make check"}, tested) == "Running tests"
+    job = "cabana subagent T1 builder x <<'E'\nThen run make check\nE"
+    assert doing_line(does | {"for": job}, tested) == "Starting a sub-agent"
 
 
 def test_a_command_that_has_not_arrived_has_no_name(acp, app, lead):

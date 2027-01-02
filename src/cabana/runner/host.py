@@ -310,7 +310,9 @@ class Live:
         code = output.get("exitCode") if isinstance(output, dict) else call.get("exit")
         does = {"tool": f"{call['number']:04}", "kind": call.get("kind", ""), "for": aim(call)}
         self.chat.add(**does, result=status if code is None else f"exit {code}")
-        self.recent.append({"kind": does["kind"], "for": aim(call, full=True)})
+        self.recent.append(
+            {"kind": does["kind"], "for": aim(call, full=True), "says": described(call)}
+        )
 
     # what others see
     def works(self) -> bool:
@@ -340,6 +342,7 @@ class Live:
             return {
                 "kind": call.get("kind", ""),
                 "for": "" if unnamed else aim(call, full=True),
+                "says": described(call),
                 "since": call.get("at"),
                 "recent": list(self.recent),
             }
@@ -351,6 +354,13 @@ def aim(call: dict, full: bool = False) -> str:
     given = given if isinstance(given, dict) else {}
     text = given.get("command") or given.get("path") or call.get("title") or ""
     return str(text) if full else " ".join(str(text).split())[:LINE]
+
+
+def described(call: dict) -> str:
+    """What the agent itself says that a command is for. Only Claude Code does."""
+    given = call.get("input")
+    text = given.get("description") if isinstance(given, dict) else None
+    return " ".join(text.split())[:LINE] if isinstance(text, str) else ""
 
 
 class Host:

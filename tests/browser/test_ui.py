@@ -1136,9 +1136,18 @@ def test_what_a_running_agent_does(w, ui, page):
     w.runner.busy_with = {chat: now | {"for": "npm run build", "since": ago(minutes=1)}}
     w.sup.tick()
     expect(
-        main.get_by_role("button", name="Build: Running npm run build 1m")
+        main.get_by_role("button", name="Build: Building the project 1m")
     ).to_be_visible()  # stays open
     expect(main.get_by_text("npm run build", exact=True)).to_be_visible()
+    # A command before it shows what it did, and unfolds.
+    ran = [{"kind": "execute", "for": "git log --oneline | head", "says": ""}]
+    ran += [{"kind": "execute", "for": "wc -l /a/*", "says": "Count the lines"}]
+    w.runner.busy_with = {chat: now | {"for": "npm run build", "recent": ran}}
+    w.sup.tick()
+    expect(button(main, "Count the lines")).to_be_visible()
+    expect(main.get_by_text("git log --oneline | head")).to_have_count(0)
+    button(main, "Looking at Git history").click()
+    expect(main.get_by_text("git log --oneline | head")).to_be_visible()
     # The lead waits for a sub-agent, so only that one shows.
     w.helper(t, "Builder: the form", "m-strong", state="working")
     w.runner.busy_with = {"xBuilder: the form": now | {"kind": "edit", "for": "/a/card.tsx"}}

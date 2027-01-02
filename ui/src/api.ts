@@ -273,7 +273,7 @@ export interface Doing {
   line: string;
   since: string | null; // null: between two commands
   command: string | null; // null: not a command
-  recent: { text: string; command: boolean }[]; // the last two before it
+  recent: { text: string; command: boolean; line: string | null }[]; // the last two before it. `line`: what a command does
 }
 
 /** A file or folder on this computer that you added to a task. */

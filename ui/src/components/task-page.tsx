@@ -61,27 +61,41 @@ function Section({ name, count, closed = false, children }: { name: string; coun
   );
 }
 
+const Command = ({ text }: { text: string }) => (
+  <CodeBlock
+    text={text}
+    label="Copy command"
+    className="rounded-lg bg-field py-2 pr-1 pl-3 text-foreground"
+    codeClassName="max-h-36 overflow-auto text-xs/5"
+  />
+);
+
 /** Unfolds under the status line: the whole command, and what came just before. */
 function DoingNow({ x }: { x: Doing }) {
   return (
     <div className="flex flex-col gap-2">
       {x.role && <span className="font-semibold">{x.role}</span>}
-      {x.command && (
-        <CodeBlock
-          text={x.command}
-          label="Copy command"
-          className="rounded-lg bg-field py-2 pr-1 pl-3 text-foreground"
-          codeClassName="max-h-36 overflow-auto text-xs/5"
-        />
-      )}
+      {x.command && <Command text={x.command} />}
       {x.recent.length > 0 && (
         <div className="flex flex-col gap-1 text-muted-foreground">
           <span>Before that</span>
-          {x.recent.map((r, n) => (
-            <p key={n} className={cn('line-clamp-3 wrap-anywhere', r.command && 'font-mono text-xs/5')}>
-              {r.text}
-            </p>
-          ))}
+          {x.recent.map((r, n) =>
+            r.line ? (
+              <Collapsible key={`${n} ${r.text}`}>
+                <CollapsibleTrigger title="Show the command" className="group flex items-center gap-2 rounded-lg text-left">
+                  <span className="wrap-anywhere">{r.line}</span>
+                  <Chevron />
+                </CollapsibleTrigger>
+                <CollapsibleContent className="py-1.5">
+                  <Command text={r.text} />
+                </CollapsibleContent>
+              </Collapsible>
+            ) : (
+              <p key={n} className="line-clamp-3 wrap-anywhere">
+                {r.text}
+              </p>
+            ),
+          )}
         </div>
       )}
     </div>

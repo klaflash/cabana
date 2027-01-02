@@ -57,6 +57,7 @@ from cabana.runner.base import FINISHED, RUNNING, SessionStatus
 from cabana.store import Store, automatic, older_than, testing
 from cabana.supervisor import Supervisor
 from cabana.visuals import framed
+from cabana.web.commands import bare, explain
 from cabana.web.steps import plan_of, stage_of, steps_of
 
 STATIC = Path(__file__).parent / "static"
@@ -412,9 +413,14 @@ def doing_line(does: dict, project) -> str:
     if kind == "execute":
         if not what:
             return "Running a command"
+        if says := does.get("says"):  # a host from before an update leaves it out
+            return says
+        command = bare(what)
         for name, commands in (("tests", project.test), ("lint", project.lint)):
-            if any(c in what for c in commands):
+            if any(c in command for c in commands):
                 return f"Running {name}"
+        if says := explain(what):
+            return says
         first = " ".join(what.split())
         return f"Running {first if len(first) <= SHORT else first[: SHORT - 1].rstrip() + '…'}"
     if kind in ("read", "edit") and "/" in what:
@@ -443,6 +449,7 @@ def view_doing(ops: Ops, supervisor: Supervisor, t, s) -> list[dict]:
                 {
                     "text": (x.get("text") or x.get("for") or "")[:DOING_CHARS],
                     "command": x.get("kind") == "execute",
+                    "line": doing_line(x, project) if x.get("kind") == "execute" else None,
                 }
                 for x in does["recent"]
             ],
