@@ -139,11 +139,13 @@ function PickRepository({ path, onPick }: { path: string; onPick: (choice: Choic
       >
         {(r: Choice) => r === COPIES ? (
           // It stays in view while the list scrolls.
-          <ComboboxItem key="copies" value={r} className="sticky -bottom-1 -mx-1 -mb-1 rounded-none border-t bg-popover px-3.5 py-1.5 font-normal text-muted-foreground data-highlighted:text-foreground">
-            {all ? 'Hide' : 'Show'} local copies
-          </ComboboxItem>
+          <div key="copies" role="presentation" className="sticky -bottom-1 -mx-1 -mb-1 border-t bg-popover p-1">
+            <ComboboxItem value={r} className="font-normal text-muted-foreground data-highlighted:text-foreground">
+              {all ? 'Hide' : 'Show'} local copies
+            </ComboboxItem>
+          </div>
         ) : (
-          <ComboboxItem key={`${r.name} ${r.path}`} value={r} className="scroll-mb-11 py-1.5">
+          <ComboboxItem key={`${r.name} ${r.path}`} value={r} className="scroll-mb-12 py-1.5">
             <span className="flex items-center gap-2">
               {r.name}
               {r.remote && <Icon name={r.remote.forge} tone="mute" className="size-3.5" />}
