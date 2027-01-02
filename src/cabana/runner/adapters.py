@@ -65,6 +65,42 @@ def install(home: Path, name: str) -> bool:
     return True
 
 
+def old(home: Path, names: list[str]) -> list[Path]:
+    """Complete installs of other versions. One under way has another name until it is done."""
+    found = []
+    for name in names:
+        for path in sorted((home / "adapters").glob(f"{name}-[0-9]*")):
+            if path != folder(home, name) and path.is_dir() and not path.is_symlink():
+                found.append(path)
+    return found
+
+
+def prune(home: Path, names: list[str]) -> list[Path]:
+    """Delete old versions, except those that a chat still runs. Returns what it deleted."""
+    if not (unused := old(home, names)):
+        return []
+    try:  # Node shows the adapter's path in its command
+        p = subprocess.run(
+            ["ps", "-axww", "-o", "command="],
+            check=True,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []  # the next sync tries again
+    unused = [path for path in unused if f"{path}/" not in p.stdout]
+    for path in unused:
+        shutil.rmtree(path, ignore_errors=True)
+    return [path for path in unused if not path.exists()]
+
+
+def size(path: Path) -> int:
+    """In bytes, of all files in a folder."""
+    return sum(f.lstat().st_size for f in path.rglob("*") if f.is_file() and not f.is_symlink())
+
+
 def _check_node(name: str) -> None:
     try:
         p = subprocess.run(

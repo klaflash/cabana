@@ -476,6 +476,8 @@ def sync(cfg: config.Config) -> None:
                 print(f"Installed {name} {adapters.pinned(name)}")
         except CabanaError as e:  # the next start tries again
             print(e, file=sys.stderr)
+    for path in adapters.prune(cfg.home, [kind.ADAPTER for kind in ADAPTED.values()]):
+        print(f"Deleted {path.name}, an old version")
     for p in cfg.projects.values():
         try:
             BothRunners(cfg).register(replace(p, harness=cfg.harness_for(p.name)))
@@ -527,6 +529,11 @@ def doctor(cfg: config.Config) -> bool:
     for name in needed_adapters(cfg):
         there = adapters.program(cfg.home, name).exists()
         check(there, f"{name} {adapters.pinned(name)} (cabana sync)")
+    if left := adapters.old(cfg.home, [kind.ADAPTER for kind in ADAPTED.values()]):
+        megabytes = sum(map(adapters.size, left)) / 1e6
+        check(
+            True, f"old adapter versions take {megabytes:.0f} MB (cabana sync deletes unused ones)"
+        )
     said = run("cursor-agent", "--list-models") if cursor else ""
     listed = {line.split(" - ")[0] for line in said.splitlines()}
     if cursor and cfg.harness == "cursor":

@@ -7,6 +7,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 from dataclasses import replace
@@ -555,6 +556,36 @@ def test_the_adapter_is_installed_once(home, monkeypatch):
     with pytest.raises(RunnerError, match="Node 22"):
         adapters.install(home, "claude-agent-acp")
     assert list((home / "adapters").iterdir()) == []
+
+
+def test_old_adapter_versions_go_once_no_chat_runs_them(home):
+    def put(folder):
+        program = folder / "node_modules" / ".bin" / "codex-acp"
+        program.parent.mkdir(parents=True)
+        program.write_text("import time; time.sleep(60)")
+        return program
+
+    names = ["claude-agent-acp", "codex-acp"]
+    pinned = adapters.folder(home, "codex-acp")
+    unused, running = (home / "adapters" / f"codex-acp-0.0.{n}" for n in (1, 2))
+    making = home / "adapters" / "new-abc"
+    put(pinned), put(unused), put(making)
+    with subprocess.Popen([sys.executable, str(put(running))]) as chat:
+        try:
+            assert adapters.old(home, names) == [unused, running]
+            assert adapters.prune(home, names) == [unused]
+        finally:
+            chat.kill()
+    assert adapters.prune(home, names) == [running]
+    assert sorted((home / "adapters").iterdir()) == sorted([pinned, making])
+
+
+def test_old_adapter_versions_stay_if_the_processes_are_unknown(home, monkeypatch):
+    unused = home / "adapters" / "codex-acp-0.0.1"
+    unused.mkdir(parents=True)
+    with monkeypatch.context() as patch:
+        patch.setenv("PATH", "")
+        assert adapters.prune(home, ["codex-acp"]) == [] and unused.exists()
 
 
 # Codex
