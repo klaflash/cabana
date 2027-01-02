@@ -230,12 +230,27 @@ def test_nearby_without_projects_never_lists_the_home_folder(cfg, runner, tmp_pa
     assert [r["name"] for r in projects.nearby(cfg)] == ["one"]
 
 
+def test_nearby_says_where_origin_is(cfg, runner, tmp_path):
+    root = tmp_path / "code"
+    projects.add(cfg, make(root / "app", "git@github.com:me/app.git"), "app", "main")
+    make(root / "again", "https://github.com/Me/App")  # another copy of a project
+    make(root / "folder", str(tmp_path / "elsewhere"))
+    make(root / "menu", "git@gitlab.com:kitchen/team/menu.git")
+    make(root / "unclear", "https://code.example.com/me/unclear")
+    found = {r["name"]: r.get("remote") for r in projects.nearby(cfg)}
+    menu = {"forge": "gitlab", "host": "gitlab.com", "name": "kitchen/team/menu"}
+    assert found == {"again": None, "folder": None, "menu": menu, "unclear": None}
+
+
 # adding
 
 
 def test_add_from_the_page(web, cfg, runner, tmp_path):
     path = make(tmp_path / "me/Repos/app", f"https://me:{TOKEN}@github.com/me/app")
-    assert web.get("/api/repositories").json() == [{"name": "app", "path": "~/Repos/app"}]
+    remote = {"forge": "github", "host": "github.com", "name": "me/app"}
+    listed = web.get("/api/repositories")
+    assert listed.json() == [{"name": "app", "path": "~/Repos/app", "remote": remote}]
+    assert "SECRET" not in listed.text
     found = web.post("/api/projects/check", json={"path": "~/Repos/app"})
     assert found.json()["remote"]["host"] == "github.com"
     body = {"path": "~/Repos/app", "name": "app", "base": "main", "setup": ["npm ci", " "]}

@@ -3,6 +3,7 @@
 import os
 import re
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from itertools import islice
 from pathlib import Path
@@ -55,9 +56,22 @@ def _beside(cfg: Config) -> list[Path]:
     return [f for f in folders if not _same(f, Path.home())]
 
 
+def _on_server(cfg: Config, path: Path) -> dict | None:
+    """Where `origin` is, in the form that `clone` takes. None if that is unclear."""
+    try:
+        origin = forge.origin(path)
+        if not origin or not origin.host or not origin.path:
+            return None
+        kind, host = forge.identify(origin, cfg.projects.values())
+    except (CabanaError, OSError):
+        return None
+    return {"forge": kind, "host": host, "name": origin.path} if kind else None
+
+
 def nearby(cfg: Config) -> list[dict]:
-    """Repositories beside your projects that are not added yet. Looks one level deep, because
-    reading more folders can make macOS ask for access."""
+    """Repositories beside your projects that are not added yet, with their `remote` if that is not
+    a project either. Looks one level deep, because reading more folders can make macOS ask for
+    access."""
     projects = cfg.projects.values()
     folders = _beside(cfg) or [Path.home() / name for name in USUAL]
     added = [d for p in projects if (d := git_dir(p.path))]
@@ -76,11 +90,19 @@ def nearby(cfg: Config) -> list[dict]:
                         continue
                     if not any(_same(path / ".git", d) for d in added):
                         s = path.stat()  # ~/Code and ~/code can be one folder
-                        repo = {"name": path.name, "path": _short(path)}
-                        found.setdefault((s.st_dev, s.st_ino), repo)
+                        found.setdefault((s.st_dev, s.st_ino), path)
         except OSError:
             continue
-    return sorted(found.values(), key=lambda r: (r["name"].lower(), r["path"]))
+    with ThreadPoolExecutor() as pool:
+        remotes = list(pool.map(lambda path: _on_server(cfg, path), found.values()))
+    urls = {url.lower() for p in projects if (url := forge.repo_url(p))}
+    repos = []
+    for path, remote in zip(found.values(), remotes, strict=True):
+        repo = {"name": path.name, "path": _short(path)}
+        if remote and f"https://{remote['host']}/{remote['name']}".lower() not in urls:
+            repo["remote"] = remote
+        repos.append(repo)
+    return sorted(repos, key=lambda r: (r["name"].lower(), r["path"]))
 
 
 def added_as(cfg: Config, path: Path) -> str | None:

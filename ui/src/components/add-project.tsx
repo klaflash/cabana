@@ -18,13 +18,37 @@ const COMMANDS = [
 const TYPED = 'Use this path'; // the item for a path you typed
 const CLONE = 'Clone this repository'; // for a name you typed
 
-/** On this computer, or with `remote` still to clone. */
-type Choice = Repository & { remote?: RemoteRepository };
-const remoteChoice = (remote: RemoteRepository, name = remote.name.split('/').at(-1)!): Choice => ({
-  name,
-  path: `${remote.host}/${remote.name}`,
-  remote,
-});
+/** A folder on this computer, or with `remote` a repository on a server. `local` is its copy on this
+ *  computer, which is used instead of cloning again. */
+type Choice = Repository & { local?: string };
+const address = (remote: RemoteRepository) => `${remote.host}/${remote.name}`;
+const sameRemote = (a: RemoteRepository, b: RemoteRepository) => address(a).toLowerCase() === address(b).toLowerCase();
+const lastName = (remote: RemoteRepository) => remote.name.split('/').at(-1)!;
+const remoteChoice = (remote: RemoteRepository, name = lastName(remote)): Choice => ({ name, path: address(remote), remote });
+
+/** A remote that is also on this computer, with its copies there. */
+interface Copied {
+  choice: Choice;
+  copies: Choice[];
+}
+
+/** One entry for each remote of these, and one for each folder without a remote. */
+function byRemote(found: Repository[]): (Copied | Choice)[] {
+  const out: (Copied | Choice)[] = [];
+  for (const { remote, name, path } of found) {
+    const copy = { name, path };
+    const known = remote && out.find((o): o is Copied => 'copies' in o && sameRemote(o.choice.remote!, remote));
+    if (known) known.copies.push(copy);
+    else out.push(remote ? { choice: remoteChoice(remote), copies: [copy] } : copy);
+  }
+  for (const o of out) {
+    if (!('copies' in o)) continue;
+    // Of several, the folder that is named like the repository is most likely the main one.
+    const named = o.copies.find((c) => c.name.toLowerCase() === o.choice.name.toLowerCase());
+    o.choice.local = (named ?? o.copies[0]).path;
+  }
+  return out;
+}
 
 type Text = 'name' | 'base' | 'host' | 'setup' | 'test' | 'lint';
 type Values = Record<Text, string> & { forge: Forge | '' };
@@ -50,6 +74,7 @@ function PickRepository({ path, onPick }: { path: string; onPick: (choice: Choic
   const [away, setAway] = useState<RemoteRepositories | null>(null);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
+  const [all, setAll] = useState(false);
   useEffect(() => {
     get<Repository[]>('/api/repositories').then(setFound, (e: Error) => setError(e.message));
     get<RemoteRepositories>('/api/repositories/remote').then(setAway, () => {}); // it stays with those here
@@ -58,13 +83,23 @@ function PickRepository({ path, onPick }: { path: string; onPick: (choice: Choic
   // Enter takes the first item, so a typed path comes before repositories that only contain it.
   const exact = found?.find((r) => r.path === typed);
   const first = exact ?? (isPath(typed) && { name: TYPED, path: typed });
-  const remote = (away?.repositories ?? []).map((r) => remoteChoice(r));
+  const here = byRemote(found ?? []);
+  const copied = here.filter((o) => 'copies' in o);
+  const remote = [
+    ...copied.map((o) => o.choice),
+    ...(away?.repositories ?? []).filter((r) => !copied.some((o) => sameRemote(o.choice.remote!, r))).map((r) => remoteChoice(r)),
+  ];
+  // A copy is listed by itself only on request, or if the search finds just the copy.
+  const extra = copied.flatMap((o) => (matches(o.choice, typed) ? o.copies.filter((c) => matches(c, typed)) : []));
+  const listed = here.flatMap((o) =>
+    'copies' in o ? [o.choice, ...o.copies.filter((c) => all || !extra.includes(c))] : [o],
+  );
   // Only the latest are listed, so any other can be typed as owner/name.
   const named = /^\w[\w.-]*(\/\w[\w.-]*)+$/.test(typed) && !remote.some((r) => r.remote?.name.toLowerCase() === typed.toLowerCase());
   const items: Choice[] = [
     ...(first ? [first] : []),
-    ...(found ?? []).filter((r) => r !== exact),
-    ...remote,
+    ...listed.filter((r) => r.path !== exact?.path),
+    ...remote.slice(copied.length),
     ...(named ? (away?.accounts ?? []).map((a) => remoteChoice({ ...a, name: typed }, CLONE)) : []),
   ];
   const how = away?.accounts.length ? 'Type owner/name or a full path.' : 'Type its full path.';
@@ -95,6 +130,18 @@ function PickRepository({ path, onPick }: { path: string; onPick: (choice: Choic
         label="Search repositories"
         placeholder="Search or type a path"
         empty={error || (found ? none : 'Looking for repositories')}
+        footer={
+          extra.length > 0 && (
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()} // the search box keeps the focus
+              onClick={() => setAll(!all)}
+              className="w-full rounded-lg px-2.5 py-1.5 text-left text-sm text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              {all ? 'Hide' : 'Show'} local copies
+            </button>
+          )
+        }
       >
         {(r: Choice) => (
           <ComboboxItem key={`${r.name} ${r.path}`} value={r} className="py-1.5">
@@ -143,17 +190,18 @@ export function AddProject({ added: onAdded }: { added?: (name: string) => void 
     };
   }, []);
 
-  const pick = async ({ path: next, remote }: Choice) => {
+  const pick = async ({ path: next, remote, local }: Choice) => {
     latest.current += 1;
     const mine = latest.current;
-    setPath(next);
-    setCloning(!!remote);
+    const clones = remote && !local;
+    setPath(local ?? next);
+    setCloning(!!clones);
     setChecked(null);
     setError('');
     try {
-      const out = remote
+      const out = clones
         ? await post<Checked>('/api/repositories/clone', remote)
-        : await post<Checked>('/api/projects/check', { path: next });
+        : await post<Checked>('/api/projects/check', { path: local ?? next });
       if (mine !== latest.current) return; // you picked another one meanwhile
       setPath(out.path);
       setChecked(out);

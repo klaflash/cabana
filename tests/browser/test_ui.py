@@ -4937,6 +4937,47 @@ def test_add_a_nearby_repository(w, ui):
     project(page, "budget")  # it takes tasks without a restart
 
 
+def test_a_remote_hides_its_local_copies(w, ui, monkeypatch):
+    def remote(name):
+        return {"forge": "github", "host": "github.com", "name": name}
+
+    away = {
+        "repositories": [remote("me/budget"), remote("me/recipes")],
+        "accounts": [{"forge": "github", "host": "github.com"}],
+        "problems": [],
+    }
+    monkeypatch.setattr(onboard, "repositories", lambda cfg: away)
+    w.beside("a-budget-copy", "git@github.com:me/budget.git")
+    path = w.beside("budget", "https://github.com/Me/Budget.git")
+    w.beside("notes")
+    page = ui()
+    dialog = add_dialog(page)
+    dialog.get_by_label("Repository", exact=True).click()
+    options = page.get_by_role("option")
+    expect(options).to_have_count(3)  # budget, notes and recipes
+    expect(options.filter(has_text="github.com")).to_have_count(2)
+    box = page.get_by_role("combobox", name="Search repositories")
+    box.fill("copy")  # only in the name of the folder
+    expect(options).to_have_count(1)
+    expect(options).to_contain_text("a-budget-copy")
+    box.fill("me/budget")
+    expect(options).to_have_count(1)
+    box.fill("budget")
+    expect(options).to_have_count(1)
+    focused(page, box)
+    page.keyboard.press("Tab")
+    focused(page, button(page, "Show local copies"))
+    page.keyboard.press("Enter")
+    expect(options).to_have_count(3)
+    button(page, "Hide local copies").click()
+    expect(options).to_have_count(1)
+    options.click()  # takes the copy named like the repository, and clones nothing
+    expect(dialog.get_by_text("GitHub on github.com")).to_be_visible()
+    button(dialog, "Add project").click()
+    expect(page.get_by_text("Added budget")).to_be_visible()
+    assert w.ops.cfg.projects["budget"].path == path.resolve()
+
+
 def test_add_a_project_from_the_bar(w, ui):
     w.beside("budget-app")
     page = ui()

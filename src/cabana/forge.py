@@ -97,7 +97,7 @@ def origin(repo: Path) -> Origin | None:
     """None without an `origin` on a server. Never raises or passes on the address itself."""
     try:
         address = run(repo, "git", "remote", "get-url", "origin", timeout=5).strip()
-    except CabanaError:
+    except (CabanaError, OSError):  # or macOS does not let cabana read the folder
         return None
     # https://host/owner/repo.git, ssh://git@host:22/owner/repo.git or git@host:owner/repo.git
     if m := re.fullmatch(r"(https?|ssh|git)://([^/]+)/(.+)", address, re.IGNORECASE):

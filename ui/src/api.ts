@@ -401,9 +401,11 @@ export interface Model {
 export type Forge = 'github' | 'gitlab';
 
 /** A repository on this computer that is not a project yet. */
+/** A repository on this computer. `remote` is where its `origin` is, if that is clear. */
 export interface Repository {
   name: string;
   path: string;
+  remote?: RemoteRepository;
 }
 
 /** A repository on GitHub or GitLab. */
