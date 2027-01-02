@@ -5712,12 +5712,19 @@ def test_connecting_the_cloud(w, ui):
     button(row, "Connect").click()
     expect(row.get_by_text("Key added")).to_be_visible()
     assert w.cloud.saved == "good-key" and "good-key" not in page.content()
-    button(row, "Replace: Cloud agents").click()
+    button(row, "Cloud key actions").click()
+    page.get_by_role("menuitem", name="Replace key").click()
+    expect(row.get_by_label("API key")).to_be_focused()
     row.get_by_label("API key").fill("good-key-2")
     button(row, "Connect").click()
     expect(row.get_by_text("Key added")).to_be_visible()
     assert w.cloud.saved == "good-key-2"
-    button(row, "Remove: Cloud agents").click()
+    button(row, "Cloud key actions").click()
+    page.get_by_role("menuitem", name="Remove key").click()
+    confirm = page.get_by_role("dialog", name="Remove API key?")
+    expect(button(confirm, "Cancel")).to_be_focused()
+    assert w.cloud.saved == "good-key-2"
+    button(confirm, "Remove key").click()
     expect(button(row, "Connect: Cloud agents")).to_be_visible()
     assert w.cloud.saved is None
 
@@ -5730,9 +5737,7 @@ def test_the_cloud_settings_link_to_the_beta_of_cabana_cloud(w, ui, key):
     link = dialog.get_by_role("link", name="Get early access")
     expect(link).to_have_count(0)  # only under Cloud
     models_tab(dialog, "Cloud").click()
-    expect(
-        button(dialog, "Remove: Cloud agents" if key else "Connect: Cloud agents")
-    ).to_be_visible()
+    expect(button(dialog, "Cloud key actions" if key else "Connect: Cloud agents")).to_be_visible()
     expect(link).to_have_attribute("href", "https://cloud.cabana.work/?from=app")
     expect(link).to_have_attribute("target", "_blank")
 
@@ -5749,7 +5754,8 @@ def test_the_cloud_in_the_settings(w, ui):
     panel.get_by_label("API key").fill("good-key")
     button(panel, "Connect").click()
     expect(panel.get_by_text("Key added")).to_be_visible()
-    expect(button(panel, "Replace: Cloud agents")).to_be_visible()
+    actions = button(panel, "Cloud key actions")
+    expect(actions).to_be_visible()
     assert w.cloud.saved == "good-key" and "good-key" not in page.content()
     expect(panel.get_by_label("Lead model")).to_have_text("Grok 4.7")
     expect(button(panel, "Save")).to_be_disabled()
@@ -5760,7 +5766,17 @@ def test_the_cloud_in_the_settings(w, ui):
     expect(button(panel, "Save")).to_be_disabled()
     want = config.CLOUD | {"lead": "grok-4.7@high", "quick": "composer-3"}
     assert w.ops.cfg.now.cloud == want
-    button(panel, "Remove: Cloud agents").click()
+    actions.click()
+    page.get_by_role("menuitem", name="Remove key").click()
+    confirm = page.get_by_role("dialog", name="Remove API key?")
+    expect(confirm).to_contain_text("generate a new key")
+    expect(button(confirm, "Cancel")).to_be_focused()
+    button(confirm, "Cancel").click()
+    expect(actions).to_be_focused()
+    assert w.cloud.saved == "good-key"
+    actions.click()
+    page.get_by_role("menuitem", name="Remove key").click()
+    button(confirm, "Remove key").click()
     expect(button(panel, "Connect: Cloud agents")).to_be_visible()
     expect(panel.get_by_text("composer-3")).to_be_visible()
     assert w.cloud.saved is None

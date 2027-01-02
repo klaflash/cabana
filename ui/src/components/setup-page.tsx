@@ -1,11 +1,14 @@
-import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { Menu } from '@base-ui/react/menu';
+import { type FormEvent, type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { get, post, type ServerState, type SetupJob, type SetupState } from '@/api';
 import { CopyButton } from '@/components/copy-code';
 import { Icon } from '@/components/icons';
 import { AgentLogo } from '@/components/model-name';
 import { Column, External, Title } from '@/components/text';
 import { Button, buttonVariants } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { ITEM, POPUP } from '@/components/ui/select';
 import { install, useInstall } from '@/install';
 import { cn } from '@/lib/utils';
 import { byId, goTo, set } from '@/state';
@@ -310,6 +313,53 @@ export function CloudSetting({ logo, name, status, action, children }: {
   );
 }
 
+function CloudKeyMenu({ busy, replace, remove }: { busy: boolean; replace: () => void; remove: () => void }) {
+  const [confirm, setConfirm] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const warning = useId();
+  const item = cn(ITEM, 'focus-visible:outline-solid focus-visible:-outline-offset-2');
+  return (
+    <>
+      <Menu.Root>
+        <Menu.Trigger
+          ref={trigger}
+          disabled={busy}
+          aria-label="Cloud key actions"
+          title="Cloud key actions"
+          className={cn(buttonVariants({ variant: 'ghost' }), 'grid size-10 place-items-center aria-expanded:bg-accent')}
+        >
+          <Icon name="more" />
+        </Menu.Trigger>
+        <Menu.Portal>
+          <Menu.Positioner align="end" sideOffset={6} className="z-50">
+            <Menu.Popup className={POPUP} finalFocus={!confirm}>
+              <Menu.Item className={item} onClick={replace}>Replace key</Menu.Item>
+              <Menu.Item className={cn(item, 'text-destructive')} onClick={() => setConfirm(true)}>Remove key</Menu.Item>
+            </Menu.Popup>
+          </Menu.Positioner>
+        </Menu.Portal>
+      </Menu.Root>
+      {confirm && (
+        <Dialog open onOpenChange={setConfirm}>
+          <DialogContent aria-describedby={warning} finalFocus={trigger}>
+            <DialogTitle>Remove API key?</DialogTitle>
+            <p id={warning} className="text-sm text-muted-foreground">
+              This removes the key from this Mac’s Keychain. If you don’t have a copy, you’ll need to generate a new key to reconnect.
+            </p>
+            <DialogFooter>
+              <Button autoFocus variant="outline" onClick={() => setConfirm(false)}>Cancel</Button>
+              <Button disabled={busy} onClick={() => {
+                setConfirm(false);
+                remove();
+              }}>Remove key</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+    </>
+  );
+}
+
 /** The key goes to the macOS Keychain and never comes back to this page. */
 export function CloudItem({ connected, hint, onChange }: { connected: boolean; hint?: string; onChange: (connected: boolean) => void }) {
   const [open, setOpen] = useState(false);
@@ -355,12 +405,7 @@ export function CloudItem({ connected, hint, onChange }: { connected: boolean; h
         ) : connected ? (
           <span className="flex items-center gap-2">
             {hint && status}
-            <Button variant="outline" aria-label="Replace: Cloud agents" onClick={() => setOpen(true)}>
-              Replace
-            </Button>
-            <Button variant={hint ? 'outline' : 'ghost'} aria-label="Remove: Cloud agents" disabled={busy} onClick={() => void send('cloud/remove')}>
-              Remove
-            </Button>
+            <CloudKeyMenu busy={busy} replace={() => setOpen(true)} remove={() => void send('cloud/remove')} />
           </span>
         ) : (
           <Button variant={connect} aria-label="Connect: Cloud agents" onClick={() => setOpen(true)}>
