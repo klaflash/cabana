@@ -9,7 +9,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Wordmark } from '@/components/wordmark';
 import { age, FORGE, isOver, projectOf, TONE } from '@/format';
 import { cn } from '@/lib/utils';
-import { byLook, lookOf, partsOf, type Tab, tabOf, TABS, tonesOf, totalsOf, waitingOn } from '@/sidebar';
+import { byLook, lookOf, partsOf, type Tab, tabOf, TABS, tagOf, tonesOf, totalsOf, waitingOn } from '@/sidebar';
 import { byId, completedHref, fold, getUi, onCompleted, onLinks, onQueue, set, taskId, useUi } from '@/state';
 
 const ROW =
@@ -72,11 +72,12 @@ function Feature({ t }: { t: Task }) {
   const { icon, tone } = lookOf(t);
   const saved = tabOf(t) === 'backlog';
   const parts = partsOf(t);
+  const tag = tagOf(t);
   return (
     <a
       href={`#task/${t.id}`}
       aria-current={taskId() === t.id ? 'page' : undefined}
-      aria-label={saved ? `${t.name}, not started` : undefined}
+      aria-label={saved ? [t.name, 'not started', tag && tag.toLowerCase()].filter(Boolean).join(', ') : undefined}
       title={t.status === 'finished' ? `${t.title} · Open the Finished card and choose Mark done to close this task.` : t.title}
       className={cn('sidebar-task', saved && 'min-h-10.5 py-2.5')}
     >
@@ -87,6 +88,7 @@ function Feature({ t }: { t: Task }) {
           {age(t.working_since).replace('now', '<1m')}
         </span>
       )}
+      {saved && tag && <span className="pt-px text-sm/5 font-normal whitespace-nowrap text-muted-foreground">{tag}</span>}
       {!saved && (
         <span className="col-start-2 -col-end-1 text-sm/5 font-normal text-muted-foreground">
           {parts.map((p, n) => (

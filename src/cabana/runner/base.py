@@ -1,4 +1,5 @@
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
@@ -108,6 +109,10 @@ class RunnerError(CabanaError):
     code: str | None = None  # the runner's own name for what went wrong
 
 
+class Offline(RunnerError):
+    """The agent cannot reach its provider right now."""
+
+
 class KeyRefused(RunnerError):
     """There is no key for the cloud, or it does not accept it. Trying again would not help."""
 
@@ -135,6 +140,18 @@ class Runner(Protocol):
     def start_subagent(
         self, project: Project, name: str, brief: str, model: str, worktree: bool = False
     ) -> None: ...
+    # One question to a model, in an empty folder and without a chat to go on with. Returns its
+    # answer, or None once `wanted` says no. Blocks for up to `seconds`.
+    def ask_once(
+        self,
+        project: Project,
+        name: str,
+        prompt: str,
+        model: str,
+        seconds: float,
+        wanted: Callable[[], bool],
+    ) -> str | None: ...
+    def clear_once(self) -> None: ...  # end those that a restart cut off
     # End its turn and its sub-agents. False: the agent is not loaded.
     def interrupt(self, runner_id: str) -> bool: ...
     def stop(self, runner_id: str) -> None: ...

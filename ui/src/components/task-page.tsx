@@ -25,6 +25,7 @@ import { age, agentLineOf, clockTime, doingLine, dollars, grouped, isOver, label
 import { controlKey } from '@/lib/control-key';
 import { useGrow } from '@/lib/use-grow';
 import { cn } from '@/lib/utils';
+import { tagOf } from '@/sidebar';
 import { addingTo, briefKey, byId, endEdit, endHandoff, filesOf, getUi, set, setEdit, startEdit, task, toggled, useUi } from '@/state';
 import { whenText } from '@/when';
 
@@ -269,19 +270,19 @@ function Brief({ t, d }: { t: Task; d: Detail }) {
   const { busy, edits } = useUi();
   const off = busy.has(`T${t.id}`) || t.line === 'Starting';
   const edit = edits[t.id];
-  if (d.text !== null && edit !== undefined) return <BriefEditor t={t} edit={edit} off={off} />;
+  if (d.draft !== null && edit !== undefined) return <BriefEditor t={t} edit={edit} off={off} />;
   return (
     <>
       {(t.title !== t.name || !d.body) && <p className="max-w-reading font-serif text-read wrap-anywhere">{t.title}</p>}
       {d.body && <Md html={d.body} className="not-first:mt-3.75" />}
-      {d.text !== null && (
+      {d.draft !== null && (
         <Button
           id="edit-brief"
           variant="outline"
           className="mt-3.75"
           disabled={off}
           onClick={() => {
-            flushSync(() => startEdit(t.id, d.text!, d.files));
+            flushSync(() => startEdit(t.id, d.draft!, d.files));
             byId('brief')?.focus();
           }}
         >
@@ -289,6 +290,39 @@ function Brief({ t, d }: { t: Task; d: Detail }) {
         </Button>
       )}
     </>
+  );
+}
+
+const FOUND = [
+  ['open', 'Open questions'],
+  ['decided', 'Decided'],
+  ['waits', 'Waits for'],
+] as const;
+
+/** What a light scan of the brief found. The brief itself stays as you wrote it. */
+function Scan({ scan }: { scan: NonNullable<Detail['scan']> }) {
+  const shown = FOUND.filter(([kind]) => scan[kind].length);
+  if (!shown.length) return <Mute>No open questions found.</Mute>;
+  return (
+    <div className="flex max-w-reading flex-col gap-5">
+      {shown.map(([kind, name]) => (
+        <section key={kind} aria-label={name}>
+          <h3 className="mb-1.5 font-label">{name}</h3>
+          <ul className="flex list-disc flex-col gap-1.5 pl-5">
+            {scan[kind].map((x, n) => (
+              <li key={n} className="wrap-anywhere">
+                {x.text}
+                {x.quote && (
+                  <Sub>
+                    “{x.quote}” {x.from}
+                  </Sub>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </div>
   );
 }
 
@@ -419,20 +453,33 @@ function Acts({ t, d, items, state }: { t: Task; d: Detail; items: Item[]; state
         </div>
       )}
       {t.project && !d.chat && !done && (
-        // While you edit, Save is the main button. What you changed must not be left out of the start.
-        <Button
-          data-main
-          className="ml-auto h-9.5"
-          variant={edit === undefined && !waits ? 'default' : 'outline'}
-          disabled={off || adding || (changed && !edit.trim())}
-          onClick={async () => {
-            if (changed && !(await task.edit(t.id, edit))) return;
-            endEdit(t.id);
-            void task.start(t.id);
-          }}
-        >
-          {starting ? 'Starting' : changed ? 'Save and start' : waits ? 'Start now' : 'Start'}
-        </Button>
+        <div data-row className="ml-auto flex gap-2">
+          {!!t.questions && !t.cloud && edit === undefined && (
+            <Button
+              variant="outline"
+              className="h-9.5"
+              title="Research these and ask you. Then the task goes back to the backlog."
+              disabled={off}
+              onClick={() => void task.questions(t.id)}
+            >
+              Answer questions
+            </Button>
+          )}
+          {/* While you edit, Save is the main button. What you changed must not be left out of the start. */}
+          <Button
+            data-main
+            className="h-9.5"
+            variant={edit === undefined && !waits ? 'default' : 'outline'}
+            disabled={off || adding || (changed && !edit.trim())}
+            onClick={async () => {
+              if (changed && !(await task.edit(t.id, edit))) return;
+              endEdit(t.id);
+              void task.start(t.id);
+            }}
+          >
+            {starting ? 'Starting' : changed ? 'Save and start' : waits ? 'Start now' : 'Start'}
+          </Button>
+        </div>
       )}
       {canResume && !done && (
         <Button variant={variant} disabled={off} onClick={() => task.resume(t.id)}>
@@ -640,6 +687,7 @@ export function TaskPage({ id, state }: { id: number; state: ServerState }) {
             </Tag>
           )
         )}
+        {tagOf(t) && <Mute>{tagOf(t)}</Mute>}
         {t.done_at && <Mute>{age(t.done_at)}</Mute>}
         {d.waiting && d.waiting !== t.line && items.length > 0 && <Mute>{d.waiting}</Mute>}
         {d.wake_at && (
@@ -694,9 +742,14 @@ export function TaskPage({ id, state }: { id: number; state: ServerState }) {
         </Section>
       )}
       {over && decisions}
-      {(d.body || t.title !== t.name || d.text !== null) && (
-        <Section name="Original brief" closed={!!d.summary || items.length > 0}>
+      {(d.body || t.title !== t.name || d.draft !== null) && (
+        <Section name="Original brief" closed={(!!d.summary && d.draft === null) || items.length > 0}>
           <Brief t={t} d={d} />
+        </Section>
+      )}
+      {(d.scan || (d.text !== null && t.project && !t.repeats)) && (
+        <Section name="Open and decided" closed={d.text === null}>
+          {d.scan ? <Scan scan={d.scan} /> : <Mute>Not scanned yet. This happens by itself in the background.</Mute>}
         </Section>
       )}
       {d.steps.length > 0 && (

@@ -8,7 +8,7 @@ import time
 from collections.abc import Callable
 from datetime import timedelta
 
-from cabana import after, cloud, forge, prompts, suite, update
+from cabana import after, cloud, forge, prompts, scan, suite, update
 from cabana.config import AGENTS, CabanaError, lock, locked
 from cabana.hosted import Site
 from cabana.notify import notify
@@ -29,6 +29,7 @@ FRESH_SECONDS = 2 * 60
 RUNNING_SECONDS = 15  # while its checks run for longer than that
 QUIET_SECONDS = 30  # while it waits for you
 CLOUD_SECONDS = 10
+SCAN_SECONDS = 5  # between looks for a saved task to scan
 START_SECONDS = 5  # between looks for a task whose wait for another one is over
 TEST_SECONDS = 1  # between looks for a push request to test
 CHECK_SECONDS = 15  # between looks at which projects can run in the cloud
@@ -99,6 +100,7 @@ class Supervisor:
             if s["turn_open"] and not self.store.due(s["task_id"]):
                 self._check_turn(s, status)
         self._deliver(statuses, turns)
+        self._put_back(statuses)
 
     def stages(self) -> None:
         """Save which step each task is at, for the times on its page."""
@@ -175,6 +177,21 @@ class Supervisor:
                 self.ops.send(task_id, seen=turns.get(task_id))
             except CabanaError as e:
                 print(f"T{task_id}: not delivered: {e}", file=sys.stderr, flush=True)
+
+    def _put_back(self, statuses: dict[str, SessionStatus]) -> None:
+        """Return each task whose questions are all answered to the backlog, once its chat is quiet."""
+        busy = (SessionStatus.WORKING, SessionStatus.STARTING)
+        for t in self.store.tasks():
+            if t["settling"] != 2 or self.store.pending(t["id"]):
+                continue
+            if any(i["kind"] == "decision" for i in self.store.open_items(t["id"])):
+                continue  # you changed an answer, which led to a new question
+            s = self.store.session(t["id"])
+            if s and not s["turn_open"] and statuses.get(s["runner_id"]) not in busy:
+                try:
+                    self.ops.put_back(t["id"])
+                except CabanaError as e:
+                    print(f"T{t['id']}: not put back: {e}", file=sys.stderr, flush=True)
 
     def _notify(self) -> None:
         for i in self.store.open_items() if self.notify else []:
@@ -313,6 +330,25 @@ def start_loop(supervisor: Supervisor) -> None:
         time.sleep(START_SECONDS)
 
 
+def scan_loop(ops: Ops) -> None:
+    """In its own thread, because a model's answer can take minutes."""
+    ops = Ops(ops.cfg, Store(ops.cfg.home / "cabana.db"), ops.runner, ops.cloud, ops.pipeline)
+    scanner = scan.Scanner()
+    cleared, last = False, ""
+    while True:
+        try:
+            if not cleared:
+                ops.runner.clear_once()
+                cleared = True
+            while scanner.round(ops):
+                pass
+            last = ""
+        except Exception as e:  # noqa: BLE001 - this thread must outlive any one bad scan
+            if last != (last := f"{type(e).__name__}: {e}"):
+                print(f"Scans: {last}", file=sys.stderr, flush=True)
+        time.sleep(SCAN_SECONDS)
+
+
 def check_loop(supervisor: Supervisor) -> None:
     """In its own thread, because it waits for the network."""
     checks = cloud.Checks(supervisor.ops)
@@ -362,6 +398,8 @@ def serve(
     threading.Thread(target=cloud_loop, args=(supervisor,), daemon=True).start()
     threading.Thread(target=start_loop, args=(supervisor,), daemon=True).start()
     threading.Thread(target=check_loop, args=(supervisor,), daemon=True).start()
+    if not ops.pipeline:  # there, no agent runs on this computer
+        threading.Thread(target=scan_loop, args=(ops,), daemon=True).start()
     address = site.address if site else f"http://127.0.0.1:{ops.cfg.port}"
     print(f"cabana serve: running at {address}", flush=True)
     last: dict[str, str] = {}

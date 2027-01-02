@@ -33,6 +33,7 @@ from cabana import (
     questions,
     repos,
     revert,
+    scan,
     schedule,
     skills,
 )
@@ -278,7 +279,8 @@ class Ops:
         self.cloud, self.pipeline = cloud or CursorCloud(), pipeline
 
     # chats
-    def start(self, task_id: int) -> str:
+    def start(self, task_id: int, settle: bool = False) -> str:
+        """`settle`: only to ask you what is open. Then it goes back to the backlog."""
         t = self.store.task(task_id)
         if t["state"] == "done":
             raise CabanaError(f"T{task_id} is done.")
@@ -292,10 +294,13 @@ class Ops:
             and self.files(task_id).setting(t["workflow"]) == "quick"
         ):
             config.check_cursor()  # only now, so the bar can still show the old answer
+        if settle and t["cloud"]:
+            raise CabanaError("A task in the cloud asks its questions when it starts.")
         kept = self._kept_files(task_id)
         files = Catalog(self.cfg.home).copy_to(kept)  # later changes are for later tasks
         t = self.store.task(task_id)  # from here on it cannot be edited, but it could until now
         try:
+            self.store.set("task", task_id, settling=int(settle))
             files.check_project(t["workflow"], t["project"])
             if t["cloud"]:
                 files.check_cloud(t["workflow"], self.cfg.project(t["project"]))
@@ -316,15 +321,62 @@ class Ops:
             return self._started(task_id, self._spawn(task_id, first))
         except BaseException:
             if not self.store.session(task_id):
+                self.store.set("task", task_id, settling=0)
                 shutil.rmtree(kept, ignore_errors=True)
             raise
 
     def _started(self, task_id: int, runner_id: str) -> str:
         with self.store.tx():
-            schedule.carry_on(self, self.store.task(task_id))  # you started it early
-            self.store.set("task", task_id, starts_after=None, starts_at=None)
+            if not self.store.task(task_id)["settling"]:  # else it still starts when you said
+                schedule.carry_on(self, self.store.task(task_id))  # you started it early
+                self.store.set("task", task_id, starts_after=None, starts_at=None)
             self.store.withdraw_start(task_id)
         return runner_id
+
+    def settled(self, task_id: int, summary: str) -> None:
+        """The lead has no questions left. The supervisor puts the task back once its turn is over."""
+        if not summary.strip():
+            raise CabanaError("The summary is empty.")
+        self._refuse_old_text(task_id)
+        with self.store.tx():
+            if not self._named_task(task_id)["settling"]:
+                raise CabanaError(f"T{task_id} has started. Carry on with the task.")
+            if any(i["kind"] == "decision" for i in self.store.open_items(task_id)):
+                raise CabanaError(f"T{task_id} has an open question. End your turn.")
+            self.store.withdraw_replies(task_id)
+            self.store.set("task", task_id, settling=2, summary=summary)
+            self.store.turn_worked(task_id)
+
+    def put_back(self, task_id: int) -> None:
+        """Make a task whose questions are answered one that has not started, with the answers. Its
+        chat and folder go, because the start works on the code as it is then."""
+        chat = self.store.session(task_id)["runner_id"]
+        self._stop_subagents(task_id, chat)
+        try:
+            left = self._clear(task_id)
+        except CabanaError as e:
+            left = f"Its folder or branch could not be deleted: {forge.without_logins(str(e))}"
+        if left:
+            self.runner.discard(chat)
+        left = [*([left] if left else []), *self._clear_repos(task_id)]
+        chats.prune(self.cfg.home, {chat})
+        with self.store.tx():
+            t = self.store.task(task_id)
+            # A branch that had to stay is still in use in its folder, so the start needs another.
+            branch = f"{t['branch']}-next" if left else None
+            self.store.forget_sessions(task_id)
+            self.store.set("task", task_id, settling=0, branch=branch)
+            self.store.event(task_id, "stage", "")
+            self._note_kept(task_id, left)
+            scan.settle(self.store, t)
+            shutil.rmtree(self._kept_files(task_id), ignore_errors=True)
+
+    def _refuse_while_settling(self, t) -> None:
+        if t["settling"]:
+            raise CabanaError(
+                f"The user has not started T{t['id']}, only asked for its open questions. Build "
+                f"nothing. Once all are answered, run `cabana settled T{t['id']}`."
+            )
 
     def _kept_files(self, task_id: int) -> Path:
         return self.cfg.home / "files" / f"T{task_id}" / "started-with"
@@ -610,15 +662,46 @@ class Ops:
             raise CabanaError(f"T{task_id} is starting, so it cannot be edited.")
         return t
 
-    def describe(self, task_id: int, title: str | None = None, body: str | None = None) -> None:
-        """Change what a task that has not started asks for. Call it in a transaction."""
-        self._editable(task_id)
+    def describe(
+        self,
+        task_id: int,
+        title: str | None = None,
+        body: str | None = None,
+        files: list[str] | None = None,
+    ) -> None:
+        """Change what a task that has not started asks for, also while only its questions are asked.
+        Call it in a transaction."""
+        t = self.store.task(task_id)
+        asking = t["state"] != "done" and t["settling"] and self.store.session(task_id)
+        if not asking:
+            self._editable(task_id)
+        before = scan.mark(self.store, t)
         if title is not None:
             if not title.strip():
                 raise CabanaError("A task needs a title.")
             self.store.set("task", task_id, title=title.strip())
         if body is not None:
             self.store.set("task", task_id, body=body)
+        if files is not None:
+            attached.replace(self.store, task_id, files)
+        if asking and scan.mark(self.store, self.store.task(task_id)) != before:
+            # Its questions were about the old text, so the chat asks again what is still open.
+            self.store.withdraw(task_id, "decision", "stopped")
+            self.store.withdraw_replies(task_id)
+            self.store.set("task", task_id, settling=1)
+            if not self._edit_on_its_way(task_id):
+                self.store.add_message(task_id, "answer", prompts.edited(task_id))
+            self.store.release(task_id)
+
+    def _edit_on_its_way(self, task_id: int):
+        told = prompts.edited(task_id)
+        return next((m for m in self.store.pending(task_id) if m["body"] == told), None)
+
+    def _refuse_old_text(self, task_id: int) -> None:
+        """The chat reports on a text that you edited during its turn. It hears so right here."""
+        if m := self._edit_on_its_way(task_id):
+            self.store.set("message", m["id"], delivered_at=now(), error=None)
+            raise CabanaError(prompts.edited(task_id))
 
     def pick_workflow(self, task_id: int, name: str | None) -> None:
         """Your choice for a task that has not started, which the lead cannot change. None: the lead
@@ -1444,6 +1527,7 @@ class Ops:
             starts_after=None,
             starts_at=None,
             repeats=None,
+            settling=0,
             done_at=self.store.task(task_id)["done_at"] or now(),
         )
         self.store.withdraw(task_id, "decision", "push", "finished", "stopped", "reminder")
@@ -2361,6 +2445,7 @@ class Ops:
             (visual_path(x["visual"]), [visual_path(o["visual"]) for o in x["options"]])
             for x in asked
         ]
+        self._refuse_old_text(task_id)
         with self.store.tx():
             self._named_task(task_id)
             if any(i["kind"] == "decision" for i in self.store.open_items(task_id)):
@@ -2644,6 +2729,7 @@ class Ops:
         left = self._not_passed(self.store.task(task_id))
         with self.store.tx():
             t = self._named_task(task_id)
+            self._refuse_while_settling(t)
             self._refuse_while_asked(task_id)
             self.store.withdraw(task_id, "finished", "decision", "push")
             self._in_use(task_id)
@@ -2703,6 +2789,7 @@ class Ops:
             raise CabanaError("Push request rejected: " + "; ".join(problems) + ".")
         visual = visual_path(q.get("visual"))
         t = self._named_task(task_id)
+        self._refuse_while_settling(t)
         self._refuse_while_asked(task_id)
         self._refuse_without(t, rejected=REJECTED)
         chat = self.store.session(task_id)

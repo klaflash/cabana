@@ -84,6 +84,10 @@ def read(home: Path) -> dict[str, dict]:
     return dict(sorted(out.items(), key=lambda x: x[1].get("created_at", "")))
 
 
+def read_one(home: Path, id_: str) -> dict:
+    return json.loads((folder(home) / id_ / "chat.json").read_text())
+
+
 def lines(home: Path, id_: str) -> list[dict]:
     try:
         text = (folder(home) / id_ / "messages.jsonl").read_text()

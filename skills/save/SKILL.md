@@ -11,6 +11,8 @@ Save or correct one task. Do not start it, work on it, or change any files.
    was just discussing. If that is unclear, ask what to save.
 2. Save it. The title is one line in the user's words. The body holds only what an agent without this
    chat would need: the habit, facts found here, and file paths. Leave the body empty if the title says it all.
+   Keep what the user decided in their own words, and mark what you suggest as yours: `cabana` lists afterwards what is
+   decided and what is open. Do not ask about open points now.
 
 ```sh
 title=$(cat <<'EOF'

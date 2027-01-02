@@ -20,6 +20,7 @@ UNSIZED = (Step("Build", "builder"),)  # until the workflow is known, or if its 
 YOURS = "Your approval"
 TESTED = "Run tests"  # after the card appeared
 BY_ITSELF = "Automatic approval"  # of a routine push
+SETTLING = "Find open questions"  # you chose "Answer questions", so nothing is built
 CHANGES = ("Make changes", "Next part")  # after a push request
 # Seconds. A shorter return to a step gets no row: the lead only passed on a result, like starting
 # the tests after a sub-agent. The time counts at the step's row before.
@@ -312,6 +313,9 @@ def steps_of(ops: Ops, t, agents: list[dict], line: str) -> list[dict]:
         pushes = [i for i in pushes if i["id"] <= shipped["id"]]
     checking = running_checks(session)
     working = line in ("Working", "Sending", "Not delivered, retrying")
+    if t["settling"]:
+        now = [step(SETTLING, "now")] if working else []
+        return [*(of_agent(a) for a in agents), *now]
     if not (t["workflow"] or agents or pushes or checking or items):
         return [step("Choose the workflow", "now")] if working else []
 

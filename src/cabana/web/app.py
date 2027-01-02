@@ -33,6 +33,7 @@ from cabana import (
     prompts,
     questions,
     revert,
+    scan,
     schedule,
     takeover,
     undo,
@@ -586,6 +587,12 @@ def task_status(store: Store, t, items: list, starting: bool) -> tuple[str, str]
     return "idle", "Idle"
 
 
+def open_questions(store: Store, t, line: str) -> int | None:
+    """How many the scan of a saved task found. None: it has started, or was not scanned yet."""
+    found = scan.lists(store, t) if line == "Not started" else None
+    return None if found is None else len(found["open"])
+
+
 def save_stages(ops: Ops, supervisor: Supervisor) -> None:
     """Note the step each task is at. It is worked out as for the page, so they always agree."""
     store = ops.store
@@ -621,12 +628,13 @@ def view_task(ops: Ops, supervisor: Supervisor, t, line: str) -> dict:
         (i["answered_at"], {"point": None, "card": view_answered(ops, i)}) for i in answered
     ]
     decisions.sort(key=lambda d: d[0])
+    text = "\n\n".join(x for x in (t["title"], t["body"]) if x)
     return {
         "id": t["id"],
+        "scan": scan.lists(store, t),
         "body": typed.render(t["body"]),
-        "text": "\n\n".join(x for x in (t["title"], t["body"]) if x)
-        if s is None and t["state"] != "done"
-        else None,
+        "text": text if s is None and t["state"] != "done" else None,
+        "draft": text if (s is None or t["settling"]) and t["state"] != "done" else None,
         "workflow": t["workflow"],
         "workflow_by": t["workflow_by"],
         "automerge": None if t["automerge"] is None else bool(t["automerge"]),
@@ -780,6 +788,7 @@ def view(
                 "after": t["starts_after"],
                 "at": t["starts_at"],
                 "repeats": t["repeats"].split()[0] if t["repeats"] else None,
+                "questions": open_questions(store, t, line),
                 "agent": agent and {"status": agent[0], "line": agent[1]},
                 "working_since": working_since(store, t, doing),
                 "cloud": bool(t["cloud"]),
@@ -1289,11 +1298,9 @@ def create_app(supervisor: Supervisor) -> FastAPI:
             if task_id in starting:
                 raise CabanaError(f"T{task_id} is already starting.")
             with ops.store.tx():
-                ops.describe(task_id, *split_text(body.text))
                 if body.files and ops.store.task(task_id)["cloud"]:
                     raise CabanaError(NOT_IN_CLOUD)
-                if body.files is not None:
-                    attached.replace(ops.store, task_id, body.files)
+                ops.describe(task_id, *split_text(body.text), body.files)
             return shown(ops, task)
 
     @app.post("/api/tasks/{task_id}/workflow")
@@ -1329,13 +1336,20 @@ def create_app(supervisor: Supervisor) -> FastAPI:
             dropped = ops.assign(task_id, body.project)
             return shown(ops, task) | {"dropped": dropped}
 
+    @app.post("/api/tasks/{task_id}/questions")
+    def ask_open(task_id: int, task: int | None = None):
+        return start(task_id, task, settle=True)
+
     @app.post("/api/tasks/{task_id}/start")
-    def start(task_id: int, task: int | None = None):
+    def start_now(task_id: int, task: int | None = None):
+        return start(task_id, task)
+
+    def start(task_id: int, task: int | None, settle: bool = False) -> dict:
         if not supervisor.starting.claim(task_id):
             raise CabanaError(f"T{task_id} is already starting.")
         try:
             with opened() as ops:
-                ops.start(task_id)
+                ops.start(task_id, settle)
         finally:
             supervisor.starting.drop(task_id)
         with opened() as ops:

@@ -8,7 +8,7 @@ description: How to report on an cabana task. Use whenever a message names an ca
 The user may read `cabana`, this chat, or both.
 
 Every turn that works on the task ends with `cabana ask`, `cabana reply`, `cabana tell`,
-`cabana request-push`, `cabana request-project` or `cabana done-step`. The one exception is a turn that ends to wait for a sub-agent.
+`cabana request-push`, `cabana request-project`, `cabana done-step` or `cabana settled`. The one exception is a turn that ends to wait for a sub-agent.
 After it succeeds, do no more work. Close with a short message that repeats it: for a question,
 its number, the question, the lettered options and the numbered risks, so the user can answer in this chat.
 If it asks several questions, list all of them by number, each with its options.
@@ -351,6 +351,11 @@ cabana done-step T12 <<'EOF'
 What you found or did, and anything left open.
 EOF
 ```
+
+## Only answer the open questions
+
+If your first message says that the user has not started the task, it is only about its open questions. Build nothing.
+Once all are answered, run `cabana settled T12` with a summary on stdin, and the task goes back to the backlog.
 
 ## Summary
 

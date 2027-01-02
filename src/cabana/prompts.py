@@ -5,7 +5,7 @@ import re
 import shlex
 from pathlib import Path
 
-from cabana import attached, gate, local, needed, questions, schedule
+from cabana import attached, gate, local, needed, questions, scan, schedule
 from cabana.config import CabanaError, Project
 from cabana.skills import Skill
 from cabana.store import NAME_LIMIT, Store
@@ -51,6 +51,11 @@ def context(store: Store, task_id: int) -> str:
         out.append(f"It starts by itself after T{t['starts_after']}.")
     if t["starts_at"]:
         out.append(f"It starts by itself {schedule.text(t)}.")
+    if found := scan.lists(store, t):
+        out.append(
+            "## Light scan\nA quick look at the text and the recorded decisions, not at the code, wrote "
+            f"this.\n\n{scan.text(found)}"
+        )
     if links := store.links(task_id):
         out.append("## Links\n" + "\n".join(f"- {x['url']} {x['note']}".rstrip() for x in links))
     if added := [attached.about(p) for p in store.added(task_id)]:
@@ -310,7 +315,10 @@ def start(
     found: dict[str, Skill] | None = None,
 ) -> str:
     t = store.task(task_id)
+    if t["settling"]:
+        return f"{SETTLE.format(id=task_id, rules=RULES)}\n\n{context(store, task_id)}"
     flow = files.workflow(t["workflow"]) if t["workflow"] else None
+    check = [CHECK_SCAN] if scan.lists(store, t) else []
     must = needed.steps(flow, files)
     told = instructions(flow, task_id, found, bool(t["cloud"]), must) if flow else ""
     if flow and not flow.skills:
@@ -318,7 +326,7 @@ def start(
         lint = ", ".join(f"`{c}`" for c in project.lint) or "none configured"
         checks = f"All tests: {tests}\nLint: {lint}"
         out = [f"Work on cabana task T{task_id}.", told, checks]
-        return "\n\n".join([*out, context(store, task_id)])
+        return "\n\n".join([*out, *check, context(store, task_id)])
     out = [f"Work on cabana task T{task_id} with the cabana-feature skill. {RULES}"]
     if flow:
         out.append(f"# Workflow: {flow.name}\n\n{told}")
@@ -334,7 +342,42 @@ def start(
     roles = "\n".join(f"- {r.name}: {r.description}" for r in files.roles.values())
     if roles:
         out.append(f"# Sub-agent roles\n\n{roles}")
-    return "\n\n".join([*out, context(store, task_id)])
+    return "\n\n".join([*out, *check, context(store, task_id)])
+
+
+SETTLE = """\
+Find out what the user must decide before cabana task T{id} can be built, and ask them. They have not started the
+task: change no files, commit nothing, choose no workflow and build nothing. Afterwards it goes back to their backlog.
+
+1. Read the task below and the code it is about, as it is now. Check the lists of the light scan: drop what the code
+   or a recorded decision answers, and add what it missed.
+2. Ask everything that is left on one card with `cabana ask`, with options and your recommendation. Ask only what the
+   cabana-protocol rules for asking allow. Record what you decide yourself with `cabana decided`.
+3. Once all is answered and no answer opens a new question, or if there is nothing to ask, run this and end your turn.
+   The summary is for the agent that builds it later: what you found out that the answers do not say.
+
+   ```sh
+   cabana settled T{id} <<'EOF'
+   The summary.
+   EOF
+   ```
+
+{rules}"""
+
+
+def edited(task_id: int) -> str:
+    return (
+        f"The user edited T{task_id}. Read it again with `cabana context T{task_id}`. An open card about the old text is "
+        "gone. Go on finding out what the user must decide, and ask again only what is still open. "
+        f"{RULES}"
+    )
+
+
+CHECK_SCAN = (
+    "The light scan below is not proof. Before you plan or build, check its lists against the code as it is now and "
+    "settle what the code answers. Ask the user the questions that are still open all at once, by the cabana-protocol "
+    "rules for asking, also if the workflow says to ask nothing."
+)
 
 
 def handoff(
