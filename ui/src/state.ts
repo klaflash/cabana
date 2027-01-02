@@ -303,6 +303,15 @@ export const wrote = (key: Key) => !!draftOf(key) || filesOf(key).length > 0;
 /** What to send. */
 const draft = (key: Key) => ({ text: draftOf(key), files: filesOf(key).map((f) => f.path) });
 const clear = (key: Key) => set({ drafts: { ...ui.drafts, [key]: '' }, files: { ...ui.files, [key]: undefined } });
+/** Empties the box once `was` is sent. What you added to it meanwhile stays. */
+function sent(key: Key, was: ReturnType<typeof draft>): void {
+  const now = ui.drafts[key] ?? '';
+  const text = now.trimStart().startsWith(was.text) ? now.trimStart().slice(was.text.length).trimStart() : now;
+  set({
+    drafts: { ...ui.drafts, [key]: text },
+    files: { ...ui.files, [key]: filesOf(key).filter((f) => !was.files.includes(f.path)) },
+  });
+}
 /** What is busy while files are added to this draft. */
 export const addingTo = (key: Key) => `files ${key}`;
 /** Sending now would leave a file behind. */
@@ -384,8 +393,8 @@ export const act = {
   quick: (i: Asked, text: string, files: string[] = []) => post(i.id, `/api/items/${i.id}/followup`, { text, files, question: i.n }),
   async ask(i: Asked) {
     const key = keyOf(i);
-    const { text, files } = draft(key);
-    if (wrote(key) && !early(key) && (await act.quick(i, text, files))) clear(key);
+    const was = draft(key);
+    if (wrote(key) && !early(key) && (await act.quick(i, was.text, was.files))) sent(key, was);
   },
   /** Goes to the next question without an answer, or to the button that sends them all. */
   next(id: number) {
@@ -457,8 +466,9 @@ export const act = {
   merge: (i: Item) => post(i.id, `/api/tasks/${i.task}/merge`, {}, PIPELINE),
   finish: (i: Item) => post(i.id, `/api/items/${i.id}/finish`, {}, 'Done'),
   async send(i: Item) {
-    if (!wrote(i.id) || early(i.id) || !(await post(i.id, `/api/tasks/${i.task}/message`, draft(i.id), 'Sent'))) return;
-    clear(i.id);
+    const was = draft(i.id);
+    if (!wrote(i.id) || early(i.id) || !(await post(i.id, `/api/tasks/${i.task}/message`, was, 'Sent'))) return;
+    sent(i.id, was);
   },
   dismiss: (i: Item) => post(i.id, `/api/items/${i.id}/dismiss`, {}),
   start: (i: Item) => post(i.id, `/api/tasks/${i.task}/start`, {}, 'Started'),
@@ -618,7 +628,8 @@ export const task = {
   /** With `now`, stops the agent first. */
   async message(id: number, now = false) {
     const key = `T${id}`;
-    if (wrote(key) && !early(key) && (await onTask(id, 'message', { ...draft(key), now }, 'Saved'))) clear(key);
+    const was = draft(key);
+    if (wrote(key) && !early(key) && (await onTask(id, 'message', { ...was, now }, 'Saved'))) sent(key, was);
   },
   async create(data: { after?: number; at?: string; repeats?: Repeat | null }, start: boolean) {
     const { after, at, repeats = null } = data;

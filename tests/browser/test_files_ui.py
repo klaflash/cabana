@@ -1,5 +1,8 @@
 """Files, images and folders in the bar."""
 
+import re
+
+import pytest
 from playwright.sync_api import expect
 from test_ui import button, composer, project, tagged, ui, w  # noqa: F401
 
@@ -119,6 +122,32 @@ def test_a_question_takes_files(w, ui):  # noqa: F811
     button(main, "Answer and continue").click()
     expect(page.get_by_text("Answer saved")).to_be_visible()
     assert "/final.png (image)" in w.store.item(q)["answer"]
+
+
+@pytest.mark.parametrize("card", [True, False])
+def test_what_you_add_while_a_message_is_sent_stays(w, ui, card):  # noqa: F811
+    t = w.task()
+    if card:
+        w.ask(t)
+    page = ui(f"#task/{t}")
+    main = page.get_by_role("main")
+    box, send = ("Your message", "Ask") if card else ("Message the agent", "Queue")
+    held = []
+    page.route(re.compile(r"/(followup|message)(\?|$)"), lambda r: held.append((r, r.fetch())))
+    give(page, "paste", "first.png", box=box)
+    expect(button(main, "Remove first.png")).to_be_visible()
+    page.get_by_label(box).fill("Like this?")
+    button(main, send).click()
+    expect(main.get_by_text("Like this?")).to_have_count(2)  # the box still has it
+    page.get_by_label(box).press("End")
+    page.keyboard.type(" And this")
+    give(page, "paste", "second.png", box=box)
+    expect(button(main, "Remove second.png")).to_be_visible()
+    [(route, response)] = held
+    route.fulfill(response=response)
+    expect(button(main, "Remove first.png")).to_have_count(0)
+    expect(button(main, "Remove second.png")).to_be_visible()
+    expect(page.get_by_label(box)).to_have_value("And this")
 
 
 def test_a_cloud_task_says_why_it_takes_no_files(w, ui):  # noqa: F811
