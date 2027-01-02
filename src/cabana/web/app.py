@@ -1538,8 +1538,8 @@ def create_app(supervisor: Supervisor) -> FastAPI:
         return phone.view()
 
     @here.post("/api/phone/on")
-    def phone_on():
-        return phone.turn_on()
+    def phone_on(again: bool = False):
+        return phone.turn_on(again)
 
     @here.post("/api/phone/off")
     def phone_off():

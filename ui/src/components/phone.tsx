@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { encode } from 'uqr';
 import { get, type PhoneAccess, post } from '@/api';
 import { CopyButton } from '@/components/copy-code';
@@ -16,6 +16,7 @@ function Code({ text }: { text: string }) {
   );
 }
 
+const RETRY_MS = 3000;
 const link = 'text-foreground underline underline-offset-3';
 
 /** Turns the page's private address on and off. Only on the computer itself. */
@@ -28,7 +29,7 @@ export function Phone() {
     const load = () =>
       get<PhoneAccess>('/api/phone').then(
         // What Tailscale asked you to allow is known only from turning it on.
-        (next) => !gone && setNow((was) => ({ ...next, allow: next.on ? null : (was?.allow ?? null) })),
+        (next) => !gone && setNow((was) => (was?.allow ? was : next)),
         (e: Error) => !gone && setError(e.message),
       );
     void load();
@@ -48,6 +49,33 @@ export function Phone() {
     }
     setBusy(false);
   };
+  const waits = !!now?.allow;
+  const trying = useRef(false);
+  useEffect(() => {
+    if (!waits) return;
+    let gone = false;
+    const again = async () => {
+      if (trying.current) return;
+      trying.current = true;
+      try {
+        const next = await post<PhoneAccess>('/api/phone/on?again=true', {});
+        if (!gone) setNow(next);
+      } catch (e) {
+        if (!gone) {
+          setError((e as Error).message);
+          setNow((was) => was && { ...was, allow: null });
+        }
+      }
+      trying.current = false;
+    };
+    const timer = setInterval(() => void again(), RETRY_MS);
+    addEventListener('focus', again); // you come back from allowing it
+    return () => {
+      gone = true;
+      clearInterval(timer);
+      removeEventListener('focus', again);
+    };
+  }, [waits]);
   const problem = error || now?.problem;
   return (
     <>
@@ -68,10 +96,11 @@ export function Phone() {
         <>
           {now.allow && (
             <p role="status" className="text-sm">
-              Tailscale asks you once to allow this. <External className={link} href={now.allow}>Allow it</External>, then turn it on again.
+              Allow this once on the Tailscale page that opened. It then turns on by itself.{' '}
+              <External className={link} href={now.allow}>Open the page again</External>
             </p>
           )}
-          <Button className="w-fit" disabled={busy} onClick={() => void turn('on')}>{busy ? 'Turning on' : 'Turn on'}</Button>
+          <Button className="w-fit" disabled={busy || waits} onClick={() => void turn('on')}>{waits ? 'Waiting for Tailscale' : busy ? 'Turning on' : 'Turn on'}</Button>
         </>
       )}
       {now?.on && now.address && (

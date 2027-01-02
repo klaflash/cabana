@@ -17,6 +17,7 @@ from email.errors import HeaderParseError
 from email.header import decode_header, make_header
 from pathlib import Path
 
+from cabana import notify
 from cabana.config import CabanaError, write_whole
 
 APP = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"  # it is also the command
@@ -150,7 +151,9 @@ class Phone:
             self.file.unlink(missing_ok=True)
         self.access = access
 
-    def turn_on(self) -> dict:
+    def turn_on(self, again: bool = False) -> dict:
+        """Opens the page where you allow it, if Tailscale asks. The settings then try `again` until
+        you have, because Tailscale's command does not always wait for that."""
         with self.changing:
             if not program():
                 raise CabanaError("Install Tailscale on this computer first.")
@@ -160,6 +163,8 @@ class Phone:
             if self._served(now.host) not in (None, self._here):
                 raise CabanaError(f"Tailscale already serves something else on port {self.port}.")
             if allow := self._serve(f"--https={self.port}", "--bg", self._here):
+                if not again:
+                    notify.attempt(["open", allow])  # if it fails, the settings have the link
                 return self.view(allow)
             self._save(now)
             return self.view()

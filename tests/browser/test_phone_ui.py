@@ -40,7 +40,8 @@ def w(tmp_path, monkeypatch):
             web_of = {world.host: {"Handlers": {"/": {"Proxy": here}}}}
             served.update({"TCP": {str(world.port): {}}, "Web": web_of})
 
-    world.allow = None
+    world.allow, world.opened = None, []
+    monkeypatch.setattr(phones.notify, "attempt", world.opened.append)
     monkeypatch.setattr(phones, "program", lambda: "tailscale")
     monkeypatch.setattr(phones, "asked", asked)
     monkeypatch.setattr(phones.Phone, "_serve", serve)
@@ -82,9 +83,11 @@ def test_turn_it_on_and_off(w, page):
     settings.get_by_role("button", name="Phone").click()
     w.allow = "https://login.tailscale.com/f/serve?node=x"
     settings.get_by_role("button", name="Turn on").click()
-    expect(settings.get_by_role("link", name="Allow it")).to_have_attribute("href", w.allow)
-    w.allow = None
-    settings.get_by_role("button", name="Turn on").click()
+    page_link = settings.get_by_role("link", name="Open the page again")
+    expect(page_link).to_have_attribute("href", w.allow)
+    expect(settings.get_by_role("button", name="Waiting for Tailscale")).to_be_disabled()
+    assert w.opened == [["open", w.allow]]
+    w.allow = None  # you allowed it, and it goes on by itself
     expect(settings.get_by_role("img", name="QR code of the address")).to_be_visible()
     expect(settings.get_by_text(f"http://{w.host}")).to_be_visible()
     expect(settings.get_by_text(f"Only {ME} can open it.")).to_be_visible()

@@ -174,13 +174,17 @@ def test_another_account_has_to_turn_it_on_again(here, away, app, tailscale):
     assert away.get("/").status_code == 403
 
 
-def test_tailscale_asks_you_to_allow_it(here, tailscale):
+def test_tailscale_asks_you_to_allow_it(here, tailscale, monkeypatch):
+    opened = []
+    monkeypatch.setattr(phones.notify, "attempt", opened.append)
     (tailscale / "consent").touch()
     now = here.post("/api/phone/on").json()
     assert now["allow"] == "https://login.tailscale.com/f/serve?node=abc"
     assert not now["on"]
+    assert here.post("/api/phone/on?again=true").json()["allow"] == now["allow"]
+    assert opened == [["open", now["allow"]]]  # only once
     (tailscale / "consent").unlink()
-    assert here.post("/api/phone/on").json()["on"]
+    assert here.post("/api/phone/on?again=true").json()["on"]
 
 
 def test_it_leaves_what_you_serve_yourself(here, tailscale):
