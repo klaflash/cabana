@@ -103,6 +103,7 @@
   --robot: #db6e53; /* its "sunset" palette */
   --robot-bottom: #c9614b;
   --robot-light: #ffd28a;
+  --robot-glow: drop-shadow(0 0 .26px color-mix(in srgb, var(--robot-light) 40%, transparent));
   --robot-cream: #ffe9c4;
   --robot-alert: #ffb547; /* its antenna when something needs you */
   --robot-bad: #7a0a18; /* dark, because a bright red is hard to see on this body */
@@ -135,10 +136,11 @@
   --code: var(--foreground);
   --bar: var(--field);
   --selection: var(--work);
-  --robot-top: #7193ba;
-  --robot: #59779a; /* its "original" palette */
-  --robot-bottom: #4c6686;
-  --robot-light: #76edf2;
+  --robot-top: #82a2c3;
+  --robot: #6785a7; /* steel blue */
+  --robot-bottom: #506b89;
+  --robot-light: #91f5f9;
+  --robot-glow: drop-shadow(0 0 .2px #75ffffaa) drop-shadow(0 0 .48px #4cf4ff5e);
   --robot-cream: #d7faf9;
   --robot-bad: #ff5252;
 }

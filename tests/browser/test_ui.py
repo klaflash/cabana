@@ -4500,7 +4500,7 @@ def test_the_robot_celebrates_a_merge_but_not_a_task_without_one(w, ui):
     ("theme", "body", "light", "cream"),
     [
         ("Claude", "rgb(219, 110, 83)", "rgb(255, 210, 138)", "rgb(255, 233, 196)"),
-        ("Medium", "rgb(89, 119, 154)", "rgb(118, 237, 242)", "rgb(215, 250, 249)"),
+        ("Medium", "rgb(103, 133, 167)", "rgb(145, 245, 249)", "rgb(215, 250, 249)"),
     ],
 )
 def test_the_robot_follows_the_theme(w, ui, page, theme, body, light, cream):
@@ -4510,6 +4510,7 @@ def test_the_robot_follows_the_theme(w, ui, page, theme, body, light, cream):
     expect(side(page).locator(".robot .figure")).to_have_css("fill", re.compile(r"url\(.*#.+\)"))
     expect(side(page).locator(".robot stop").nth(1)).to_have_css("stop-color", body)
     expect(side(page).locator(".fill-robot-light")).to_have_css("fill", light)
+    expect(side(page).locator(".visor")).to_have_css("filter", re.compile(r"drop-shadow\("))
     expect(page.locator("[data-sketch]")).to_be_visible()
     name = side(page).get_by_role("img", name="Cabana")
     expect(name.locator(".fill-robot-cream")).to_have_css("fill", cream)

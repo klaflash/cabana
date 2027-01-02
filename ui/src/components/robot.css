@@ -3,7 +3,7 @@
   overflow: visible;
   filter: drop-shadow(0 1px 1px #000a);
 
-  .visor { filter: drop-shadow(0 0 .26px color-mix(in srgb, var(--robot-light) 40%, transparent)); }
+  .visor { filter: var(--robot-glow); }
 
   &[data-pose="offline"] {
     opacity: 0.4;
