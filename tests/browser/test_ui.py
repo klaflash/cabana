@@ -426,6 +426,22 @@ def test_arrows_reach_the_buttons_of_the_search(w, ui):
     focused(page, page.get_by_label("Search or describe a task"))
 
 
+def test_control_keys_select_and_clear_the_text_of_the_search(w, ui):
+    w.task()
+    page = ui()
+    box = page.get_by_label("Search or describe a task")
+    press(page, "Meta+k", "Control+c")
+    focused(page, box)
+    page.keyboard.type("Fix the footer")
+    press(page, "Control+a")
+    assert page.evaluate("getSelection().toString()") == "Fix the footer"
+    page.keyboard.type("Fix the header")
+    expect(box).to_have_value("Fix the header")
+    press(page, "ArrowLeft", "Control+c")
+    expect(box).to_have_value("")
+    focused(page, box)
+
+
 def test_empty_queue(w, ui):
     w.working(w.task())
     page = ui()

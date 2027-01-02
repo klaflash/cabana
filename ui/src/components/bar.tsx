@@ -1085,6 +1085,26 @@ export function Bar({ state }: { state: ServerState }) {
     return true;
   };
 
+  function clear() {
+    setDraft('new', '');
+    set({ fresh: { ...getUi().fresh, ignore: [] } });
+    setMaking(false);
+    openMenu();
+  }
+
+  /** Ctrl+A selects all the text and Ctrl+C clears it, as in a terminal. True if that was the key. */
+  const control = (e: Press<HTMLTextAreaElement | HTMLInputElement>, empty: () => void) => {
+    const key = e.key.toLowerCase();
+    if (!e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || (key !== 'a' && key !== 'c')) return false;
+    const { selectionStart, selectionEnd, value } = e.currentTarget;
+    // Outside a Mac, Ctrl+C copies what is selected.
+    if (key === 'c' && selectionStart !== selectionEnd && !/Mac/.test(navigator.platform)) return true;
+    e.preventDefault();
+    if (key === 'a') e.currentTarget.select();
+    else if (value) empty();
+    return true;
+  };
+
   /** Without a project it can only be saved. */
   async function send(save = saving) {
     if (completed || !draftOf('new') || (!chosen && !save) || blocked || stuck || attaching || unset || sending) return;
@@ -1180,7 +1200,8 @@ export function Bar({ state }: { state: ServerState }) {
               onFocus={(e) => e.currentTarget.select()}
               onChange={(e) => setNaming(e.target.value)}
               onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing || !['Enter', 'Tab', 'Escape'].includes(e.key) || e.shiftKey) return;
+                if (e.nativeEvent.isComposing || control(e, () => setNaming(''))) return;
+                if (!['Enter', 'Tab', 'Escape'].includes(e.key) || e.shiftKey) return;
                 e.preventDefault();
                 e.stopPropagation(); // the bar stays open
                 setName(e.key === 'Escape' ? undefined : naming);
@@ -1244,7 +1265,7 @@ export function Bar({ state }: { state: ServerState }) {
                 onBlur={() => setBetween(undefined)}
                 onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
                 onKeyDown={(e) => {
-                  if (e.nativeEvent.isComposing || amongTags(e) || step(e)) return;
+                  if (e.nativeEvent.isComposing || amongTags(e) || control(e, clear) || step(e)) return;
                   const tab = e.key === 'Tab' && !e.shiftKey;
                   const { link } = rows[at] ?? {};
                   // With text selected, this copies the text as usual.
@@ -1309,13 +1330,7 @@ export function Bar({ state }: { state: ServerState }) {
             <button
               type="button"
               aria-label={naming !== undefined ? 'Cancel name' : 'Clear text'}
-              onClick={() => {
-                if (naming !== undefined) return setName();
-                setDraft('new', '');
-                set({ fresh: { ...getUi().fresh, ignore: [] } });
-                setMaking(false);
-                openMenu();
-              }}
+              onClick={() => (naming !== undefined ? setName() : clear())}
               className="shrink-0 rounded-lg p-1 text-muted-foreground transition-colors ease-out hover:bg-field hover:text-foreground max-sm:hidden"
             >
               <Icon name="clear" className="size-4" />
