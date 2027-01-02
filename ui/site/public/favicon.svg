@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1.5 -1 12 12" shape-rendering="crispEdges">
+  <defs>
+    <linearGradient id="sunset" gradientUnits="userSpaceOnUse" x1="3" y1="0" x2="4.2" y2="10">
+      <stop stop-color="#eb8061"/>
+      <stop offset=".56" stop-color="#db6e53"/>
+      <stop offset="1" stop-color="#c9614b"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#sunset)" d="M4 0h1v2h3v5H7v3H6V9H3v1H2V7H1V2h3Z"/>
+  <rect x="2" y="4" width="5" height="1" fill="#ffd28a"/>
+</svg>

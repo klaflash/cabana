@@ -100,13 +100,14 @@ def test_browsers_and_phones_find_an_icon(site, page):
     # Some places ask for these two without reading the page.
     asked = {f"{site}/favicon.ico", f"{site}/apple-touch-icon.png"}
     linked = set(links.evaluate_all("all => all.map(l => l.href)"))
-    assert f"{site}/apple-touch-icon.png" in {url.partition("?")[0] for url in linked}
+    assert asked | {f"{site}/favicon.svg"} <= {url.partition("?")[0] for url in linked}
     assert all(page.request.get(url).ok for url in linked | asked)
 
 
-def test_the_tab_icon_has_a_transparent_background(site, page):
+@pytest.mark.parametrize("name", ["favicon.ico", "robot-tab.png", "favicon.svg"])
+def test_the_tab_icon_has_a_transparent_background(site, page, name):
     page.goto(site)
-    icon = page.locator("link[rel=icon]")
+    icon = page.locator(f'link[rel=icon][href$="{name}"]')
     assert icon.evaluate("""async link => {
         const image = new Image()
         image.src = link.href
