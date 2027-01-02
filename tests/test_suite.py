@@ -147,9 +147,9 @@ def test_a_test_that_also_fails_without_the_change(ops, sup, task, tree, runner,
     suite.test_next(ops)
     [card] = view(ops, sup, task)["items"]  # nobody has seen it, so it asks
     assert card["push"]["failed_before"] == ["one"] and card["push"]["checks"] == ["Lint"]
-    assert "also without this change" in card["push"]["review_reason"]
+    assert "preexisting" in card["push"]["review_reason"]
     cli.show_item(ops.store, ops.store.item(q))
-    assert "Fails also without this change: one" in capsys.readouterr().out
+    assert "Preexisting failures: one" in capsys.readouterr().out
     assert len(out("git", "worktree", "list", cwd=tree).splitlines()) == 2
 
 

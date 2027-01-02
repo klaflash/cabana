@@ -274,7 +274,7 @@ def show_item(store: Store, i) -> None:
             print(f"  You approved Q{p['approved_as']}. This adds a conflict fix.")
         for name, label in (
             ("flaky", "Passed only on a second try"),
-            ("before", "Fails also without this change"),
+            ("before", "Preexisting failures"),
         ):
             if tests.get(name):
                 print(f"  {label}: {', '.join(tests[name])}")

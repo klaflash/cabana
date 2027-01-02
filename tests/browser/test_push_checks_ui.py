@@ -67,7 +67,7 @@ def test_the_card_names_tests_that_are_not_clean(w, ui):  # noqa: F811
     ]
     w.request_push(t, checks=["Lint"], tests=tests, proof=proof)
     main = ui(f"#task/{t}").get_by_role("main")
-    expect(main.get_by_text("1 test fails, also without this change")).to_be_visible()
+    expect(main.get_by_text("1 test fails, preexisting")).to_be_visible()
     expect(main.get_by_text("a.py::one")).to_be_visible()
     expect(main.get_by_text("b.py::two")).to_be_visible()
     expect(main.get_by_text("Checked at abcdef1, before the last changes")).to_be_visible()

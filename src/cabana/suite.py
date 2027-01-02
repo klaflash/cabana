@@ -275,7 +275,7 @@ def passed(
             if p.pop("automatic", None):  # nobody has looked at it
                 n = len(before)
                 fail = "test fails" if n == 1 else "tests fail"
-                p["review_reason"] = f"{n} {fail}, also without this change."
+                p["review_reason"] = f"{n} {fail}, preexisting."
         else:
             p["checks"] = [*names, *p["checks"]]
         store.set("item", item_id, payload=json.dumps(p))

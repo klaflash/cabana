@@ -243,7 +243,7 @@ def test_row(item, step) -> dict:
     if p["state"] == "waiting":
         note = "waits for its turn"
     elif p.get("before"):
-        note = "what failed also fails without this change"
+        note = "what failed is preexisting"
     elif p.get("flaky"):
         note = "passed on the second try"
     if (began := p.get("started_at")) and (ended := p.get("ended_at")):

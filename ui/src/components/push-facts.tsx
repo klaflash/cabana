@@ -20,7 +20,7 @@ export function Checks({ push: { checks, testing, failed_before, steps_checked, 
       {failed_before.length > 0 && (
         <span className="flex items-center gap-1.5 text-need">
           <Icon name="bad" tone="need" />
-          {failed_before.length === 1 ? '1 test fails' : `${failed_before.length} tests fail`}, also without this change
+          {failed_before.length === 1 ? '1 test fails' : `${failed_before.length} tests fail`}, preexisting
         </span>
       )}
       {passed.map((c, n) => (
@@ -98,7 +98,7 @@ export function PushFacts({ push, review = false }: { push: Push; review?: boole
         </p>
       )}
       {proof && <Proof proof={proof} />}
-      <Tests says="Fails also without this change" paths={push.failed_before} />
+      <Tests says="Preexisting failures" paths={push.failed_before} />
       <Tests says="Passed only on a second try" paths={push.flaky} />
       <Tests says="Tests changed" paths={tests} />
       <Tests says="Changes the pipeline that checks it" paths={pipeline} />
