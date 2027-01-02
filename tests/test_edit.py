@@ -53,6 +53,37 @@ def test_the_page_changes_the_text(ops, web, task):
     assert "Add logout" in prompt and "On *every* page" in prompt and "Add login" not in prompt
 
 
+def test_the_page_changes_the_files(ops, web, task, tmp_path):
+    url = f"/api/tasks/{task}/text"
+    old, new = tmp_path / "old.png", tmp_path / "new.png"
+    for path in (old, new):
+        path.write_bytes(b"x")
+
+    def send(*files):
+        return web.post(url, json={"text": "Add logout", "files": [str(f) for f in files]})
+
+    assert send(old).status_code == 200
+    web.post(url, json={"text": "Add logout"})  # a page from before the update says nothing of them
+    assert ops.store.added(task) == [str(old)]
+    old.unlink()
+    assert send(old, new).status_code == 200  # one that is gone does not block the rest
+    assert ops.store.added(task) == [str(old), str(new)]
+    assert send(new, tmp_path / "none.png").status_code == 409
+    assert ops.store.added(task) == [str(old), str(new)]
+    assert send(new).status_code == 200
+    assert ops.store.added(task) == [str(new)]
+    ops.start(task)
+    assert str(new) in ops.runner.started[0][1]
+
+
+def test_a_cloud_task_takes_no_files(ops, web, tmp_path):
+    t = ops.store.new_task("Add login", "app", cloud=True)
+    url = f"/api/tasks/{t}/text"
+    assert web.post(url, json={"text": "x", "files": [str(tmp_path)]}).status_code == 409
+    assert ops.store.task(t)["title"] == "Add login" and not ops.store.added(t)
+    assert web.post(url, json={"text": "x", "files": []}).status_code == 200
+
+
 def test_a_picked_workflow_is_your_choice(ops, web, task):
     url = f"/api/tasks/{task}/workflow?task={task}"
     ops.choose_workflow(task, "complex")  # by an agent

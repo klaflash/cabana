@@ -824,6 +824,10 @@ class Text(BaseModel):
     text: str
 
 
+class Brief(Text):
+    files: list[str] | None = None  # all that the task then has. None: as they are
+
+
 class Followup(Text):
     question: int | None = None  # its number, on a card with several
     files: list[str] = []
@@ -1242,12 +1246,16 @@ def create_app(supervisor: Supervisor) -> FastAPI:
             return shown(ops, task)
 
     @app.post("/api/tasks/{task_id}/text")
-    def edit_text(task_id: int, body: Text, task: int | None = None):
+    def edit_text(task_id: int, body: Brief, task: int | None = None):
         with opened() as ops, starting_lock:
             if task_id in starting:
                 raise CabanaError(f"T{task_id} is already starting.")
             with ops.store.tx():
                 ops.describe(task_id, *split_text(body.text))
+                if body.files and ops.store.task(task_id)["cloud"]:
+                    raise CabanaError(NOT_IN_CLOUD)
+                if body.files is not None:
+                    attached.replace(ops.store, task_id, body.files)
             return shown(ops, task)
 
     @app.post("/api/tasks/{task_id}/workflow")

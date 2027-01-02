@@ -1,10 +1,11 @@
 import { Menu } from '@base-ui/react/menu';
-import type { ReactNode } from 'react';
+import { type ReactNode, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import type { Detail, Doing, Item, ServerState, Step, Task } from '@/api';
 import { aboutWorkflow, fitsProject } from '@/components/bar';
 import { Card } from '@/components/card';
 import { CodeBlock, CopyButton, useCopy } from '@/components/copy-code';
+import { Attach, FileTags, NOT_IN_CLOUD, useFiles } from '@/components/files';
 import { Chevron, Icon, Mark } from '@/components/icons';
 import { LimitNotice } from '@/components/limit-notice';
 import { LinkRow } from '@/components/links-page';
@@ -22,7 +23,7 @@ import { ITEM, ItemNote, POPUP, Select, SelectContent, SelectItem, SelectTrigger
 import { WorkflowName } from '@/components/workflow-name';
 import { age, agentLineOf, clockTime, doingLine, dollars, grouped, isOver, labelOf, lineOf, partCount, projectOf, roundsOf, standardsOf, stateOf, STATUS, stepCount, stepLine, stepTime, totalOf, worked } from '@/format';
 import { cn } from '@/lib/utils';
-import { byId, endHandoff, getUi, set, setEdit, task, toggled, useUi } from '@/state';
+import { addingTo, briefKey, byId, endEdit, endHandoff, filesOf, getUi, set, setEdit, startEdit, task, toggled, useUi } from '@/state';
 import { whenText } from '@/when';
 
 // Lines a task shows while its pull request is what is left.
@@ -252,54 +253,77 @@ function Brief({ t, d }: { t: Task; d: Detail }) {
   const { busy, edits } = useUi();
   const off = busy.has(`T${t.id}`) || t.line === 'Starting';
   const edit = edits[t.id];
-  const end = () => {
-    flushSync(() => setEdit(t.id));
-    byId('edit-brief')?.focus();
-  };
-  if (d.text === null || edit === undefined)
-    return (
-      <>
-        {(t.title !== t.name || !d.body) && <p className="max-w-reading font-serif text-read wrap-anywhere">{t.title}</p>}
-        {d.body && <Md html={d.body} className="not-first:mt-3.75" />}
-        {d.text !== null && (
-          <Button
-            id="edit-brief"
-            variant="outline"
-            className="mt-3.75"
-            disabled={off}
-            onClick={() => {
-              flushSync(() => setEdit(t.id, d.text!));
-              byId('brief')?.focus();
-            }}
-          >
-            Edit
-          </Button>
-        )}
-      </>
-    );
+  if (d.text !== null && edit !== undefined) return <BriefEditor t={t} edit={edit} off={off} />;
+  return (
+    <>
+      {(t.title !== t.name || !d.body) && <p className="max-w-reading font-serif text-read wrap-anywhere">{t.title}</p>}
+      {d.body && <Md html={d.body} className="not-first:mt-3.75" />}
+      {d.text !== null && (
+        <Button
+          id="edit-brief"
+          variant="outline"
+          className="mt-3.75"
+          disabled={off}
+          onClick={() => {
+            flushSync(() => startEdit(t.id, d.text!, d.files));
+            byId('brief')?.focus();
+          }}
+        >
+          Edit
+        </Button>
+      )}
+    </>
+  );
+}
+
+function BriefEditor({ t, edit, off }: { t: Task; edit: string; off: boolean }) {
+  const key = briefKey(t.id);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const give = useFiles(key, box, t.cloud ? NOT_IN_CLOUD : undefined);
+  const stuck = useUi().busy.has(addingTo(key));
   const save = async () => {
     if (!off && edit.trim() && (await task.edit(t.id, edit))) byId('edit-brief')?.focus();
   };
+  const end = () => {
+    flushSync(() => endEdit(t.id));
+    byId('edit-brief')?.focus();
+  };
   return (
     <div className="max-w-reading">
-      <textarea
-        id="brief"
-        aria-label="Task description"
-        value={edit}
-        disabled={off}
-        onChange={(e) => setEdit(t.id, e.target.value)}
-        onKeyDown={(e) => {
-          if (e.nativeEvent.isComposing) return;
-          if (e.key === 'Escape') e.currentTarget.blur();
-          if (e.key === 'Enter' && e.metaKey) {
-            e.preventDefault();
-            void save();
-          }
-        }}
-        className="block field-sizing-content max-h-120 min-h-30 w-full resize-none rounded-2xl border border-input bg-field px-3.5 py-2.5 outline-none focus:border-muted-foreground"
-      />
+      <div
+        {...give.drop}
+        className={cn(
+          'rounded-2xl border border-input bg-field py-2.5 pr-2.5 pl-3.5 focus-within:border-muted-foreground',
+          give.over && 'border-work',
+        )}
+      >
+        <FileTags of={key} box={box} className="flex flex-wrap gap-1.5 pb-2" />
+        <textarea
+          ref={box}
+          id="brief"
+          aria-label="Task description"
+          value={edit}
+          disabled={off}
+          onChange={(e) => setEdit(t.id, e.target.value)}
+          onPaste={give.onPaste}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === 'Escape') e.currentTarget.blur();
+            if (e.key === 'Enter' && e.metaKey) {
+              e.preventDefault();
+              void save();
+            }
+          }}
+          className="block field-sizing-content max-h-120 min-h-30 w-full resize-none outline-none"
+        />
+        {!t.cloud && (
+          <div className="mt-1.5 -ml-1.5 flex">
+            <Attach of={key} onClick={() => void give.pick()} />
+          </div>
+        )}
+      </div>
       <div data-row className="mt-2.5 flex gap-2">
-        <Button disabled={off || !edit.trim()} onClick={() => void save()}>
+        <Button disabled={off || stuck || !edit.trim()} onClick={() => void save()}>
           Save
         </Button>
         <Button variant="outline" disabled={off} onClick={end}>
@@ -316,7 +340,10 @@ function Acts({ t, d, items, state }: { t: Task; d: Detail; items: Item[]; state
   const ui = useUi();
   const busy = ui.busy.has(`T${t.id}`);
   const edit = d.text === null ? undefined : ui.edits[t.id];
-  const changed = edit !== undefined && edit !== d.text;
+  const key = briefKey(t.id);
+  const adding = edit !== undefined && ui.busy.has(addingTo(key));
+  const paths = (list: Detail['files']) => list.map((f) => f.path).join('\n');
+  const changed = edit !== undefined && (edit !== d.text || adding || paths(filesOf(key)) !== paths(d.files));
   const done = isOver(t);
   const starting = t.line === 'Starting';
   const off = busy || starting;
@@ -380,10 +407,10 @@ function Acts({ t, d, items, state }: { t: Task; d: Detail; items: Item[]; state
           data-main
           className="ml-auto h-9.5"
           variant={edit === undefined && !waits ? 'default' : 'outline'}
-          disabled={off || (changed && !edit.trim())}
+          disabled={off || adding || (changed && !edit.trim())}
           onClick={async () => {
             if (changed && !(await task.edit(t.id, edit))) return;
-            setEdit(t.id);
+            endEdit(t.id);
             void task.start(t.id);
           }}
         >

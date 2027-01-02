@@ -611,6 +611,9 @@ class Store:
     def add_file(self, task_id: int, path: str) -> None:
         self.db.execute("INSERT OR IGNORE INTO file (task_id, path) VALUES (?, ?)", (task_id, path))
 
+    def remove_file(self, task_id: int, path: str) -> None:
+        self.db.execute("DELETE FROM file WHERE task_id = ? AND path = ?", (task_id, path))
+
     def added(self, task_id: int) -> list[str]:
         rows = self.all("SELECT path FROM file WHERE task_id = ? ORDER BY id", task_id)
         return [r["path"] for r in rows]

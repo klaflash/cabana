@@ -157,3 +157,31 @@ def test_a_cloud_task_says_why_it_takes_no_files(w, ui):  # noqa: F811
     give(page, "paste", "image.png", box="Message the agent")
     expect(page.get_by_text("cannot read files on this computer")).to_be_visible()
     expect(button(page, "Remove image.png")).to_have_count(0)
+
+
+def test_the_brief_takes_files(w, ui, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(attached, "pick", lambda: [str(w.repo)])
+    t = w.task("Add login", "Login", start=False)
+    page = ui(f"#task/{t}")
+    main = page.get_by_role("main")
+    box = "Task description"
+    button(main, "Edit").click()
+    give(page, "paste", "image.png", box=box)
+    expect(button(main, "Remove image.png")).to_be_visible()
+    button(main, "Cancel").click()
+    button(main, "Edit").click()
+    expect(button(main, "Remove image.png")).to_have_count(0)
+    give(page, "drop", "image.png", box=box)
+    expect(button(main, "Remove image.png")).to_be_visible()
+    button(main, "Add files or folders").click()
+    expect(button(main, "Remove repo")).to_be_visible()
+    button(main, "Save").click()
+    expect(page.get_by_label(box)).to_have_count(0)
+    assert [p.rpartition("/")[2] for p in w.store.added(t)] == ["image.png", "repo"]
+    button(main, "Edit").click()
+    button(main, "Remove repo").click()
+    button(main, "Save and start").click()  # a changed file is enough
+    expect(page.get_by_label(box)).to_have_count(0)
+    expect(button(main, "Edit")).to_have_count(0)
+    [path] = w.store.added(t)
+    assert path.endswith("/image.png") and path in w.runner.started[0][1]

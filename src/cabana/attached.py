@@ -1,4 +1,4 @@
-"""Files, images and folders that you add to a new task, for its agents to read."""
+"""Files, images and folders that you add to a task, for its agents to read."""
 
 import json
 import mimetypes
@@ -170,9 +170,13 @@ def pick() -> list[str]:
     return json.loads(p.stdout)
 
 
-def _check_all(paths: list[str]) -> None:
+def _check_count(paths: list[str]) -> None:
     if len(paths) > MAX_FILES:
         raise CabanaError(f"You can add at most {MAX_FILES} files. Add their folder instead.")
+
+
+def _check_all(paths: list[str]) -> None:
+    _check_count(paths)
     for path in paths:
         check(path)
 
@@ -182,6 +186,20 @@ def add(store: Store, task_id: int, paths: list[str]) -> None:
     _check_all(paths)
     for path in paths:
         store.add_file(task_id, path)
+
+
+def replace(store: Store, task_id: int, paths: list[str]) -> None:
+    """Make these the files of a task. One it already has may be gone by now, and does not stop you
+    from changing the rest. Call it in a transaction."""
+    had = store.added(task_id)
+    _check_count(paths)
+    for path in paths:
+        if path not in had:
+            check(path)
+            store.add_file(task_id, path)
+    for path in had:
+        if path not in paths:
+            store.remove_file(task_id, path)
 
 
 def below(text: str, paths: list[str]) -> str:

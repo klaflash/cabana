@@ -320,8 +320,13 @@ function early(key: Key): boolean {
   if (is) say('Still adding files');
   return is;
 }
-/** Without a text, the task's text is no longer being edited. */
-export const setEdit = (id: number, text?: string) => set({ edits: { ...ui.edits, [id]: text } });
+/** The files of a task while you edit its text. */
+export const briefKey = (id: number): Key => `brief${id}`;
+export const setEdit = (id: number, text: string) => set({ edits: { ...ui.edits, [id]: text } });
+export const startEdit = (id: number, text: string, list: Added[]) =>
+  set({ edits: { ...ui.edits, [id]: text }, files: { ...ui.files, [briefKey(id)]: list } });
+export const endEdit = (id: number) =>
+  set({ edits: { ...ui.edits, [id]: undefined }, files: { ...ui.files, [briefKey(id)]: undefined } });
 export const setDraft = (key: Key, text: string) => set({ drafts: { ...ui.drafts, [key]: text } });
 
 /** A card, or one of the questions on it as a card of its own. `n` is its number, from 1, and
@@ -596,8 +601,10 @@ export const task = {
     return out;
   },
   async edit(id: number, text: string) {
-    const out = await onTask(id, 'text', { text }, 'Saved');
-    if (out) setEdit(id);
+    const key = briefKey(id);
+    if (early(key)) return null;
+    const out = await onTask(id, 'text', { text, files: filesOf(key).map((f) => f.path) }, 'Saved');
+    if (out) endEdit(id);
     return out;
   },
   workflow: (id: number, workflow: string | null) => onTask(id, 'workflow', { workflow }, 'Saved'),
@@ -629,7 +636,7 @@ export const task = {
   async remove(id: number) {
     if (!(await onTask(id, 'delete', {}, 'Deleted'))) return false;
     clear(`T${id}`); // the next task can get this number
-    setEdit(id);
+    endEdit(id);
     if (taskId() === id) goTo('queue');
     return true;
   },
