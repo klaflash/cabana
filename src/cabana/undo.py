@@ -50,7 +50,7 @@ def offers(store: Store, item) -> str | None:
         return None
     if item["kind"] == "push" and item["answer"].startswith("Merged into "):
         return None
-    if changed_in(store, item):
+    if changed_in(store, item) or not store.session(t["id"]):  # no chat could act on it
         return None
     payload = _payload(item)
     if _is_approval(item):  # only while its pull request is what is left to merge

@@ -4,10 +4,12 @@ import json
 import os
 import re
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from cabana import repos
@@ -16,6 +18,7 @@ from cabana.runner import adapters, chats, claude, codex, cursor, host
 from cabana.runner.base import (
     Cost,
     Model,
+    Offline,
     RunnerError,
     SessionLost,
     SessionStatus,
@@ -32,6 +35,7 @@ BOOT_SECONDS = 15
 SETUP_SECONDS = 15 * 60
 ADAPTED = {"claude-code": claude, "codex": codex}
 MODELS_SECONDS = 60 * 60  # asking an adapter for the models takes a few seconds
+ONCE_TOOLS = 3  # calls of a question that needs none, before it is stopped
 TAIL = 400  # characters of each of the last messages
 
 
@@ -248,6 +252,58 @@ class AcpRunner:
         except BaseException:
             repos.undo(project, branch, folder)
             raise
+
+    def ask_once(
+        self,
+        project: Project,
+        name: str,
+        prompt: str,
+        model: str,
+        seconds: float,
+        wanted: Callable[[], bool],
+    ) -> str | None:
+        if not reaches(project.harness):
+            raise Offline(f"{project.harness} cannot reach its provider.")
+        folder = self._once() / secrets.token_hex(4)
+        folder.mkdir(parents=True)
+        id_ = None
+        try:
+            about = {"name": name, "project": project.name, "model": model}
+            id_ = self._open(prompt, folder, project.harness, **about)
+            end = time.monotonic() + seconds
+            while (meta := chats.read_one(self.home, id_))["state"] == "working":
+                if not wanted():
+                    return None
+                if meta.get("tools", 0) > ONCE_TOOLS:
+                    raise RunnerError(f"{name}: it used tools instead of answering.")
+                if time.monotonic() > end:
+                    raise RunnerError(f"{name}: no answer in {seconds:.0f}s.")
+                time.sleep(0.5)
+            said = [x for x in chats.lines(self.home, id_) if x.get("role")]
+            if not said or said[-1]["role"] != "agent":
+                why = said[-1]["text"] if said and said[-1]["role"] == "error" else "no answer"
+                raise RunnerError(f"{name}: {why}")
+            return said[-1]["text"]
+        finally:
+            if id_:
+                self._end_once(id_)
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def _once(self) -> Path:
+        return self.home / "once"
+
+    def _end_once(self, id_: str) -> None:
+        try:
+            self.discard(id_)
+        except RunnerError as e:
+            print(f"{id_} was not ended: {e}", file=sys.stderr, flush=True)
+        chats.prune(self.home, {id_})
+
+    def clear_once(self) -> None:
+        for id_, meta in chats.read(self.home).items():
+            if Path(meta["cwd"]).parent == self._once() and meta["state"] != "gone":
+                self._end_once(id_)
+        shutil.rmtree(self._once(), ignore_errors=True)
 
     def interrupt(self, runner_id: str) -> bool:
         return self._call("interrupt", id=runner_id)

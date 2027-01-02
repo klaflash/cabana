@@ -19,6 +19,9 @@ export function tabOf(t: Task): Tab {
   return t.status === 'waiting' ? 'waiting' : 'active';
 }
 
+/** What the scan of a saved task found, like "3 questions". Empty: not scanned yet. */
+export const tagOf = ({ questions: n }: Task) => (n === null ? '' : n ? `${n} ${n === 1 ? 'question' : 'questions'}` : 'Ready');
+
 type Look = { icon: MarkName; tone: Tone; order: number };
 const NEED: Look = { icon: 'eye', tone: 'need', order: 0 };
 const BAD: Look = { icon: 'minus', tone: 'bad', order: 1 };
@@ -71,6 +74,7 @@ export function totalsOf(tasks: Task[], idle = 'idle or waiting') {
 const DOING: Record<string, string> = {
   'Choose the workflow': 'Choosing the workflow',
   Work: 'Working',
+  'Find open questions': 'Finding open questions',
   Research: 'Researching',
   Plan: 'Planning',
   Build: 'Building',

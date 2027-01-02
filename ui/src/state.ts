@@ -622,6 +622,7 @@ export const task = {
   at: (id: number, when: When | null) => onTask(id, 'at', when ?? { at: null }, 'Saved'),
   lead: (id: number, lead: Lead) => onTask(id, 'lead', lead, 'Saved'),
   start: (id: number) => onTask(id, 'start', {}, 'Started'),
+  questions: (id: number) => onTask(id, 'questions', {}, 'Looking for open questions'),
   resume: (id: number) => onTask(id, 'resume', {}, 'Chat open'),
   merge: (id: number) => onTask(id, 'merge', {}, PIPELINE),
   retry: (id: number) => onTask(id, 'retry', {}, 'Retrying'),

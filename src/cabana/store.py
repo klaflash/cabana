@@ -37,6 +37,8 @@ CREATE TABLE task (
   starts_after INTEGER,
   starts_at TEXT,
   repeats TEXT,
+  scan TEXT,
+  settling INTEGER NOT NULL DEFAULT 0,
   summary TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -134,7 +136,7 @@ CREATE TABLE file (
   path TEXT NOT NULL,
   UNIQUE (task_id, path)
 );
-PRAGMA user_version = 24;
+PRAGMA user_version = 25;
 """
 # One entry per version: MIGRATIONS[1] turns version 1 into 2.
 MIGRATIONS = {
@@ -249,8 +251,15 @@ MIGRATIONS = {
   UNIQUE (task_id, path)
 )"""
     ],
+    24: [
+        # What the light scan found in the text of a saved task (scan.py), as JSON.
+        "ALTER TABLE task ADD COLUMN scan TEXT",
+        # You chose "Answer questions". 1: its chat asks them. 2: all are answered, so it goes back
+        # to the backlog.
+        "ALTER TABLE task ADD COLUMN settling INTEGER NOT NULL DEFAULT 0",
+    ],
 }
-VERSION = 24
+VERSION = 25
 BACKUPS = 3  # copies of the database to keep
 NAME_LIMIT = 28
 POINTS = {"risk": "R", "decided": "D"}  # event kinds that get a code on the cards
@@ -488,6 +497,14 @@ class Store:
             first,
         )
 
+    def saved(self) -> list[sqlite3.Row]:
+        """The tasks that have not started and can be scanned. Each run of a repeated task is the
+        same text again, so those are left out."""
+        return self.all(
+            "SELECT * FROM task t WHERE state != 'done' AND project != '' AND repeats IS NULL "
+            "AND NOT EXISTS (SELECT 1 FROM session WHERE task_id = t.id) ORDER BY id DESC"
+        )
+
     def due_to_start(self, at: str) -> list[sqlite3.Row]:
         """The tasks whose set time has come."""
         return self.all(
@@ -667,6 +684,10 @@ class Store:
 
     def sessions(self, task_id: int) -> list[sqlite3.Row]:
         return self.all("SELECT * FROM session WHERE task_id = ? ORDER BY id", task_id)
+
+    def forget_sessions(self, task_id: int) -> None:
+        """The task counts as not started again."""
+        self.db.execute("DELETE FROM session WHERE task_id = ?", (task_id,))
 
     def open_sessions(self, cloud: bool = False) -> list[sqlite3.Row]:
         """On this computer, or in the cloud."""

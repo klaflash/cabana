@@ -88,6 +88,8 @@ It can also wait for another task: type `/after T12` in the bar when you create 
 
 Or it can start at a set time: type `/at 9am`, `/at tomorrow 14:00` or `/at every weekday 9am` in the bar, use "Start at" on its page, or add `--at 2027-01-05T09:00` to `cabana new` or `cabana edit`. To repeat it, add `--repeat daily`, `weekdays` or `weekly`. Each run is a task of its own, and a copy waits for the next one. To end that, delete the copy or take away its time. `--at none` does that too. `cabana` must be running and the computer awake. If a task is more than 10 minutes late, it does not start: a card asks you whether to start it anyway. Runs missed in a row are one card.
 
+A cheap model scans the text of each saved task in the background and lists on its page what is open, what is decided and what it waits for. The backlog shows "3 questions" or "Ready". Something counts as decided only with a quote from your text, your answers or the project's recorded decisions, such as `CLAUDE.md` or `PLAN.md`. An edit scans it again. The scan does not ask you anything and does not study the code, so a start can still raise questions, also if the task is "Ready". "Answer questions" on its page, or `cabana start T12 --questions`, researches them and asks you now. Then the task goes back to the backlog until you start it. Tasks in the cloud ask only once they start, and repeated tasks are not scanned.
+
 ## Your own workflows
 
 A workflow says how the lead works on a task. Each is a Markdown file in `~/.cabana/workflows/`, and its file name is its command: `lock-audit.md` becomes `/lock-audit`. Changes count from the next task you start. A started task keeps the version it began with.

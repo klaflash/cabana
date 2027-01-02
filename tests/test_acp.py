@@ -849,3 +849,32 @@ def test_its_chat_goes_on_in_a_new_one_on_the_same_branch(both, app, tmp_path):
     assert both.store.session(task)["runner_id"].startswith("acp-") and not tree.exists()
     assert (worktree_for(app.path, branch) / "f").exists()
     both.done(task, force=True)
+
+
+def test_ask_once(acp, app, home, monkeypatch):
+    monkeypatch.setattr("cabana.runner.acp.reaches", lambda agent: True)
+
+    def ask(prompt, seconds=15, wanted=lambda: True):
+        return acp.ask_once(app, "Scan", prompt, "big-1-low", seconds, wanted)
+
+    assert ask("say one\nsay two") == "onetwo"
+    with pytest.raises(RunnerError, match="no network"):
+        ask("fail")
+    with pytest.raises(RunnerError, match="no answer in"):
+        ask(f"run {N1}", seconds=0.1)
+    with pytest.raises(RunnerError, match="used tools"):
+        ask("run 0\n" * 4 + f"run {N2}")
+    assert ask(f"run {N3}", wanted=lambda: False) is None
+    assert not any(runs(n) for n in (N1, N2, N3))
+    assert set(acp.status().values()) == {SessionStatus.GONE}
+    assert not list((home / "once").iterdir())
+
+
+def test_a_question_that_a_restart_cut_off_is_ended(acp, app, home, lead):
+    folder = home / "once" / "x"
+    folder.mkdir(parents=True)
+    id_ = acp._open("say hi", folder, "cursor", name="Scan", project="app", model="big-1-low")
+    acp.clear_once()
+    assert acp.status()[id_] is SessionStatus.GONE
+    assert acp.status()[lead] is IDLE
+    assert not (home / "once").exists()

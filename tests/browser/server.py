@@ -21,7 +21,7 @@ import uvicorn
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import FakeRunner, sh
 
-from cabana import cloud, config, forge, onboard, prompts, robot
+from cabana import cloud, config, forge, onboard, prompts, robot, scan
 from cabana.config import CabanaError
 from cabana.ops import Ops
 from cabana.runner.base import Cost, Model, SessionStatus, Subagent
@@ -298,6 +298,15 @@ class World:
             self.ops.start(t)
         return t
 
+    def scanned(self, task: int, open=(), decided=(), waits=()) -> int:
+        """What the light scan found in a saved task."""
+        found = {"open": [{"text": x} for x in open], "decided": list(decided)}
+        with self.store.tx():
+            scan.save(
+                self.store, self.store.task(task), found | {"waits": [{"text": x} for x in waits]}
+            )
+        return task
+
     def ask(
         self, task: int, title="Which store?", labels=("SQLite", "Postgres"), visuals=(), **changes
     ) -> int:
@@ -534,7 +543,24 @@ def demo(w: World) -> None:
     w.ops.done_step(w.task("Compare chart libraries", "Charts"), "Recharts fits best.")
     vendor = w.task("Renew the certificate", "Certificate", start=False)
     w.ops.close(vendor, "waiting", "vendor reply", "2030-01-05")
-    w.task("Rename the settings page", "Settings name", "website", start=False)
+    w.scanned(w.task("Rename the settings page", "Settings name", "website", start=False))
+    w.scanned(
+        w.task(
+            "Show a weekly streak",
+            "Weekly streak",
+            start=False,
+            body="I tick habits every evening. The streak counts weeks, not days.",
+        ),
+        open=["What breaks a streak?", "Where does the streak show?"],
+        decided=[
+            {
+                "text": "The streak counts weeks.",
+                "quote": "The streak counts weeks, not days.",
+                "from": "Your text",
+            }
+        ],
+        waits=["The new habit cards"],
+    )
     for n in range(3):
         old = w.task(f"Old task {n}", f"Old {n}", start=False)
         w.store.add_link(old, f"https://example.com/old/{n}")

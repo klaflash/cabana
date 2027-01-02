@@ -197,6 +197,7 @@ export interface Task {
   after: number | null; // it has not started, and does once this task is done
   at: string | null; // or at this time
   repeats: Repeat | null; // then a new task waits for the next time
+  questions: number | null; // open ones of a saved task. null: it has started, or was not scanned yet
   agent: { status: Status; line: string } | null; // while the line above is about an open card
   working_since: string | null;
   cloud: boolean;
@@ -283,8 +284,16 @@ export interface Added {
   kind: 'image' | 'file' | 'folder';
 }
 
+/** One line of a scan. What is decided has the words that show it, and where they are from. */
+export interface Found {
+  text: string;
+  quote?: string;
+  from?: string;
+}
+
 export interface Detail {
   id: number;
+  scan: Record<'open' | 'decided' | 'waits', Found[]> | null; // null: its text was not scanned yet
   body: string; // HTML
   text: string | null; // the title and body as written, to edit. null once it has started
   workflow: string | null; // null: the lead has not chosen yet

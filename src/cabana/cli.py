@@ -117,7 +117,12 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--note", default="")
     c = cmd("links", "search links across tasks")
     c.add_argument("text", nargs="?", default="")
-    cmd("start", "start the task's chat", "task")
+    c = cmd("start", "start the task's chat", "task")
+    c.add_argument(
+        "--questions",
+        action="store_true",
+        help="only ask what is open, then put it back in the backlog",
+    )
     c = cmd("close", "close the chat, keep the task", "task")
     g = c.add_mutually_exclusive_group()
     g.add_argument("--waiting", metavar="REASON")
@@ -186,6 +191,7 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("project")
     c.add_argument("other")
     c.add_argument("how", help="an environment variable, or a few words")
+    cmd("settled", "agent: no question is left, so back to the backlog, summary on stdin", "task")
     cmd("done-step", "agent: finished with nothing to push or merge, summary on stdin", "task")
     return p
 
@@ -670,7 +676,7 @@ def run(a) -> None:
                 print(f"T{x['task_id']} {x['name'] or x['title']}: {x['url']} {x['note']}".rstrip())
         case "start":
             warn_of_limit(ops, T(a.task))
-            print(f"Started {ops.start(T(a.task))}")
+            print(f"Started {ops.start(T(a.task), a.questions)}")
         case "close":
             state = "waiting" if a.waiting else "blocked" if a.blocked else None
             if a.wake and not state:
@@ -751,6 +757,7 @@ def run(a) -> None:
             | "repo"
             | "finds"
             | "done-step"
+            | "settled"
             | "decided"
             | "reply"
             | "tell"
@@ -803,6 +810,9 @@ def agent(store: Store, ops: Ops, a) -> None:
         print(f"Saved, and recorded as {code}. Carry on with the task.")
     elif a.cmd == "done-step":
         print(f"Reported as Q{ops.done_step(task_id, sys.stdin.read())}. End your turn now.")
+    elif a.cmd == "settled":
+        ops.settled(task_id, sys.stdin.read())
+        print("The task goes back to the backlog. End your turn now.")
     elif a.cmd == "subagent":
         if not runner_id:
             raise CabanaError("`cabana subagent` only works inside a task's chat.")
