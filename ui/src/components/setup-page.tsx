@@ -333,6 +333,7 @@ export function CloudItem({ connected, hint, onChange }: { connected: boolean; h
   const Row = hint ? Item : CloudSetting;
   const status = connected && !open && <Done className={hint ? undefined : 'text-xs font-normal text-muted-foreground'}>Key added</Done>;
   const link = cn('underline underline-offset-3', !hint && 'text-foreground');
+  const integrations = <External className={link} href="https://grok.com/dashboard/integrations">Integrations</External>;
   const connect = hint ? 'outline' : 'default';
   return (
     <Row
@@ -397,18 +398,32 @@ export function CloudItem({ connected, hint, onChange }: { connected: boolean; h
               {error}
             </p>
           )}
-          {guide && (
-            <p className={hint ? 'text-sm text-muted-foreground' : undefined}>
-              Cursor also needs access to your code. In its dashboard, under{' '}
-              <External className={link} href="https://grok.com/dashboard/integrations">
-                Integrations
-              </External>
-              , log in to GitHub or GitLab and allow your repositories.{' '}
-              <span className={hint ? undefined : 'mt-1.5 block'}>
-                After adding one on GitLab, choose Manage &gt; Sync Repos there. GitLab projects must be on gitlab.com.
-              </span>
+          {guide && (hint ? (
+            <p className="text-sm text-muted-foreground">
+              Cursor also needs access to your code. In its dashboard, under {integrations}, log in to GitHub or GitLab and
+              allow your repositories. After adding one on GitLab, choose Manage &gt; Sync Repos there. GitLab projects must be on gitlab.com.
             </p>
-          )}
+          ) : (
+            <>
+              <p>Sign in and grant access in Cursor’s {integrations}.</p>
+              <ul className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 max-sm:grid-cols-1">
+                <li className="col-span-full grid grid-cols-subgrid gap-y-0.5">
+                  <span className="flex items-start gap-2 font-medium text-foreground">
+                    <Icon name="github" className="mt-0.5" /> GitHub
+                  </span>
+                  <span className="max-sm:ml-6">Choose which repositories to share.</span>
+                </li>
+                <li className="col-span-full grid grid-cols-subgrid gap-y-0.5">
+                  <span className="flex items-start gap-2 font-medium text-foreground">
+                    <Icon name="gitlab" className="mt-0.5" /> GitLab.com only
+                  </span>
+                  <span className="max-sm:ml-6">
+                    Add a project, then use <span className="whitespace-nowrap text-foreground">Manage → Sync Repos</span>.
+                  </span>
+                </li>
+              </ul>
+            </>
+          ))}
         </>
       )}
     </Row>
