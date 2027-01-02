@@ -264,7 +264,7 @@ function Body({ card, page }: { card: Item; page: boolean }) {
       )}
       {i.problem && i.brief && <Sub className="mb-1.5">Last message before the error</Sub>}
       {i.n && (
-        <h3 id={`question${i.id}`} className="scroll-mt-24 pt-2.5 pb-1 text-lead font-semibold text-balance wrap-anywhere">
+        <h3 id={`question${i.id}`} className="scroll-mt-24 max-sm:scroll-mt-34.5 pt-2.5 pb-1 text-lead font-semibold text-balance wrap-anywhere">
           {i.title}
         </h3>
       )}
@@ -326,7 +326,7 @@ export function Card({ item: i, page = false, menu }: { item: Item; page?: boole
   const stackStatus = menu && special && !i.push;
   const title = i.title.replace(/^(Finished|Reminder): /, '');
   return (
-    <section id={`item${i.id}`} className={cn('scroll-mt-18', !page && 'mb-4 rounded-4xl border border-card-border bg-card')}>
+    <section id={`item${i.id}`} className={cn('scroll-mt-18 max-sm:scroll-mt-28.5', !page && 'mb-4 rounded-4xl border border-card-border bg-card')}>
       <div className={cn('flex items-center gap-3.5 pt-5 text-sm/5 text-muted-foreground', !page && PAD, stackStatus && 'max-sm:flex-wrap')}>
         {page ? (
           <span className={cn('mr-auto wrap-anywhere', stackStatus && 'max-sm:flex-1')}>

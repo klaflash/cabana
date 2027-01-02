@@ -245,11 +245,12 @@ function Hint({ of, from = 0 }: { of: string[]; from?: number }) {
   );
 }
 
+/** On a phone, a detail that does not fit beside the label goes under it, and both wrap. */
 const option = (label: ReactNode, detail?: ReactNode) => (
-  <>
-    <span className="truncate">{label}</span>
-    <span className="ml-auto flex shrink-0 items-center gap-2 text-xs font-normal text-muted-foreground">{detail}</span>
-  </>
+  <span className="contents max-sm:flex max-sm:min-w-0 max-sm:flex-1 max-sm:flex-wrap max-sm:items-center max-sm:justify-between max-sm:gap-x-2.75 max-sm:wrap-anywhere">
+    <span className="sm:truncate">{label}</span>
+    <span className="flex items-center gap-2 text-xs font-normal text-muted-foreground sm:ml-auto sm:shrink-0">{detail}</span>
+  </span>
 );
 /** A command after /, with the icon that its tag has too. */
 const commandRow = (icon: IconName, label: string, detail: string) => (
@@ -305,7 +306,7 @@ function found(t: Task, search: string) {
   );
 }
 
-/** A saved link among the matches. Its details stay in view, so the copy button is left of them. */
+/** A saved link among the matches. Its details stay in view, so the copy button is left of them, or right of them on a phone. */
 function foundLink(l: Link, search: string, copied: boolean, copy: () => void) {
   return (
     <>
@@ -323,14 +324,14 @@ function foundLink(l: Link, search: string, copied: boolean, copy: () => void) {
               copy();
             }}
             className={cn(
-              'flex size-7 items-center justify-center rounded-lg hover:text-foreground',
+              'flex size-7 shrink-0 items-center justify-center rounded-lg hover:text-foreground max-sm:order-last',
               !copied &&
                 '[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/row:opacity-100 [@media(hover:hover)]:group-aria-selected/row:opacity-100',
             )}
           >
             <Icon name={copied ? 'check' : 'copy'} className="size-4" />
           </button>
-          <span className="max-w-64 truncate max-sm:max-w-28">
+          <span className="sm:max-w-64 sm:truncate">
             {projectOf(l)} {isPr(l) ? hostOf(l.url).number : `/ ${l.name}`}
           </span>
           <span className="max-sm:hidden">· {age(l.created_at)}</span>
@@ -1117,7 +1118,7 @@ export function Bar({ state }: { state: ServerState }) {
         aria-selected={n === at}
         aria-disabled={r.off}
         onClick={() => pick(r)} // pointing at a row does not change what Enter does
-        className="group/row flex min-h-10 cursor-pointer items-center gap-2.75 rounded-lg px-2.5 text-sm font-book transition-colors ease-out hover:bg-accent aria-selected:bg-[color-mix(in_srgb,var(--selection)_10%,var(--card))] aria-selected:inset-ring aria-selected:inset-ring-selection aria-disabled:cursor-default aria-disabled:text-muted-foreground max-sm:gap-1.5"
+        className="group/row flex min-h-10 cursor-pointer items-center gap-2.75 rounded-lg px-2.5 text-sm font-book transition-colors ease-out hover:bg-accent aria-selected:bg-[color-mix(in_srgb,var(--selection)_10%,var(--card))] aria-selected:inset-ring aria-selected:inset-ring-selection aria-disabled:cursor-default aria-disabled:text-muted-foreground max-sm:gap-1.5 max-sm:py-1.5"
       >
         {r.show}
         {r.key === modelRows[0]?.key && <Kbd>Tab</Kbd>}

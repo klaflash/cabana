@@ -73,6 +73,9 @@ const COUNTERS = [
 ];
 const WORD =
   'M6 1.2Q90 .3 172 1.4 177 1.3 176.8 6 177.3 16 176.7 26.4 176.8 31 172 30.8 90 31.6 6 30.7 1.2 30.9 1.4 26 .8 16 1.3 6 1.2 1 8 1.4';
+// As wide as its longest word, because a phone has less room.
+const PHONE_WORD =
+  'M6 1.2Q68 .3 129 1.4 134 1.3 133.8 6 134.3 16 133.7 26.4 133.8 31 129 30.8 68 31.6 6 30.7 1.2 30.9 1.4 26 .8 16 1.3 6 1.2 1 8 1.4';
 
 const Outline = ({ d, className }: { d: string; className?: string }) => (
   <svg aria-hidden="true" className="absolute inset-0 size-full overflow-visible">
@@ -87,7 +90,7 @@ const Outline = ({ d, className }: { d: string; className?: string }) => (
   </svg>
 );
 
-/** Hover, tap or focus a count to see its status below the four counters. */
+/** Hover, tap or focus a count to see its status below the four counters, or left of them on a phone. */
 export function Scoreboard({ tasks, className }: { tasks: Task[]; className?: string }) {
   const [at, setAt] = useState(0); // stays when the word closes, so it can slide away
   const [open, setOpen] = useState(false);
@@ -155,6 +158,7 @@ export function Scoreboard({ tasks, className }: { tasks: Task[]; className?: st
         aria-hidden="true"
         className={cn(
           'absolute inset-x-0 top-full pt-1.5 transition-[visibility] duration-0',
+          'max-sm:pointer-events-none max-sm:inset-y-0 max-sm:right-full max-sm:left-auto max-sm:flex max-sm:items-center max-sm:pt-0 max-sm:pr-1.5',
           open ? 'visible' : 'invisible delay-140',
         )}
       >
@@ -164,11 +168,13 @@ export function Scoreboard({ tasks, className }: { tasks: Task[]; className?: st
         <div
           className={cn(
             'relative flex h-8 items-center justify-center gap-0.75 rounded-md shadow-popover transition-[translate,opacity] duration-140 ease-out',
-            !open && '-translate-y-1.25 opacity-0',
+            'max-sm:w-33.75 max-sm:shadow-none @max-[375px]:w-auto @max-[375px]:[zoom:calc(2/3)]', // the frame needs 371px
+            !open && '-translate-y-1.25 opacity-0 max-sm:translate-x-1.25 max-sm:translate-y-0',
             TONE[shownTone],
           )}
         >
-          <Outline d={WORD} />
+          <Outline d={WORD} className="max-sm:hidden" />
+          <Outline d={PHONE_WORD} className="sm:hidden @max-[375px]:hidden" />
           {[...word].map((c, i) =>
             c === ' ' ? (
               <span key={i} className="w-1.75" />

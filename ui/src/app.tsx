@@ -176,6 +176,7 @@ export function App() {
                 'mx-auto flex w-full max-w-page items-start gap-2.5 px-6 max-sm:px-3',
                 // Reserve 178px plus a 10px gap on the right until the 758px page fits between two such margins.
                 queue && '@max-[1134px]:mr-0 @max-[1134px]:max-w-[946px]',
+                queue && 'max-sm:flex-wrap max-sm:gap-y-2', // on a phone the bar is below the counts
                 dialog?.kind === 'bar' && 'max-md:mx-auto max-md:max-w-page',
               )}
             >
@@ -188,16 +189,17 @@ export function App() {
                 onClick={toSidebar}
                 className={cn(
                   'flex min-h-14.5 shrink-0 items-center p-1 md:hidden',
+                  queue && 'max-sm:min-h-8.5',
                   dialog?.kind === 'bar' && 'max-md:hidden', // the open bar needs the room
                 )}
               >
                 <Icon name="menu" />
               </button>
-              <div className="min-h-14.5 flex-1">{server && server.projects.length > 0 && <Bar state={server} />}</div>
+              <div className={cn('min-h-14.5 flex-1', queue && 'max-sm:order-last max-sm:basis-full')}>{server && server.projects.length > 0 && <Bar state={server} />}</div>
               {server && queue && (
                 <Scoreboard
                   tasks={server.tasks.filter((t) => !isOver(t))}
-                  className={cn('@min-[1134px]:absolute @min-[1134px]:right-6', dialog?.kind === 'bar' && 'max-md:hidden')}
+                  className={cn('max-sm:mt-0 max-sm:ml-auto @min-[1134px]:absolute @min-[1134px]:right-6', dialog?.kind === 'bar' && 'max-md:hidden')}
                 />
               )}
             </div>

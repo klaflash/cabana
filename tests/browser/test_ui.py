@@ -4455,17 +4455,26 @@ def test_a_count_drops_down_its_word_by_keyboard(w, ui):
     expect(word).to_be_hidden()
 
 
-def test_a_count_drops_down_its_word_by_touch(w, browser):
+@pytest.mark.parametrize("width", [320, 374, 375, 390])
+def test_a_count_drops_down_its_word_by_touch(w, browser, width):
     context = browser.new_context(
-        viewport={"width": 375, "height": 800}, has_touch=True, is_mobile=True
+        viewport={"width": width, "height": 800}, has_touch=True, is_mobile=True
     )
     page = context.new_page()
     page.goto(w.url)
-    _, count, word = scoreboard(page)
+    board, count, word = scoreboard(page)
     count("working").tap()
     expect(word).to_be_visible()
     count("need you").tap()
     expect(word).to_be_visible()
+    # On a phone it is between the menu button and the counts.
+    shown = word.locator("> div")
+    expect(shown).to_have_css("translate", "none")
+    box, menu, counts = (x.bounding_box() for x in (shown, button(page, "Menu"), board))
+    assert menu["x"] + menu["width"] <= box["x"]
+    assert box["x"] + box["width"] <= counts["x"]
+    assert counts["y"] <= box["y"]
+    assert box["y"] + box["height"] <= counts["y"] + counts["height"]
     count("need you").tap()
     expect(word).to_be_hidden()
     count("need you").tap()
@@ -4475,15 +4484,31 @@ def test_a_count_drops_down_its_word_by_touch(w, browser):
     context.close()
 
 
-@pytest.mark.parametrize("width", [320, 375, 700, 850, 1000, 1100, 1193, 1194, 1440])
+@pytest.mark.parametrize("width", [620, 700, 850, 1000, 1100, 1193, 1194, 1440])
 def test_the_scoreboard_is_right_of_the_bar(w, ui, page, width):
     page.set_viewport_size({"width": width, "height": 800})
     ui()
     bar = page.get_by_role("form", name="Search or start a task").bounding_box()
     board = page.get_by_role("list", name="Unfinished tasks").bounding_box()
     assert bar["x"] + bar["width"] + 10 <= board["x"]
-    assert board["x"] + board["width"] == width - (12 if width < 620 else 24)
+    assert board["x"] + board["width"] == width - 24
     assert board["y"] + board["height"] / 2 == bar["y"] + bar["height"] / 2
+    assert board["height"] == 34
+    assert bar["height"] == 58
+
+
+@pytest.mark.parametrize("width", [320, 375, 619])
+def test_the_scoreboard_is_above_the_bar_on_a_phone(w, ui, page, width):
+    page.set_viewport_size({"width": width, "height": 800})
+    ui()
+    bar = page.get_by_role("form", name="Search or start a task").bounding_box()
+    board = page.get_by_role("list", name="Unfinished tasks").bounding_box()
+    menu = button(page, "Menu").bounding_box()
+    assert board["y"] + board["height"] + 8 == bar["y"]
+    assert board["x"] + board["width"] == width - 12
+    assert menu["x"] == bar["x"] == 12
+    assert menu["y"] + menu["height"] / 2 == board["y"] + board["height"] / 2
+    assert bar["width"] == width - 24
     assert board["height"] == 34
     assert bar["height"] == 58
 

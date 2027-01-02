@@ -42,7 +42,7 @@ function Row({ task: t }: { task: Task }) {
   const title = past?.title ?? t.name;
   return (
     <Collapsible ref={row} open={open} onOpenChange={setOpen}>
-      <CollapsibleTrigger className="group flex w-full scroll-mt-24 items-center gap-2.5 rounded-lg px-4 py-1.5 text-left transition-colors ease-out hover:bg-accent aria-expanded:bg-accent focus-visible:bg-[color-mix(in_srgb,var(--selection)_10%,var(--card))] focus-visible:inset-ring focus-visible:inset-ring-selection focus-visible:outline-hidden max-sm:px-2">
+      <CollapsibleTrigger className="group flex w-full scroll-mt-24 max-sm:scroll-mt-34.5 items-center gap-2.5 rounded-lg px-4 py-1.5 text-left transition-colors ease-out hover:bg-accent aria-expanded:bg-accent focus-visible:bg-[color-mix(in_srgb,var(--selection)_10%,var(--card))] focus-visible:inset-ring focus-visible:inset-ring-selection focus-visible:outline-hidden max-sm:px-2">
         <Icon name={STATUS.done.icon} tone={STATUS.done.tone} />
         <span className="flex-1">
           <span className="block text-sm font-book wrap-anywhere">{title}</span>
