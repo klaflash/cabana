@@ -5,6 +5,7 @@ import { SplitButton } from '@/components/split-button';
 import { Button } from '@/components/ui/button';
 import { isOver } from '@/format';
 import { controlKey } from '@/lib/control-key';
+import { useGrow } from '@/lib/use-grow';
 import { cn } from '@/lib/utils';
 import { byId, keyOf, sendNow, setDraft, shownOf, task, unsend, useUi, wrote } from '@/state';
 
@@ -30,6 +31,8 @@ export function DraftBox({
 }) {
   const box = useRef<HTMLTextAreaElement>(null);
   const give = useFiles(id, box, cloud ? NOT_IN_CLOUD : undefined);
+  const text = useUi().drafts[id] ?? '';
+  useGrow(box, small, [text]);
   const attach = !cloud && <Attach of={id} onClick={() => void give.pick()} />;
   return (
     <div
@@ -48,7 +51,7 @@ export function DraftBox({
           id={`text${id}`}
           aria-label={label}
           placeholder={placeholder}
-          value={useUi().drafts[id] ?? ''}
+          value={text}
           onChange={(e) => setDraft(id, e.target.value)}
           onPaste={give.onPaste}
           onKeyDown={(e) => {

@@ -23,6 +23,7 @@ import { ITEM, ItemNote, POPUP, Select, SelectContent, SelectItem, SelectTrigger
 import { WorkflowName } from '@/components/workflow-name';
 import { age, agentLineOf, clockTime, doingLine, dollars, grouped, isOver, labelOf, lineOf, partCount, projectOf, roundsOf, standardsOf, stateOf, STATUS, stepCount, stepLine, stepTime, totalOf, worked } from '@/format';
 import { controlKey } from '@/lib/control-key';
+import { useGrow } from '@/lib/use-grow';
 import { cn } from '@/lib/utils';
 import { addingTo, briefKey, byId, endEdit, endHandoff, filesOf, getUi, set, setEdit, startEdit, task, toggled, useUi } from '@/state';
 import { whenText } from '@/when';
@@ -295,6 +296,7 @@ function BriefEditor({ t, edit, off }: { t: Task; edit: string; off: boolean }) 
   const key = briefKey(t.id);
   const box = useRef<HTMLTextAreaElement>(null);
   const give = useFiles(key, box, t.cloud ? NOT_IN_CLOUD : undefined);
+  useGrow(box, true, [edit]);
   const stuck = useUi().busy.has(addingTo(key));
   const save = async () => {
     if (!off && edit.trim() && (await task.edit(t.id, edit))) byId('edit-brief')?.focus();

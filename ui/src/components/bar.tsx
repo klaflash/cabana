@@ -1,4 +1,4 @@
-import { type ComponentProps, Fragment, type KeyboardEvent as Press, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type ComponentProps, Fragment, type KeyboardEvent as Press, type ReactNode, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { elsewhere, type Link, type ServerState, type Task, type Workflow } from '@/api';
 import { Attach, fileTag, NOT_IN_CLOUD, useFiles } from '@/components/files';
@@ -13,6 +13,7 @@ import { PRIMARY, SplitButton, Tool } from '@/components/split-button';
 import { External, Kbd } from '@/components/text';
 import { age, byNeed, isOver, labelOf, matches, projectOf, settingOf, standardsOf, timeOf, TONE } from '@/format';
 import { controlKey } from '@/lib/control-key';
+import { useGrow } from '@/lib/use-grow';
 import { cn } from '@/lib/utils';
 import { type Choice, choicesOf, command, effortName, effortsOf, type Hit, joined, search as findModels, split, suggested } from '@/models';
 import { lookOf, tabOf, TABS } from '@/sidebar';
@@ -842,23 +843,7 @@ export function Bar({ state }: { state: ServerState }) {
     };
   }, [open]);
 
-  // Older browsers, such as Safari before 26.2, cannot grow a text box with CSS, so its first lines would scroll away.
-  useLayoutEffect(() => {
-    if (CSS.supports('field-sizing', 'content')) return;
-    const fit = () => {
-      const t = box.current;
-      if (!t) return;
-      const view = t.parentElement!;
-      const top = view.scrollTop;
-      t.style.height = '';
-      if (!open) return;
-      t.style.height = `${t.scrollHeight}px`;
-      view.scrollTop = t.selectionEnd === t.value.length ? view.scrollHeight : top;
-    };
-    fit();
-    window.addEventListener('resize', fit);
-    return () => window.removeEventListener('resize', fit);
-  }, [text, open, naming, label, fresh]);
+  useGrow(box, open, [text, naming, label, fresh], 'parent');
 
   useEffect(() => {
     document.getElementById(`row-${rows[at]?.key}`)?.scrollIntoView({ block: 'nearest' });

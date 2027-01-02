@@ -4546,6 +4546,40 @@ def test_long_text_stays_in_view_on_a_phone(w, browser, width, grows):
     context.close()
 
 
+def test_other_boxes_grow_the_same_without_the_css(w, browser):
+    """The message box of a card and the editor of a brief."""
+    w.ask(w.task())
+    t = w.store.new_task("Fix the footer", "app")
+    long = "Fix the footer so that it stays in place. " * 6
+
+    def heights(grows):
+        context = browser.new_context(
+            viewport={"width": 390, "height": 700}, has_touch=True, is_mobile=True
+        )
+        page = context.new_page()
+        if not grows:
+            page.add_init_script("CSS.supports = () => false")
+        found = []
+        for path, label in (("", "Your message"), (f"#task/{t}", "Task description")):
+            page.goto("about:blank")
+            page.goto(f"{w.url}/{path}")
+            if not grows:
+                page.add_style_tag(content="textarea { field-sizing: fixed !important }")
+            if path:
+                button(page, "Edit").click()
+            box = page.get_by_label(label)
+            for text in ("a", long, long * 2, long * 20, "a"):
+                box.fill(text)
+                found.append(round(box.bounding_box()["height"]))
+        context.close()
+        return found
+
+    usual = heights(True)
+    assert usual[0] < usual[1] < usual[3]  # the message box
+    assert usual[5] < usual[7] < usual[8]  # the editor, which starts higher
+    assert heights(False) == usual
+
+
 def test_theme_switch_keeps_drafts_and_persists_across_pages(w, ui, page):
     task = w.task()
     w.ask(task)
