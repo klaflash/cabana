@@ -1121,12 +1121,17 @@ def behind(repo, tmp_path):
     return repo, git(other, "rev-parse", "HEAD").strip()
 
 
+def sleeps(monkeypatch, sleep):
+    """Only in `cloud`. `subprocess` and other threads sleep too."""
+    monkeypatch.setattr(cloud, "time", SimpleNamespace(sleep=sleep))
+
+
 def test_a_fetch_waits_for_another_one_of_the_same_branch(behind, monkeypatch):
     repo, new = behind
     lock = repo / ".git/refs/remotes/origin/main.lock"
     lock.touch()
     waits = []
-    monkeypatch.setattr(cloud.time, "sleep", lambda s: (waits.append(s), lock.unlink()))
+    sleeps(monkeypatch, lambda s: (waits.append(s), lock.unlink()))
     cloud.fetch(repo, "main")
     assert len(waits) == 1
     assert git(repo, "rev-parse", "origin/main").strip() == new
@@ -1136,7 +1141,7 @@ def test_a_fetch_gives_up_on_a_lock_that_stays(behind, monkeypatch):
     repo, _ = behind
     (repo / ".git/refs/remotes/origin/main.lock").touch()
     waits = []
-    monkeypatch.setattr(cloud.time, "sleep", waits.append)
+    sleeps(monkeypatch, waits.append)
     with pytest.raises(RunnerError, match="unable to update local ref"):
         cloud.fetch(repo, "main")
     assert len(waits) == 2
@@ -1145,7 +1150,7 @@ def test_a_fetch_gives_up_on_a_lock_that_stays(behind, monkeypatch):
 def test_a_fetch_that_fails_otherwise_says_so_at_once(behind, monkeypatch):
     repo, _ = behind
     sh("git", "remote", "set-url", "origin", str(repo / "gone"), cwd=repo)
-    monkeypatch.setattr(cloud.time, "sleep", lambda s: pytest.fail("it waited"))
+    sleeps(monkeypatch, lambda s: pytest.fail("it waited"))
     with pytest.raises(RunnerError):
         cloud.fetch(repo, "main")
 
